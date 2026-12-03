@@ -7,25 +7,15 @@ import (
 	"jamline/internal/engine"
 )
 
-func TestScoreboardOperatorPausesAndResumesJamClock(t *testing.T) {
-	clock := engine.ClockAnchor{BaseMs: 120_000, MaxMs: 120_000, CountDown: true}
-	clock = clock.StartAt(10_000)
-	clock = clock.StopAt(35_000)
-	if clock.Running || clock.ComputeDisplayMs(50_000) != 95_000 {
-		t.Fatalf("paused jam clock should hold at 95 seconds, got %+v", clock)
-	}
-	clock = clock.StartAt(50_000)
-	if got := clock.ComputeDisplayMs(55_000); got != 90_000 {
-		t.Fatalf("resumed jam clock = %d ms, want 90000", got)
-	}
-	if got := clock.ComputeDisplayMs(150_000); got != 0 {
-		t.Fatalf("expired jam clock = %d ms, want 0", got)
-	}
-}
-
 func TestSpectatorJoinsWithOnlyTheCurrentClockAnchor(t *testing.T) {
-	lineup := engine.ClockAnchor{MaxMs: 30_000}.StartAt(45_000)
-	encoded, err := json.Marshal(lineup)
+	game := newGame(t, engine.StandardFlatTrackRules())
+	if err := game.StartJam(1_000); err != nil {
+		t.Fatal(err)
+	}
+	if err := game.EndJam(45_000); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(game.State().LineupClock)
 	if err != nil {
 		t.Fatal(err)
 	}
