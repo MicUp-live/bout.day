@@ -1,0 +1,6 @@
+lefthook: mise exec -- lefthook
+
+pre-commit:
+  jobs:
+    - name: check
+      run: mise run check

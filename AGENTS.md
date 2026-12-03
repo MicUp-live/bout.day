@@ -17,7 +17,13 @@ Go 1.26 (ARM64 Lambda) | Vite+Preact+Signals | Aurora DSQL (PG16 local) | AppSyn
 - Schema/API/AppSync changes require matching contract test updates in same commit.
 
 ## Pre-Commit Gate
-mise run check   # runs test:contracts, infra:validate, web:legacy-scan, web:e2e
+- Run `mise install` and `mise exec -- lefthook install` after cloning.
+- Run `mise run check` to invoke the same checks as the Lefthook pre-commit hook.
 
 ## Commits
 - Construct Conventional Commits with `mise exec -- convco commit`.
+
+## Releases
+- Wait until the product is complete before creating a release tag or publishing a release.
+- Use `mise exec -- convco version --bump --print-prefix` to calculate the `v`-prefixed release tag.
+- Generate release notes from Conventional Commits with `mise exec -- convco changelog`.
