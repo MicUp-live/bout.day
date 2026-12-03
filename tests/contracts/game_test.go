@@ -183,3 +183,21 @@ func newGame(t *testing.T, rules engine.Ruleset) *engine.Game {
 	}
 	return game
 }
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// playJams runs ten-second jams separated by the standard lineup and returns the earliest next start time.
+func playJams(t *testing.T, game *engine.Game, count int, startMs int64) int64 {
+	t.Helper()
+	for range count {
+		must(t, game.StartJam(startMs))
+		must(t, game.EndJam(startMs+10_000))
+		startMs += 40_000
+	}
+	return startMs
+}

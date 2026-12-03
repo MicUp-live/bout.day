@@ -1,27 +1,40 @@
 package engine
 
 type Ruleset struct {
-	Periods                        int
-	PeriodDurationMs               int64
-	JamDurationMs                  int64
-	LineupDurationMs               int64
-	PostTimeoutStartLimitMs        int64
-	ShortPeriodThresholdMs         int64
-	ResetJamNumberEachPeriod       bool
-	MaxPointsPerTrip               int
-	LateScoreCorrectionThresholdMs int64
+	Periods                          int
+	PeriodDurationMs                 int64
+	JamDurationMs                    int64
+	LineupDurationMs                 int64
+	OvertimeLineupDurationMs         int64
+	PostTimeoutStartLimitMs          int64
+	ShortPeriodThresholdMs           int64
+	ResetJamNumberEachPeriod         bool
+	MaxPointsPerTrip                 int
+	LateScoreCorrectionThresholdMs   int64
+	SuddenScoring                    bool
+	SuddenScoringMinPointsDifference int
+	SuddenScoringMaxTrailingPoints   int
+	SuddenScoringJamDurationMs       int64
+	InjuryContinuation               bool
+	PenaltyDurationMs                int64
 }
 
+// Defaults for the override fields mirror CRG ScoreBoard rules/Rule.java.
 func StandardFlatTrackRules() Ruleset {
 	return Ruleset{
-		Periods:                        2,
-		PeriodDurationMs:               30 * 60_000,
-		JamDurationMs:                  2 * 60_000,
-		LineupDurationMs:               30_000,
-		PostTimeoutStartLimitMs:        30_000,
-		ShortPeriodThresholdMs:         30_000,
-		ResetJamNumberEachPeriod:       true,
-		MaxPointsPerTrip:               4,
-		LateScoreCorrectionThresholdMs: 2 * 60_000,
+		Periods:                          2,
+		PeriodDurationMs:                 30 * 60_000,
+		JamDurationMs:                    2 * 60_000,
+		LineupDurationMs:                 30_000,
+		OvertimeLineupDurationMs:         60_000,
+		PostTimeoutStartLimitMs:          30_000,
+		ShortPeriodThresholdMs:           30_000,
+		ResetJamNumberEachPeriod:         true,
+		MaxPointsPerTrip:                 4,
+		LateScoreCorrectionThresholdMs:   2 * 60_000,
+		SuddenScoringMinPointsDifference: 150,
+		SuddenScoringMaxTrailingPoints:   25,
+		SuddenScoringJamDurationMs:       60_000,
+		PenaltyDurationMs:                30_000,
 	}
 }

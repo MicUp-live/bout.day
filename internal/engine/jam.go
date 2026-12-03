@@ -15,6 +15,8 @@ var (
 	ErrStarAlreadyPassed            = errors.New("the team has already passed the star in this jam")
 	ErrScoreCorrectionClosed        = errors.New("the score correction window for this jam has closed")
 	ErrInvalidScoreCorrectionWindow = errors.New("the late-game score correction window cannot be negative")
+	ErrNoLeadInImmediateScoring     = errors.New("no lead jammer is awarded when every trip scores")
+	ErrInjuryContinuationDisabled   = errors.New("the ruleset does not allow injury continuation jams")
 )
 
 type JamID struct {
@@ -28,12 +30,73 @@ type TripScore struct {
 }
 
 type TeamJamScore struct {
-	StarPassTrip int
-	Trips        []TripScore
+	StarPassTrip     int
+	Trips            []TripScore
+	FirstTrip        int
+	ImmediateScoring bool
+	Lead             bool
 }
 
 type jamScore struct {
-	teams [2]TeamJamScore
+	teams    [2]TeamJamScore
+	overtime bool
+}
+
+func newJamScore(immediate, overtime bool, continued *jamScore) *jamScore {
+	jam := &jamScore{overtime: overtime}
+	for i := range jam.teams {
+		team := TeamJamScore{FirstTrip: 1, ImmediateScoring: immediate}
+		if continued != nil {
+			prior := continued.teams[i]
+			team.Lead = prior.Lead && !immediate
+			// Mirrors CRG TeamJam.setupInjuryContinuation: a team past its initial trip resumes on its next trip number.
+			if len(prior.Trips) > 1 || prior.ImmediateScoring {
+				team.FirstTrip = len(prior.Trips) + 1
+			}
+		}
+		team.Trips = make([]TripScore, team.FirstTrip)
+		jam.teams[i] = team
+	}
+	return jam
+}
+
+func (g *Game) SetInjuryContinuationUpcoming(serverNowMs int64, upcoming bool) error {
+	if serverNowMs < g.lastCommandMs {
+		return ErrStaleTransition
+	}
+	if !g.rules.InjuryContinuation {
+		return ErrInjuryContinuationDisabled
+	}
+	if g.state.Phase == PhaseScheduled || g.state.Phase == PhaseJam || g.jamScores[g.currentJamID()] == nil {
+		return ErrInvalidTransition
+	}
+	g.state.InjuryContinuationUpcoming = upcoming
+	return nil
+}
+
+func (g *Game) SetLead(jam JamID, team TeamSide, lead bool) error {
+	score, err := g.currentScoringTeam(jam, team)
+	if err != nil {
+		return err
+	}
+	if score.ImmediateScoring {
+		if lead {
+			return ErrNoLeadInImmediateScoring
+		}
+		return nil
+	}
+	score.Lead = lead
+	if lead {
+		g.jamScores[jam].teams[otherTeamIndex(team)].Lead = false
+	}
+	return nil
+}
+
+func otherTeamIndex(team TeamSide) int {
+	if team == Home {
+		return 1
+	}
+	return 0
 }
 
 func (g *Game) currentJamID() JamID {
@@ -69,7 +132,7 @@ func (g *Game) RecordStarPass(jam JamID, team TeamSide, trip int) error {
 		}
 		return ErrStarAlreadyPassed
 	}
-	if trip < 1 || trip > len(score.Trips) {
+	if trip < score.FirstTrip || trip > len(score.Trips) {
 		return ErrInvalidTrip
 	}
 	score.StarPassTrip = trip
@@ -108,14 +171,14 @@ func (g *Game) CorrectTripScore(serverNowMs int64, jam JamID, team TeamSide, tri
 }
 
 func (g *Game) setTripScore(score *TeamJamScore, team TeamSide, trip int, points TripScore) error {
-	if trip < 1 || trip > len(score.Trips) {
+	if trip < score.FirstTrip || trip > len(score.Trips) {
 		return ErrInvalidTrip
 	}
 	if points.BeforeStarPass < 0 || points.BeforeStarPass > g.rules.MaxPointsPerTrip ||
 		points.AfterStarPass < 0 || points.AfterStarPass > g.rules.MaxPointsPerTrip-points.BeforeStarPass {
 		return ErrInvalidTripScore
 	}
-	if trip == 1 && (points.BeforeStarPass != 0 || points.AfterStarPass != 0) {
+	if trip == 1 && !score.ImmediateScoring && (points.BeforeStarPass != 0 || points.AfterStarPass != 0) {
 		return ErrInvalidTripScore
 	}
 	if (score.StarPassTrip == 0 || trip < score.StarPassTrip) && points.AfterStarPass != 0 {

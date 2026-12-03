@@ -8,9 +8,10 @@ func (g *Game) StartOfficialTimeout(serverNowMs int64) error {
 	if serverNowMs < g.lastCommandMs {
 		return ErrStaleTransition
 	}
+	snapshot := g.captureUndo(TransitionStartTimeout)
 	switch g.state.Phase {
 	case PhaseLineup:
-		if g.state.PeriodClock.ComputeDisplayMs(serverNowMs) == 0 {
+		if !g.state.InOvertime && g.state.PeriodClock.ComputeDisplayMs(serverNowMs) == 0 {
 			g.closePeriodAtExpiry()
 		} else {
 			g.stopPlayClocks(serverNowMs)
@@ -22,6 +23,7 @@ func (g *Game) StartOfficialTimeout(serverNowMs int64) error {
 	g.state.TimeoutClock = (ClockAnchor{}).StartAt(serverNowMs)
 	g.state.Phase = PhaseOfficialTimeout
 	g.lastCommandMs = serverNowMs
+	g.undo.push(snapshot)
 	return nil
 }
 
@@ -32,6 +34,7 @@ func (g *Game) EndOfficialTimeout(serverNowMs int64) error {
 	if g.state.Phase != PhaseOfficialTimeout {
 		return ErrInvalidTransition
 	}
+	snapshot := g.captureUndo(TransitionEndTimeout)
 	g.state.TimeoutClock = g.state.TimeoutClock.StopAt(serverNowMs)
 	status := g.periodStatus
 	if status == periodOpen && g.state.PeriodClock.BaseMs == 0 {
@@ -41,8 +44,10 @@ func (g *Game) EndOfficialTimeout(serverNowMs int64) error {
 		g.closePeriod(serverNowMs, status)
 	} else {
 		g.state.Phase = PhaseAfterTimeout
+		g.timeoutEndedAtMs = serverNowMs
 	}
 	g.lastCommandMs = serverNowMs
+	g.undo.push(snapshot)
 	return nil
 }
 

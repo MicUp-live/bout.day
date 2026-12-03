@@ -30,15 +30,18 @@ const (
 )
 
 type GameState struct {
-	Phase         GamePhase
-	Period        int
-	Jam           int
-	PeriodClock   ClockAnchor
-	JamClock      ClockAnchor
-	LineupClock   ClockAnchor
-	TimeoutClock  ClockAnchor
-	NextJamTimeMs int64
-	JamStartLate  bool
+	Phase                      GamePhase
+	Period                     int
+	Jam                        int
+	PeriodClock                ClockAnchor
+	JamClock                   ClockAnchor
+	LineupClock                ClockAnchor
+	TimeoutClock               ClockAnchor
+	NextJamTimeMs              int64
+	JamStartLate               bool
+	InOvertime                 bool
+	InSuddenScoring            bool
+	InjuryContinuationUpcoming bool
 }
 
 type Game struct {
@@ -46,17 +49,25 @@ type Game struct {
 	state               GameState
 	lastCommandMs       int64
 	lastJamEndedAtMs    int64
+	timeoutEndedAtMs    int64
 	shortPeriodAtJamEnd bool
 	periodStatus        periodStatus
 	lineupElapsedMs     int64
 	jamScores           map[JamID]*jamScore
+	jamOrder            []JamID
 	teamPoints          [2]int
 	previousJamID       JamID
+	boxTrips            []BoxTrip
+	undo                clockUndo
 }
 
 func NewGame(rules Ruleset) (*Game, error) {
 	if rules.Periods <= 0 || rules.PeriodDurationMs <= 0 || rules.JamDurationMs <= 0 || rules.LineupDurationMs <= 0 ||
 		rules.PostTimeoutStartLimitMs <= 0 || rules.ShortPeriodThresholdMs <= 0 {
+		return nil, ErrInvalidRuleset
+	}
+	if rules.OvertimeLineupDurationMs < 0 || rules.SuddenScoringJamDurationMs < 0 || rules.PenaltyDurationMs < 0 ||
+		rules.SuddenScoringMinPointsDifference < 0 || rules.SuddenScoringMaxTrailingPoints < 0 {
 		return nil, ErrInvalidRuleset
 	}
 	if rules.MaxPointsPerTrip < 0 {
@@ -65,8 +76,18 @@ func NewGame(rules Ruleset) (*Game, error) {
 	if rules.LateScoreCorrectionThresholdMs < 0 {
 		return nil, ErrInvalidScoreCorrectionWindow
 	}
+	defaults := StandardFlatTrackRules()
 	if rules.MaxPointsPerTrip == 0 {
-		rules.MaxPointsPerTrip = StandardFlatTrackRules().MaxPointsPerTrip
+		rules.MaxPointsPerTrip = defaults.MaxPointsPerTrip
+	}
+	if rules.OvertimeLineupDurationMs == 0 {
+		rules.OvertimeLineupDurationMs = defaults.OvertimeLineupDurationMs
+	}
+	if rules.SuddenScoringJamDurationMs == 0 {
+		rules.SuddenScoringJamDurationMs = defaults.SuddenScoringJamDurationMs
+	}
+	if rules.PenaltyDurationMs == 0 {
+		rules.PenaltyDurationMs = defaults.PenaltyDurationMs
 	}
 	return &Game{
 		rules:     rules,
@@ -88,25 +109,42 @@ func (g *Game) StartJam(serverNowMs int64) error {
 	if serverNowMs < g.lastCommandMs {
 		return ErrStaleTransition
 	}
+	snapshot := g.captureUndo(TransitionStartJam)
+	continuation := g.state.InjuryContinuationUpcoming
+	if continuation && g.state.Phase == PhaseLineup && !g.state.InOvertime && g.state.PeriodClock.ComputeDisplayMs(serverNowMs) == 0 {
+		// Period expiry is realized lazily; closing here is what any other command would observe first.
+		g.closePeriodAtExpiry()
+	}
 	state := g.state
+	endedJamID := g.currentJamID()
 	jamGapMs := serverNowMs - g.lastJamEndedAtMs
+	requiredGapMs := g.rules.LineupDurationMs
 	var lateStart bool
-	switch state.Phase {
-	case PhaseScheduled, PhaseBetweenPeriods:
+	switch {
+	case continuation && (state.Phase == PhaseBetweenPeriods || state.Phase == PhaseRegulationEnded):
+	case state.Phase == PhaseScheduled, state.Phase == PhaseBetweenPeriods:
 		state.Period++
 		if g.rules.ResetJamNumberEachPeriod {
 			state.Jam = 0
 		}
 		state.PeriodClock = countdown(g.rules.PeriodDurationMs).StartAt(serverNowMs)
-	case PhaseLineup:
+		if g.suddenScoringApplies() {
+			state.InSuddenScoring = true
+		}
+	case state.Phase == PhaseLineup && state.InOvertime:
+		jamGapMs = serverNowMs - state.LineupClock.StartedAtServerMs
+		requiredGapMs = g.rules.OvertimeLineupDurationMs
+		lateStart = jamGapMs > requiredGapMs
+		state.LineupClock = state.LineupClock.StopAt(serverNowMs)
+	case state.Phase == PhaseLineup:
 		if state.PeriodClock.ComputeDisplayMs(serverNowMs) == 0 {
 			return ErrInvalidTransition
 		}
 		lateStart = jamGapMs > g.rules.LineupDurationMs
 		state.LineupClock = state.LineupClock.StopAt(serverNowMs)
-	case PhaseAfterTimeout:
-		warningElapsedMs := serverNowMs - g.lastCommandMs
-		gapAtTimeoutEndMs := g.lastCommandMs - g.lastJamEndedAtMs
+	case state.Phase == PhaseAfterTimeout:
+		warningElapsedMs := serverNowMs - g.timeoutEndedAtMs
+		gapAtTimeoutEndMs := g.timeoutEndedAtMs - g.lastJamEndedAtMs
 		if g.rules.LineupDurationMs-gapAtTimeoutEndMs >= g.rules.PostTimeoutStartLimitMs {
 			// If the minimum gap consumes the entire warning window, give officials the window once they can start.
 			warningElapsedMs = jamGapMs - g.rules.LineupDurationMs
@@ -116,13 +154,26 @@ func (g *Game) StartJam(serverNowMs int64) error {
 	default:
 		return ErrInvalidTransition
 	}
-	if state.Phase != PhaseScheduled && jamGapMs < g.rules.LineupDurationMs {
+	if state.Phase != PhaseScheduled && jamGapMs < requiredGapMs {
 		return ErrLineupInProgress
 	}
 	jamDurationMs := g.rules.JamDurationMs
+	if state.InSuddenScoring && !state.InOvertime {
+		jamDurationMs = g.rules.SuddenScoringJamDurationMs
+	}
 	if state.NextJamTimeMs > 0 {
 		jamDurationMs = state.NextJamTimeMs
 		state.NextJamTimeMs = 0
+	}
+	var endedJam *jamScore
+	if continuation {
+		endedJam = g.jamScores[endedJamID]
+		if endedJam == nil || state.JamClock.BaseMs == 0 {
+			return ErrInvalidTransition
+		}
+		jamDurationMs = state.JamClock.BaseMs
+		state.InOvertime = state.InOvertime || endedJam.overtime
+		state.InjuryContinuationUpcoming = false
 	}
 	state.Jam++
 	state.JamClock = countdown(jamDurationMs).StartAt(serverNowMs)
@@ -130,12 +181,13 @@ func (g *Game) StartJam(serverNowMs int64) error {
 	state.Phase = PhaseJam
 	g.previousJamID = g.currentJamID()
 	g.state = state
-	g.jamScores[g.currentJamID()] = &jamScore{teams: [2]TeamJamScore{
-		{Trips: make([]TripScore, 1)},
-		{Trips: make([]TripScore, 1)},
-	}}
+	jam := newJamScore(state.InOvertime || state.InSuddenScoring, state.InOvertime, endedJam)
+	g.jamScores[g.currentJamID()] = jam
+	g.jamOrder = append(g.jamOrder, g.currentJamID())
 	g.periodStatus = periodOpen
+	g.startBoxTimers(serverNowMs)
 	g.lastCommandMs = serverNowMs
+	g.undo.push(snapshot)
 	return nil
 }
 
@@ -146,12 +198,15 @@ func (g *Game) EndJam(serverNowMs int64) error {
 	if g.state.Phase != PhaseJam {
 		return ErrInvalidTransition
 	}
+	snapshot := g.captureUndo(TransitionEndJam)
 	jamEndMs := serverNowMs
 	if g.state.JamClock.ComputeDisplayMs(serverNowMs) == 0 {
 		jamEndMs = g.state.JamClock.StartedAtServerMs + g.state.JamClock.BaseMs
 	}
 	g.lastJamEndedAtMs = jamEndMs
 	g.state.JamClock = g.state.JamClock.StopAt(jamEndMs)
+	g.stopBoxTimers(jamEndMs)
+	g.state.InOvertime = false
 	periodRemainingMs := g.state.PeriodClock.ComputeDisplayMs(jamEndMs)
 	g.shortPeriodAtJamEnd = periodRemainingMs < g.rules.ShortPeriodThresholdMs
 	g.lineupElapsedMs = 0
@@ -165,6 +220,7 @@ func (g *Game) EndJam(serverNowMs int64) error {
 		}
 	}
 	g.lastCommandMs = serverNowMs
+	g.undo.push(snapshot)
 	return nil
 }
 
@@ -172,9 +228,10 @@ func (g *Game) EndPeriod(serverNowMs int64) error {
 	if serverNowMs < g.lastCommandMs {
 		return ErrStaleTransition
 	}
+	snapshot := g.captureUndo(TransitionEndPeriod)
 	switch g.state.Phase {
 	case PhaseLineup:
-		if g.state.PeriodClock.ComputeDisplayMs(serverNowMs) != 0 {
+		if g.state.InOvertime || g.state.PeriodClock.ComputeDisplayMs(serverNowMs) != 0 {
 			return ErrInvalidTransition
 		}
 		g.closePeriodAtExpiry()
@@ -187,6 +244,7 @@ func (g *Game) EndPeriod(serverNowMs int64) error {
 		return ErrInvalidTransition
 	}
 	g.lastCommandMs = serverNowMs
+	g.undo.push(snapshot)
 	return nil
 }
 
@@ -197,6 +255,7 @@ func (g *Game) closePeriodAtExpiry() {
 func (g *Game) closePeriod(endedAtMs int64, status periodStatus) {
 	g.stopPlayClocks(endedAtMs)
 	g.periodStatus = status
+	g.state.InOvertime = false
 	g.state.Phase = PhaseBetweenPeriods
 	if g.state.Period == g.rules.Periods {
 		g.state.Phase = PhaseRegulationEnded
