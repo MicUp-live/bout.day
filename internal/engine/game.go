@@ -4,7 +4,7 @@ import "errors"
 
 var (
 	ErrInvalidRuleset    = errors.New("period count and clock durations must be positive")
-	ErrInvalidTransition = errors.New("clock transition is unavailable in the current game state")
+	ErrInvalidTransition = errors.New("transition is unavailable in the current game state")
 	ErrStaleTransition   = errors.New("clock transition precedes the last accepted transition")
 	ErrLineupInProgress  = errors.New("the configured lineup time has not elapsed")
 )
@@ -49,6 +49,8 @@ type Game struct {
 	shortPeriodAtJamEnd bool
 	periodStatus        periodStatus
 	lineupElapsedMs     int64
+	jamScores           map[JamID]*jamScore
+	teamPoints          [2]int
 }
 
 func NewGame(rules Ruleset) (*Game, error) {
@@ -56,8 +58,15 @@ func NewGame(rules Ruleset) (*Game, error) {
 		rules.PostTimeoutStartLimitMs <= 0 || rules.ShortPeriodThresholdMs <= 0 {
 		return nil, ErrInvalidRuleset
 	}
+	if rules.MaxPointsPerTrip < 0 {
+		return nil, ErrInvalidTripLimit
+	}
+	if rules.MaxPointsPerTrip == 0 {
+		rules.MaxPointsPerTrip = StandardFlatTrackRules().MaxPointsPerTrip
+	}
 	return &Game{
-		rules: rules,
+		rules:     rules,
+		jamScores: make(map[JamID]*jamScore),
 		state: GameState{
 			Phase:       PhaseScheduled,
 			PeriodClock: countdown(rules.PeriodDurationMs),
@@ -116,6 +125,10 @@ func (g *Game) StartJam(serverNowMs int64) error {
 	state.JamStartLate = lateStart
 	state.Phase = PhaseJam
 	g.state = state
+	g.jamScores[g.currentJamID()] = &jamScore{teams: [2]TeamJamScore{
+		{Trips: make([]TripScore, 1)},
+		{Trips: make([]TripScore, 1)},
+	}}
 	g.periodStatus = periodOpen
 	g.lastCommandMs = serverNowMs
 	return nil

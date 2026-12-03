@@ -8,6 +8,7 @@ type Ruleset struct {
 	PostTimeoutStartLimitMs  int64
 	ShortPeriodThresholdMs   int64
 	ResetJamNumberEachPeriod bool
+	MaxPointsPerTrip         int
 }
 
 func StandardFlatTrackRules() Ruleset {
@@ -19,5 +20,6 @@ func StandardFlatTrackRules() Ruleset {
 		PostTimeoutStartLimitMs:  30_000,
 		ShortPeriodThresholdMs:   30_000,
 		ResetJamNumberEachPeriod: true,
+		MaxPointsPerTrip:         4,
 	}
 }
