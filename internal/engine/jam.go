@@ -17,6 +17,7 @@ var (
 	ErrInvalidScoreCorrectionWindow = errors.New("the late-game score correction window cannot be negative")
 	ErrNoLeadInImmediateScoring     = errors.New("no lead jammer is awarded when every trip scores")
 	ErrInjuryContinuationDisabled   = errors.New("the ruleset does not allow injury continuation jams")
+	ErrNotLeadJammer                = errors.New("only a lead jammer who has not lost lead may call off the jam")
 )
 
 type JamID struct {
@@ -35,6 +36,13 @@ type TeamJamScore struct {
 	FirstTrip        int
 	ImmediateScoring bool
 	Lead             bool
+	Lost             bool
+	Calloff          bool
+	Injury           bool
+}
+
+func (s TeamJamScore) DisplayLead() bool {
+	return s.Lead && !s.Lost
 }
 
 type jamScore struct {
@@ -92,6 +100,22 @@ func (g *Game) SetLead(jam JamID, team TeamSide, lead bool) error {
 	return nil
 }
 
+func (g *Game) SetLost(jam JamID, team TeamSide, lost bool) error {
+	score, err := g.currentScoringTeam(jam, team)
+	if err != nil {
+		return err
+	}
+	// JamLine delta: CRG TeamJamImpl silently keeps Lost false in immediate scoring; JamLine refuses it like SetLead.
+	if score.ImmediateScoring {
+		if lost {
+			return ErrNoLeadInImmediateScoring
+		}
+		return nil
+	}
+	score.Lost = lost
+	return nil
+}
+
 func otherTeamIndex(team TeamSide) int {
 	if team == Home {
 		return 1
@@ -118,6 +142,10 @@ func (g *Game) AdvanceTrip(jam JamID, team TeamSide, trip int) error {
 		return ErrInvalidTransition
 	}
 	score.Trips = append(score.Trips, TripScore{})
+	// Mirrors CRG Team ADD_TRIP: leaving a trip while nobody holds lead ends this jammer's eligibility.
+	if !score.ImmediateScoring && !score.Lead && !g.jamScores[jam].teams[otherTeamIndex(team)].Lead {
+		score.Lost = true
+	}
 	return nil
 }
 
@@ -139,6 +167,56 @@ func (g *Game) RecordStarPass(jam JamID, team TeamSide, trip int) error {
 	for next := trip; next < len(score.Trips); next++ {
 		score.Trips[next] = TripScore{AfterStarPass: score.Trips[next].BeforeStarPass}
 	}
+	// Mirrors CRG Team STAR_PASS: removing the star loses lead, and on the initial trip it also ends eligibility.
+	if !score.ImmediateScoring && (score.Lead || (len(score.Trips) == 1 && !g.jamScores[jam].teams[otherTeamIndex(team)].Lead)) {
+		score.Lost = true
+	}
+	return nil
+}
+
+// Lost stays set, as in CRG Team.setStarPass(false); the scorekeeper clears it with SetLost if the pass never happened.
+func (g *Game) ClearStarPass(jam JamID, team TeamSide) error {
+	score, err := g.currentScoringTeam(jam, team)
+	if err != nil {
+		return err
+	}
+	if score.StarPassTrip == 0 {
+		return nil
+	}
+	for trip := score.StarPassTrip - 1; trip < len(score.Trips); trip++ {
+		score.Trips[trip] = TripScore{BeforeStarPass: score.Trips[trip].BeforeStarPass + score.Trips[trip].AfterStarPass}
+	}
+	score.StarPassTrip = 0
+	return nil
+}
+
+func (g *Game) RemoveScoringTrip(jam JamID, team TeamSide, trip int) error {
+	score, err := g.currentScoringTeam(jam, team)
+	if err != nil {
+		return err
+	}
+	if trip < score.FirstTrip || trip > len(score.Trips) {
+		return ErrInvalidTrip
+	}
+	removed := score.Trips[trip-1]
+	if trip == len(score.Trips) && trip == score.FirstTrip {
+		// Mirrors CRG ScoringTrip REMOVE: the only trip of a scorecard stays and is zeroed.
+		score.Trips[trip-1] = TripScore{}
+	} else {
+		// JamLine delta: CRG lets a later trip's points renumber onto the initial trip; JamLine keeps the initial trip scoreless outside immediate scoring.
+		if trip == 1 && !score.ImmediateScoring && score.Trips[1] != (TripScore{}) {
+			return ErrInvalidTripScore
+		}
+		score.Trips = append(score.Trips[:trip-1], score.Trips[trip:]...)
+		switch {
+		case trip < score.StarPassTrip:
+			score.StarPassTrip--
+		// CRG TeamJamImpl.itemRemoved means to hand the pass to the following trip, but its loop lacks a break and moves the pass to trip 2; JamLine follows the intent.
+		case trip == score.StarPassTrip && trip > len(score.Trips):
+			score.StarPassTrip = 0
+		}
+	}
+	g.teamPoints[team-Home] -= removed.BeforeStarPass + removed.AfterStarPass
 	return nil
 }
 

@@ -55,7 +55,7 @@ func TestScoreboardOperatorStartsOvertimeAfterRegulation(t *testing.T) {
 	must(t, game.StartOvertime(ended+95_000))
 }
 
-// Ported from CRG ScoreBoard TeamJamImplTests.testNoLostInOvertime: every overtime trip scores and no lead is awarded.
+// JamLine delta: CRG TeamJamImpl silently keeps Lead false in immediate scoring; JamLine refuses it.
 func TestScorekeeperScoresTheInitialTripInOvertime(t *testing.T) {
 	game := newGame(t, shortPeriodRules())
 	ended := endRegulation(t, game)
@@ -101,6 +101,7 @@ func TestScoreboardOperatorCannotStartOvertimeBeforeRegulationEnds(t *testing.T)
 	}
 }
 
+// JamLine delta: CRG _endTimeout at period end calls _possiblyEndPeriod but keeps InOvertime, and the SBO then startOvertime() for a fresh overtime lineup. WFTDA glossary (Lineup Time) allows only one lineup between consecutive jams and forbids restarting it after a timeout, so JamLine stays in overtime and starts the jam from the post-timeout window.
 func TestScoreboardOperatorCallsATimeoutDuringOvertimeLineup(t *testing.T) {
 	game := newGame(t, shortPeriodRules())
 	ended := endRegulation(t, game)

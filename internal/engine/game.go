@@ -198,10 +198,24 @@ func (g *Game) EndJam(serverNowMs int64) error {
 	if g.state.Phase != PhaseJam {
 		return ErrInvalidTransition
 	}
+	g.endJam(serverNowMs)
+	return nil
+}
+
+func (g *Game) endJam(serverNowMs int64) {
 	snapshot := g.captureUndo(TransitionEndJam)
 	jamEndMs := serverNowMs
-	if g.state.JamClock.ComputeDisplayMs(serverNowMs) == 0 {
+	timeExpired := g.state.JamClock.ComputeDisplayMs(serverNowMs) == 0
+	if timeExpired {
 		jamEndMs = g.state.JamClock.StartedAtServerMs + g.state.JamClock.BaseMs
+	}
+	if jam := g.jamScores[g.currentJamID()]; !timeExpired && !jam.teams[0].Injury && !jam.teams[1].Injury {
+		// Mirrors CRG Team.stopJam: a jam stopped early while a team holds lead is recorded as that team's call-off.
+		for i := range jam.teams {
+			if jam.teams[i].DisplayLead() {
+				jam.teams[i].Calloff = true
+			}
+		}
 	}
 	g.lastJamEndedAtMs = jamEndMs
 	g.state.JamClock = g.state.JamClock.StopAt(jamEndMs)
@@ -221,7 +235,6 @@ func (g *Game) EndJam(serverNowMs int64) error {
 	}
 	g.lastCommandMs = serverNowMs
 	g.undo.push(snapshot)
-	return nil
 }
 
 func (g *Game) EndPeriod(serverNowMs int64) error {

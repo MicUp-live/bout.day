@@ -108,6 +108,12 @@ func (g *Game) ClockUndo(serverNowMs int64) error {
 		deletedJams[jam] = true
 	}
 	g.jamOrder = g.jamOrder[:snapshot.jamCount]
+	if jam := g.jamScores[g.currentJamID()]; snapshot.transition == TransitionEndJam && jam != nil {
+		// Mirrors CRG Team.restoreSnapshot clearing jam-end flags once the jam runs again. JamLine delta: CRG also restores Lead and Lost, but clock undo here never rewinds scorekeeper entries.
+		for i := range jam.teams {
+			jam.teams[i].Calloff, jam.teams[i].Injury = false, false
+		}
+	}
 	stoppedAtMs := serverNowMs
 	if snapshot.transition == TransitionEndJam {
 		stoppedAtMs = undoneJamEndMs
