@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Deploy JamLine OpenTofu infrastructure"
+#MISE depends=["infra:validate"]
+set -euo pipefail
+
+cd infra
+tofu init -input=false
+tofu apply "$@"

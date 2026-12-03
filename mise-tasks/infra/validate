@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Format-check and validate OpenTofu configuration"
+set -euo pipefail
+
+cd infra
+tofu fmt -check -recursive
+tofu init -backend=false -input=false
+tofu validate

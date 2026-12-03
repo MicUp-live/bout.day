@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Apply single-statement SQL migrations"
+set -euo pipefail
+
+echo "Migrations will be applied from internal/store/dsql/migrations/ once Milestone 2 begins."

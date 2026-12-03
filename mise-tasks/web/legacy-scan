@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Run Chrome Modern Web Guidance legacy-scan on web/"
+set -euo pipefail
+
+if [ ! -f web/package.json ]; then
+  echo "web/package.json not initialized yet; skipping legacy-scan."
+  exit 0
+fi
+
+cd web
+npx modern-web-guidance@latest legacy-scan

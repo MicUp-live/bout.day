@@ -1,0 +1,7 @@
+[tools]
+go = "1.26"
+node = "22"
+opentofu = "1.9"
+
+[env]
+_.python.venv = { path = ".venv", create = true }

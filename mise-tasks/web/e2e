@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Run Playwright viewport and OBS overlay E2E tests"
+set -euo pipefail
+
+if [ ! -f web/package.json ]; then
+  echo "web/package.json not initialized yet; skipping Playwright E2E."
+  exit 0
+fi
+
+cd web
+npx playwright test

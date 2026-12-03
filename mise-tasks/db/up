@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Start local PostgreSQL 16 container for development"
+set -euo pipefail
+
+docker run -d \
+  --name jamline-pg16 \
+  -e POSTGRES_USER=jamline \
+  -e POSTGRES_PASSWORD=jamline \
+  -e POSTGRES_DB=jamline \
+  -p 5432:5432 \
+  postgres:16-alpine || docker start jamline-pg16

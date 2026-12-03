@@ -1,0 +1,20 @@
+# Ephemeral local TDD unit tests ("cattle")
+*_local_test.go
+*.local.test.js
+*.local.test.jsx
+
+# Build & tool artifacts
+bin/
+dist/
+web/node_modules/
+web/dist/
+.venv/
+
+# OpenTofu / Terraform
+infra/.terraform/
+infra/.terraform.lock.hcl
+infra/*.tfstate
+infra/*.tfstate.*
+infra/*.tfvars
+!infra/terraform.tfvars.example
+infra/tfplan

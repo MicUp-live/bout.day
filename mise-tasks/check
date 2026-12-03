@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Run all pre-commit verification gates"
+#MISE depends=["test:contracts", "infra:validate", "web:legacy-scan", "web:e2e"]
+set -euo pipefail
+
+echo "All JamLine verification gates passed."
