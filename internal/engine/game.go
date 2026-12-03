@@ -51,6 +51,7 @@ type Game struct {
 	lineupElapsedMs     int64
 	jamScores           map[JamID]*jamScore
 	teamPoints          [2]int
+	previousJamID       JamID
 }
 
 func NewGame(rules Ruleset) (*Game, error) {
@@ -60,6 +61,9 @@ func NewGame(rules Ruleset) (*Game, error) {
 	}
 	if rules.MaxPointsPerTrip < 0 {
 		return nil, ErrInvalidTripLimit
+	}
+	if rules.LateScoreCorrectionThresholdMs < 0 {
+		return nil, ErrInvalidScoreCorrectionWindow
 	}
 	if rules.MaxPointsPerTrip == 0 {
 		rules.MaxPointsPerTrip = StandardFlatTrackRules().MaxPointsPerTrip
@@ -124,6 +128,7 @@ func (g *Game) StartJam(serverNowMs int64) error {
 	state.JamClock = countdown(jamDurationMs).StartAt(serverNowMs)
 	state.JamStartLate = lateStart
 	state.Phase = PhaseJam
+	g.previousJamID = g.currentJamID()
 	g.state = state
 	g.jamScores[g.currentJamID()] = &jamScore{teams: [2]TeamJamScore{
 		{Trips: make([]TripScore, 1)},

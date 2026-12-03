@@ -24,11 +24,11 @@ func (g *Game) Score() BoutScore {
 }
 
 func (g *Game) TeamJamScore(jam JamID, team TeamSide) (TeamJamScore, bool) {
-	score, ok := g.jamScores[jam]
-	if !ok || (team != Home && team != Away) {
+	score, err := g.scoringTeam(jam, team)
+	if err != nil {
 		return TeamJamScore{}, false
 	}
-	teamScore := score.teams[team-Home]
+	teamScore := *score
 	teamScore.Trips = slices.Clone(teamScore.Trips)
 	return teamScore, true
 }

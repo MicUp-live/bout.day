@@ -6,13 +6,15 @@ import (
 )
 
 var (
-	ErrInvalidTripLimit  = errors.New("maximum points per trip cannot be negative")
-	ErrUnknownJam        = errors.New("jam has not started")
-	ErrNotCurrentJam     = errors.New("scoring command targets a different jam")
-	ErrInvalidTrip       = errors.New("scoring command targets an unavailable trip")
-	ErrInvalidTripScore  = errors.New("points are incompatible with the scoring trip")
-	ErrScoreOverflow     = errors.New("team score would exceed the maximum representable score")
-	ErrStarAlreadyPassed = errors.New("the team has already passed the star in this jam")
+	ErrInvalidTripLimit             = errors.New("maximum points per trip cannot be negative")
+	ErrUnknownJam                   = errors.New("jam has not started")
+	ErrNotCurrentJam                = errors.New("scoring command targets a different jam")
+	ErrInvalidTrip                  = errors.New("scoring command targets an unavailable trip")
+	ErrInvalidTripScore             = errors.New("points are incompatible with the scoring trip")
+	ErrScoreOverflow                = errors.New("team score would exceed the maximum representable score")
+	ErrStarAlreadyPassed            = errors.New("the team has already passed the star in this jam")
+	ErrScoreCorrectionClosed        = errors.New("the score correction window for this jam has closed")
+	ErrInvalidScoreCorrectionWindow = errors.New("the late-game score correction window cannot be negative")
 )
 
 type JamID struct {
@@ -39,7 +41,7 @@ func (g *Game) currentJamID() JamID {
 }
 
 func (g *Game) AdvanceTrip(jam JamID, team TeamSide, trip int) error {
-	score, err := g.scoringTeam(jam, team)
+	score, err := g.currentScoringTeam(jam, team)
 	if err != nil {
 		return err
 	}
@@ -57,7 +59,7 @@ func (g *Game) AdvanceTrip(jam JamID, team TeamSide, trip int) error {
 }
 
 func (g *Game) RecordStarPass(jam JamID, team TeamSide, trip int) error {
-	score, err := g.scoringTeam(jam, team)
+	score, err := g.currentScoringTeam(jam, team)
 	if err != nil {
 		return err
 	}
@@ -78,10 +80,34 @@ func (g *Game) RecordStarPass(jam JamID, team TeamSide, trip int) error {
 }
 
 func (g *Game) SetTripScore(jam JamID, team TeamSide, trip int, points TripScore) error {
+	score, err := g.currentScoringTeam(jam, team)
+	if err != nil {
+		return err
+	}
+	return g.setTripScore(score, team, trip, points)
+}
+
+func (g *Game) CorrectTripScore(serverNowMs int64, jam JamID, team TeamSide, trip int, points TripScore) error {
+	// Use server receipt time so a replay cannot backdate a correction into a closed window.
+	if serverNowMs < g.lastCommandMs {
+		return ErrStaleTransition
+	}
 	score, err := g.scoringTeam(jam, team)
 	if err != nil {
 		return err
 	}
+	if jam != g.currentJamID() {
+		if jam != g.previousJamID || g.state.Phase != PhaseJam || g.state.JamClock.ComputeDisplayMs(serverNowMs) == 0 {
+			return ErrScoreCorrectionClosed
+		}
+		if g.state.Period == g.rules.Periods && g.state.PeriodClock.ComputeDisplayMs(serverNowMs) < g.rules.LateScoreCorrectionThresholdMs {
+			return ErrScoreCorrectionClosed
+		}
+	}
+	return g.setTripScore(score, team, trip, points)
+}
+
+func (g *Game) setTripScore(score *TeamJamScore, team TeamSide, trip int, points TripScore) error {
 	if trip < 1 || trip > len(score.Trips) {
 		return ErrInvalidTrip
 	}
@@ -109,10 +135,14 @@ func (g *Game) SetTripScore(jam JamID, team TeamSide, trip int, points TripScore
 	return nil
 }
 
-func (g *Game) scoringTeam(jam JamID, team TeamSide) (*TeamJamScore, error) {
+func (g *Game) currentScoringTeam(jam JamID, team TeamSide) (*TeamJamScore, error) {
 	if jam != g.currentJamID() {
 		return nil, ErrNotCurrentJam
 	}
+	return g.scoringTeam(jam, team)
+}
+
+func (g *Game) scoringTeam(jam JamID, team TeamSide) (*TeamJamScore, error) {
 	if team != Home && team != Away {
 		return nil, ErrUnknownTeam
 	}
