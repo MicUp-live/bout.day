@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Run scripts/vignettes/ Playwright E2E and generate walkthrough HTML"
+set -euo pipefail
+
+if [ ! -f web/package.json ] || [ -z "$(ls -A scripts/vignettes 2>/dev/null)" ]; then
+  echo "Vignettes not initialized yet; skipping web:vignettes."
+  exit 0
+fi
+
+cd web
+npx playwright test ../scripts/vignettes

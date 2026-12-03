@@ -1,0 +1,1174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JamLine (jamline.app) — Agent Implementation Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/*
+ * Tier 3 Utilitarian · Agent Implementation Blueprint (Dark Terminal Slate)
+ * Hero: Answer-first IBM Plex Sans headline + asymmetric 2-column constraints & build-stack split
+ * Section order: Hard Invariants -> Repo & Dependency Graph -> Aurora DSQL DDL -> Go Interfaces & Clock Engine -> HNSO Role-Lock Sequence -> API & AppSync Contract -> OpenTofu Manifest -> Preact Responsive UI & Offline Binary -> Light-Band Verification Gates -> Sources
+ * Fonts: IBM Plex Sans (display & body), IBM Plex Mono (code, SQL, contracts, ticks)
+ * Palette: Dark Terminal Slate (#0F1216) + Crisp Ice Ink (#F1F5F9 / #CBD5E1 / #A8B8CC) + Emerald (#10B981 / #34D399) + Amber (#F59E0B / #FBBF24) + Light Band (#F8FAFC)
+ * Image radius: 0px (vector-only schematic report)
+ * Emphasis moment: Asymmetric hero target-stack split
+ * Signature element: Go Package Dependency Architecture SVG + Role-Lock & Clock-Fencing Pipeline SVG
+ * Chart types: Layered dependency graph SVG, Dual-lane protocol sequence SVG
+ */
+
+:root {
+  --paper: #0F1216;
+  --ink: #F1F5F9;
+  --ink2: #CBD5E1;
+  --mute: #A8B8CC;
+  --hair: #2A3441;
+  --accent: #10B981;
+  --accent-text: #34D399;
+  --accent-2: #F59E0B;
+  --accent-2-text: #FBBF24;
+  --code-bg: #171D24;
+  --band-bg: #F8FAFC;
+  --band-ink: #0F172A;
+  --band-ink2: #334155;
+  --band-mute: #475569;
+  --band-hair: #CBD5E1;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 16px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+}
+
+.page {
+  padding: 64px clamp(24px, 9.5vw, 112px) 84px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 0 24px;
+}
+
+.span-12 { grid-column: 1 / -1; }
+.span-10 { grid-column: 1 / span 10; }
+.span-8  { grid-column: 1 / span 8; }
+.col-1-5 { grid-column: 1 / span 5; }
+.col-6-12 { grid-column: 6 / -1; }
+.col-1-6 { grid-column: 1 / span 6; }
+.col-7-12 { grid-column: 7 / -1; }
+
+.measure { max-width: 68ch; }
+
+/* Typography */
+h1 {
+  font-family: 'IBM Plex Sans', sans-serif;
+  font-size: clamp(34px, 4.2vw, 52px);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+  margin: 0 0 20px;
+  text-wrap: balance;
+  max-width: 24ch;
+}
+
+.deck {
+  font-size: 18px;
+  line-height: 1.55;
+  color: var(--ink2);
+  max-width: 66ch;
+  margin: 0 0 36px;
+}
+
+h2 {
+  font-family: 'IBM Plex Sans', sans-serif;
+  font-size: clamp(23px, 2.3vw, 30px);
+  font-weight: 600;
+  line-height: 1.22;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  margin: 0 0 18px;
+  text-wrap: balance;
+}
+
+h3 {
+  font-family: 'IBM Plex Sans', sans-serif;
+  font-size: 17.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--accent-text);
+  margin: 22px 0 8px;
+}
+
+p {
+  margin: 0 0 16px;
+  color: var(--ink2);
+}
+
+p strong, li strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+a {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+code {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 13.5px;
+  color: var(--ink);
+  background: var(--code-bg);
+  padding: 1px 5px;
+}
+
+/* Sections */
+.sec {
+  margin-top: 66px;
+  padding-top: 28px;
+  border-top: 1px solid var(--hair);
+}
+
+/* Hero Split */
+.hero-split {
+  padding-top: 24px;
+  border-top: 2px solid var(--accent);
+}
+
+.spec-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--hair);
+  font-size: 14.5px;
+}
+
+.spec-key {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 13px;
+  color: var(--mute);
+  white-space: nowrap;
+}
+
+.spec-val {
+  color: var(--ink);
+  font-weight: 500;
+  text-align: right;
+}
+
+/* Open Lists */
+ul.clean-list {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 20px;
+}
+
+ul.clean-list li {
+  position: relative;
+  padding-left: 18px;
+  margin-bottom: 11px;
+  color: var(--ink2);
+}
+
+ul.clean-list li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  width: 6px;
+  height: 6px;
+  background: var(--accent);
+}
+
+/* Code / DDL Blocks (open hairline, 0 cards) */
+pre.code-block {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink);
+  background: var(--code-bg);
+  margin: 18px 0 24px;
+  padding: 18px 20px;
+  border-left: 3px solid var(--accent);
+  overflow-x: auto;
+}
+
+pre.code-block.amber {
+  border-left-color: var(--accent-2);
+}
+
+/* Open Tables (max 3) */
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 22px 0 12px;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+
+thead th {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  color: var(--mute);
+  padding: 10px 16px 10px 0;
+  border-bottom: 2px solid var(--ink);
+  white-space: nowrap;
+}
+
+tbody td {
+  padding: 13px 16px 13px 0;
+  border-bottom: 1px solid var(--hair);
+  color: var(--ink2);
+  vertical-align: top;
+}
+
+tbody td:first-child {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Figures & SVGs */
+figure {
+  margin: 28px 0 16px;
+  padding: 0;
+}
+
+.fig-title {
+  font-family: 'IBM Plex Sans', sans-serif;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink);
+  margin: 0 0 14px;
+}
+
+figure svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+figcaption {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mute);
+  margin-top: 10px;
+}
+
+/* Full-Bleed Contrasting Light Band (max 1) */
+.light-band {
+  background: var(--band-bg);
+  color: var(--band-ink);
+  padding: 64px clamp(24px, 9.5vw, 112px);
+  margin: 72px 0 0;
+}
+
+.light-band h2 {
+  color: var(--band-ink);
+}
+
+.light-band p {
+  color: var(--band-ink2);
+}
+
+.light-band code {
+  background: #E2E8F0;
+  color: #0F172A;
+}
+
+.light-band thead th {
+  color: var(--band-mute);
+  border-bottom-color: var(--band-ink);
+}
+
+.light-band tbody td {
+  color: var(--band-ink2);
+  border-bottom-color: var(--band-hair);
+}
+
+.light-band tbody td:first-child {
+  color: var(--band-ink);
+}
+
+/* Sources */
+.sources-sec {
+  padding: 56px clamp(24px, 9.5vw, 112px) 84px;
+}
+
+ol.sources-list {
+  padding-left: 22px;
+  margin: 16px 0 0;
+  max-width: 72ch;
+}
+
+ol.sources-list li {
+  margin-bottom: 10px;
+  font-size: 14.5px;
+  color: var(--ink2);
+}
+
+@media (max-width: 900px) {
+  .col-1-5, .col-6-12, .col-1-6, .col-7-12, .span-8, .span-10 {
+    grid-column: 1 / -1;
+  }
+  .col-6-12, .col-7-12 {
+    margin-top: 24px;
+  }
+}
+</style>
+</head>
+<body>
+
+<main>
+<div class="page">
+
+  <!-- HERO: Answer-first Implementation Spec -->
+  <header class="grid">
+    <div class="span-10">
+      <h1>Build JamLine (jamline.app): A Serverless AWS Roller Derby Scoreboard in Go and Preact</h1>
+      <p class="deck">
+        This specification is an execution blueprint for an autonomous coding agent refactoring the legacy Java CRG ScoreBoard (<a href="https://github.com/rollerderby/scoreboard" target="_blank" rel="noopener noreferrer"><code>rollerderby/scoreboard</code></a>) into a zero-idle-cost AWS serverless platform. Follow the hard invariants, repository layout, Aurora DSQL DDL, API contracts, and automated exit gates below in order.
+      </p>
+    </div>
+
+    <div class="span-12 grid hero-split">
+      <div class="col-1-5">
+        <h3>Target Runtime &amp; Cost Envelope</h3>
+        <div class="spec-row"><span class="spec-key">backend</span><span class="spec-val">Go 1.26 (ARM64 Lambda; optional post-v1 CLI)</span></div>
+        <div class="spec-row"><span class="spec-key">frontend</span><span class="spec-val">Vite + Preact static SPA (S3 + CF)</span></div>
+        <div class="spec-row"><span class="spec-key">database</span><span class="spec-val">Amazon Aurora DSQL (PG16 local)</span></div>
+        <div class="spec-row"><span class="spec-key">realtime</span><span class="spec-val">AWS AppSync Events (WSS pub/sub)</span></div>
+        <div class="spec-row"><span class="spec-key">iac</span><span class="spec-val">OpenTofu (us-east-2, $5 budget cap)</span></div>
+        <div class="spec-row"><span class="spec-key">toolchain</span><span class="spec-val">mise (.mise.toml + file-based mise-tasks/)</span></div>
+      </div>
+      <div class="col-6-12">
+        <h3>Non-Negotiable Build Invariants</h3>
+        <ul class="clean-list">
+          <li><strong>Zero server clock ticks:</strong> Never run background loops or cron jobs to tick clocks. Persist timestamp anchors only; one device-locked SBO laptop acts as the bout Master Clock via a monotonic Web Worker.</li>
+          <li><strong>Zero volunteer accounts:</strong> Only the Head NSO logs in. Volunteers claim named roles (e.g., <code>Ben → Penalty Tracker</code>) via one bout QR code; HNSO approves and locks devices in one tap.</li>
+          <li><strong>Zero cross-bout or cross-NSO OCC collisions:</strong> Partition every Aurora DSQL table by <code>bout_id</code> and NSO write domain, and enforce fencing via <code>lease_epoch</code>.</li>
+          <li><strong>Configurable generic rulesets:</strong> Implement the standard Flat Track Roller Derby root ruleset with data-driven overrides (such as sudden scoring, injury continuation, custom period/jam durations, foul-out limits, and single-period formats) plus a free-text <code>sanctioning_body</code> metadata field.</li>
+          <li><strong>Upstream attribution &amp; contribution:</strong> Credit <a href="https://github.com/rollerderby/scoreboard" target="_blank" rel="noopener noreferrer">CRG ScoreBoard (<code>rollerderby/scoreboard</code>)</a> as the upstream inspiration. Whenever updating overlapping logic—specifically ruleset edge cases, penalty definitions, or StatsBook <code>.xlsx</code> export mappings—document the delta and encourage contributing fixes back upstream via <a href="https://github.com/rollerderby/scoreboard/issues" target="_blank" rel="noopener noreferrer">upstream issues/PRs</a>.</li>
+        </ul>
+      </div>
+    </div>
+  </header>
+
+  <!-- SECTION 1: Repository Layout & Clean Boundary Graph -->
+  <section class="sec grid">
+    <div class="span-8 measure">
+      <h2>Keep the roller derby domain engine pure Go so one codebase targets Lambda and track LAN</h2>
+      <p>
+        Do not couple domain logic to AWS SDKs, HTTP handlers, or SQL drivers. Port CRG's <code>core/game/</code> (17 files, 6,044 LOC), <code>rules/Rule.java</code>, and <code>config/penalties/*.json</code> into a zero-dependency <code>internal/engine</code> package. Hide persistence behind <code>store.Repository</code> (Aurora DSQL in AWS, SQLite or PostgreSQL locally) and real-time broadcast behind <code>pubsub.Broadcaster</code> (AWS AppSync Events in AWS, an embedded WebSocket hub in local mode).
+      </p>
+    </div>
+
+    <div class="span-12">
+      <figure>
+        <div class="fig-title">Three entrypoints share one pure-Go rules engine and swappable storage and pub/sub adapters</div>
+        <svg viewBox="0 0 720 356" width="100%" role="img" aria-label="Dependency architecture diagram showing cmd/api, cmd/worker, and cmd/local depending on internal/engine, internal/service, and swappable store and pubsub interfaces">
+          <defs>
+            <marker id="arr-em" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+              <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#34D399" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </marker>
+            <marker id="arr-sl" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+              <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#94A3B8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </marker>
+          </defs>
+
+          <!-- Top Row: 3 Entrypoints -->
+          <rect x="20" y="20" width="204" height="68" rx="8" fill="#171D24" stroke="#34D399" stroke-width="1.4"/>
+          <text x="122" y="48" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13.5" font-weight="600" fill="#F1F5F9">cmd/api (Lambda)</text>
+          <text x="122" y="70" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#A8B8CC">HTTP API v2 commands</text>
+
+          <rect x="258" y="20" width="204" height="68" rx="8" fill="#171D24" stroke="#FBBF24" stroke-width="1.4"/>
+          <text x="360" y="48" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13.5" font-weight="600" fill="#F1F5F9">cmd/worker (SQS)</text>
+          <text x="360" y="70" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#A8B8CC">excelize StatsBook .xlsx</text>
+
+          <rect x="496" y="20" width="204" height="68" rx="8" fill="#171D24" stroke="#94A3B8" stroke-width="1.4"/>
+          <text x="598" y="48" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13.5" font-weight="600" fill="#94A3B8">cmd/local (Optional)</text>
+          <text x="598" y="70" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#A8B8CC">Post-v1 LAN parachute</text>
+
+          <!-- Arrows down to Service + Engine -->
+          <line x1="122" y1="88" x2="122" y2="128" stroke="#34D399" stroke-width="1.5" marker-end="url(#arr-em)"/>
+          <line x1="360" y1="88" x2="360" y2="128" stroke="#94A3B8" stroke-width="1.5" marker-end="url(#arr-sl)"/>
+          <line x1="598" y1="88" x2="598" y2="128" stroke="#94A3B8" stroke-width="1.5" marker-end="url(#arr-sl)"/>
+
+          <!-- Middle Band: Pure Domain Core -->
+          <rect x="20" y="134" width="680" height="76" rx="8" fill="#0D2820" stroke="#10B981" stroke-width="1.6"/>
+          <text x="360" y="164" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="14.5" font-weight="600" fill="#34D399">internal/engine + internal/service</text>
+          <text x="360" y="189" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13" fill="#CBD5E1">Flat-track ruleset engine · Timestamp anchors · clockUndo ring · Role-lock fencing</text>
+
+          <!-- Arrows down to Adapters -->
+          <line x1="185" y1="210" x2="185" y2="250" stroke="#34D399" stroke-width="1.5" marker-end="url(#arr-em)"/>
+          <line x1="535" y1="210" x2="535" y2="250" stroke="#34D399" stroke-width="1.5" marker-end="url(#arr-em)"/>
+
+          <!-- Bottom Row: Swappable Adapters -->
+          <rect x="20" y="256" width="328" height="80" rx="8" fill="#171D24" stroke="#2A3441" stroke-width="1.4"/>
+          <text x="184" y="286" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13.5" font-weight="600" fill="#F1F5F9">store.Repository</text>
+          <text x="184" y="308" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#A8B8CC">AWS: Aurora DSQL (pgx/v5 + IAM token)</text>
+          <text x="184" y="325" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#A8B8CC">Local: PostgreSQL 16 or SQLite</text>
+
+          <rect x="372" y="256" width="328" height="80" rx="8" fill="#171D24" stroke="#2A3441" stroke-width="1.4"/>
+          <text x="536" y="286" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13.5" font-weight="600" fill="#F1F5F9">pubsub.Broadcaster</text>
+          <text x="536" y="308" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#A8B8CC">AWS: AppSync Events (1 IAM HTTP POST)</text>
+          <text x="536" y="325" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#A8B8CC">Local: Embedded Gorilla / coder WebSocket hub</text>
+        </svg>
+        <figcaption>Recommended monorepo folders: <code>cmd/</code>, <code>internal/engine/</code>, <code>internal/service/</code>, <code>internal/store/</code>, <code>internal/pubsub/</code>, <code>internal/statsbook/</code>, <code>infra/</code> (OpenTofu), and <code>web/</code> (Vite + Preact).</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- SECTION 2: Aurora DSQL Schema & Migration Rules -->
+  <section class="sec grid">
+    <div class="span-8 measure">
+      <h2>Apply role-partitioned Aurora DSQL migrations one statement at a time</h2>
+      <p>
+        Aurora DSQL requires single-statement DDL execution and asynchronous index creation (<code>CREATE INDEX ASYNC</code> / <code>CREATE UNIQUE INDEX ASYNC</code>). Partition every live table by <code>bout_id</code> and NSO write domain so simultaneous multi-track bouts and concurrent NSOs (SBO, SK1, SK2, PLT1, PLT2, PBT) never contend on the same rows. Wrap all DSQL transactions in a bounded retry helper for <code>SQLSTATE 40001</code>.
+      </p>
+    </div>
+
+    <div class="span-12">
+<pre class="code-block">-- Core bout record (organization-agnostic ruleset &amp; optional sanctioning label)
+CREATE TABLE IF NOT EXISTS bouts (
+  bout_id          TEXT PRIMARY KEY,
+  short_code       TEXT NOT NULL,
+  tournament_id    TEXT,
+  league_id        TEXT NOT NULL,
+  sanctioning_body TEXT NOT NULL DEFAULT '',
+  ruleset_id       TEXT NOT NULL DEFAULT 'standard-flat-track',
+  ruleset_json     TEXT NOT NULL,
+  status           TEXT NOT NULL DEFAULT 'scheduled', -- scheduled | live | final
+  current_period   INT  NOT NULL DEFAULT 0,
+  current_jam      INT  NOT NULL DEFAULT 0,
+  in_jam           BOOLEAN NOT NULL DEFAULT FALSE,
+  in_overtime      BOOLEAN NOT NULL DEFAULT FALSE,
+  in_sudden_score  BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS idx_bouts_short_code ON bouts (short_code);
+
+-- Timestamp-anchored clocks (SBO single-writer; clock_type: period|jam|lineup|timeout|intermission)
+CREATE TABLE IF NOT EXISTS bout_clocks (
+  bout_id              TEXT NOT NULL,
+  clock_type           TEXT NOT NULL,
+  running              BOOLEAN NOT NULL DEFAULT FALSE,
+  base_ms              BIGINT NOT NULL DEFAULT 0,
+  started_at_server_ms BIGINT NOT NULL DEFAULT 0,
+  max_ms               BIGINT NOT NULL DEFAULT 0,
+  count_down           BOOLEAN NOT NULL DEFAULT TRUE,
+  PRIMARY KEY (bout_id, clock_type)
+);
+
+-- Non-destructive clockUndo ring buffer (retain last 5 pre-transition clock snapshots)
+CREATE TABLE IF NOT EXISTS bout_clock_snapshots (
+  bout_id        TEXT NOT NULL,
+  snapshot_seq   BIGINT NOT NULL,
+  clocks_json    TEXT NOT NULL,
+  jam_state_json TEXT NOT NULL,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (bout_id, snapshot_seq)
+);
+
+-- Device-bound role locks &amp; HNSO named-role approval queue (auto-populates StatsBook IGRF)
+CREATE TABLE IF NOT EXISTS bout_role_locks (
+  bout_id        TEXT NOT NULL,
+  role           TEXT NOT NULL, -- sbo | jt | sk1 | sk2 | plt1 | plt2 | pbt | hnso
+  device_id      TEXT NOT NULL,
+  official_name  TEXT NOT NULL, -- e.g. 'Ben'
+  status         TEXT NOT NULL, -- pending | locked | revoked
+  lease_epoch    BIGINT NOT NULL DEFAULT 1,
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (bout_id, role, device_id)
+);
+
+-- Disjoint NSO write tables (SK1/SK2 isolated by team_id; PLT by position; PBT by UUID)
+CREATE TABLE IF NOT EXISTS scoring_trips (
+  bout_id      TEXT NOT NULL,
+  period_no    INT  NOT NULL,
+  jam_no       INT  NOT NULL,
+  team_id      TEXT NOT NULL,
+  trip_no      INT  NOT NULL,
+  points       INT  NOT NULL DEFAULT 0,
+  after_sp     BOOLEAN NOT NULL DEFAULT FALSE,
+  PRIMARY KEY (bout_id, period_no, jam_no, team_id, trip_no)
+);
+
+CREATE TABLE IF NOT EXISTS fieldings (
+  bout_id      TEXT NOT NULL,
+  period_no    INT  NOT NULL,
+  jam_no       INT  NOT NULL,
+  team_id      TEXT NOT NULL,
+  position     TEXT NOT NULL, -- jammer | pivot | blocker1 | blocker2 | blocker3
+  skater_id    TEXT NOT NULL,
+  not_on_track BOOLEAN NOT NULL DEFAULT FALSE,
+  PRIMARY KEY (bout_id, period_no, jam_no, team_id, position)
+);
+
+CREATE TABLE IF NOT EXISTS box_trips (
+  bout_id              TEXT NOT NULL,
+  box_trip_id          TEXT NOT NULL,
+  team_id              TEXT NOT NULL,
+  skater_id            TEXT NOT NULL,
+  is_current           BOOLEAN NOT NULL DEFAULT TRUE,
+  clock_running        BOOLEAN NOT NULL DEFAULT FALSE,
+  base_ms              BIGINT  NOT NULL DEFAULT 30000,
+  started_at_server_ms BIGINT  NOT NULL DEFAULT 0,
+  PRIMARY KEY (bout_id, box_trip_id)
+);
+
+-- Append-only event log (WSS gap catch-up + audit actor_name + StatsBook replay)
+CREATE TABLE IF NOT EXISTS bout_events (
+  bout_id      TEXT NOT NULL,
+  seq          BIGINT NOT NULL,
+  actor_name   TEXT NOT NULL,
+  actor_role   TEXT NOT NULL,
+  event_type   TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (bout_id, seq)
+);
+
+-- Sponsor assets &amp; bout/tournament placements (images served directly via CloudFront + S3)
+CREATE TABLE IF NOT EXISTS sponsors (
+  league_id    TEXT NOT NULL,
+  sponsor_id   TEXT NOT NULL,
+  name         TEXT NOT NULL,
+  tier         TEXT NOT NULL, -- presenting | intermission | banner | ticker
+  asset_key    TEXT NOT NULL, -- S3 key: sponsors/{league_id}/{asset_id}.webp
+  click_url    TEXT,
+  display_ms   INT  NOT NULL DEFAULT 10000,
+  active       BOOLEAN NOT NULL DEFAULT TRUE,
+  PRIMARY KEY (league_id, sponsor_id)
+);
+
+CREATE TABLE IF NOT EXISTS bout_sponsors (
+  scope_id     TEXT NOT NULL, -- bout_id or tournament_id
+  sponsor_id   TEXT NOT NULL,
+  sort_order   INT  NOT NULL DEFAULT 0,
+  PRIMARY KEY (scope_id, sponsor_id)
+);</pre>
+    </div>
+  </section>
+
+  <!-- SECTION 3: Go Interfaces & Single-Master Clock + Role-Lock Sequence -->
+  <section class="sec grid">
+    <div class="col-1-6 measure">
+      <h2>Enforce SBO clock fencing and HNSO named-role claims at the API boundary</h2>
+      <p>
+        Every mutating command carries a signed scoped JWT (bound to <code>bout_id</code>, <code>role</code>, <code>device_id</code>, <code>official_name</code>, and <code>lease_epoch</code>) plus an <code>Idempotency-Key</code> header. For clock mutations, the backend rejects any request whose <code>device_id</code> or <code>lease_epoch</code> does not match the active <code>locked</code> row in <code>bout_role_locks</code>.
+      </p>
+      <p>
+        On the client, the locked SBO laptop runs a dedicated Web Worker computing elapsed time from <code>performance.now()</code> (never summing <code>setInterval</code> ticks) and emits only state transitions stamped with server-aligned time (calibrated via a 3-sample <code>GET /api/time</code> RTT median). Any second device opening the SBO view renders automatically in read-only <strong>Standby SBO</strong> mode until the logged-in Head NSO clicks <em>Transfer Master Clock</em>.
+      </p>
+    </div>
+
+    <div class="col-7-12">
+<pre class="code-block amber">// internal/engine/clock.go
+type ClockAnchor struct {
+  Running           bool  `json:"running"`
+  BaseMs            int64 `json:"base_ms"`
+  StartedAtServerMs int64 `json:"started_at_server_ms"`
+  MaxMs             int64 `json:"max_ms"`
+  CountDown         bool  `json:"count_down"`
+}
+
+// ComputeDisplayMs is shared by Go tests and the Preact reducer.
+func (c ClockAnchor) ComputeDisplayMs(serverNowMs int64) int64 {
+  if !c.Running {
+    return c.BaseMs
+  }
+  elapsed := max(0, serverNowMs-c.StartedAtServerMs)
+  if c.CountDown {
+    return max(0, c.BaseMs-elapsed)
+  }
+  if c.MaxMs > 0 {
+    return min(c.MaxMs, c.BaseMs+elapsed)
+  }
+  return c.BaseMs + elapsed
+}
+
+// internal/pubsub/broadcaster.go
+type Broadcaster interface {
+  Publish(ctx context.Context, channel string, delta any) error
+}</pre>
+    </div>
+
+    <div class="span-12">
+      <figure>
+        <div class="fig-title">Named volunteer claims flow through the Head NSO approval gate before unlocking scoped device tokens</div>
+        <svg viewBox="0 0 720 330" width="100%" role="img" aria-label="Sequence flow showing volunteer phone scanning bout QR, posting named role request, Head NSO approving and locking device_id and lease_epoch in DSQL, and receiving scoped token over AppSync Events">
+          <defs>
+            <marker id="seq-em" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+              <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#34D399" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </marker>
+            <marker id="seq-am" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+              <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#FBBF24" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </marker>
+          </defs>
+
+          <!-- 4 Actor Lifelines -->
+          <rect x="20" y="16" width="140" height="40" rx="6" fill="#171D24" stroke="#34D399" stroke-width="1.2"/>
+          <text x="90" y="41" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13.5" font-weight="600" fill="#F1F5F9">Volunteer Phone</text>
+          <line x1="90" y1="56" x2="90" y2="306" stroke="#2A3441" stroke-width="1.5" stroke-dasharray="4 4"/>
+
+          <rect x="200" y="16" width="140" height="40" rx="6" fill="#171D24" stroke="#94A3B8" stroke-width="1.2"/>
+          <text x="270" y="41" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13.5" font-weight="600" fill="#F1F5F9">Go Lambda + DSQL</text>
+          <line x1="270" y1="56" x2="270" y2="306" stroke="#2A3441" stroke-width="1.5" stroke-dasharray="4 4"/>
+
+          <rect x="380" y="16" width="140" height="40" rx="6" fill="#171D24" stroke="#34D399" stroke-width="1.2"/>
+          <text x="450" y="41" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13.5" font-weight="600" fill="#F1F5F9">AppSync Events</text>
+          <line x1="450" y1="56" x2="450" y2="306" stroke="#2A3441" stroke-width="1.5" stroke-dasharray="4 4"/>
+
+          <rect x="560" y="16" width="140" height="40" rx="6" fill="#171D24" stroke="#FBBF24" stroke-width="1.2"/>
+          <text x="630" y="41" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13.5" font-weight="600" fill="#F1F5F9">Head NSO Laptop</text>
+          <line x1="630" y1="56" x2="630" y2="306" stroke="#2A3441" stroke-width="1.5" stroke-dasharray="4 4"/>
+
+          <!-- Step 1: Volunteer requests role -->
+          <line x1="90" y1="92" x2="262" y2="92" stroke="#34D399" stroke-width="1.6" marker-end="url(#seq-em)"/>
+          <text x="176" y="83" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#CBD5E1">POST /role-requests ("Ben", plt1)</text>
+
+          <!-- Step 2: Lambda pushes pending to AppSync -> HNSO -->
+          <line x1="270" y1="132" x2="442" y2="132" stroke="#34D399" stroke-width="1.6" marker-end="url(#seq-em)"/>
+          <text x="356" y="123" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#34D399">POST /bouts/{id}/hnso</text>
+
+          <line x1="450" y1="154" x2="622" y2="154" stroke="#34D399" stroke-width="1.6" marker-end="url(#seq-em)"/>
+          <text x="536" y="145" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#CBD5E1">"Ben requests PLT1"</text>
+
+          <!-- Step 3: HNSO approves & locks -->
+          <line x1="630" y1="202" x2="278" y2="202" stroke="#FBBF24" stroke-width="1.6" marker-end="url(#seq-am)"/>
+          <text x="454" y="193" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#FBBF24">POST /role-locks/approve (bump lease_epoch)</text>
+
+          <!-- Step 4: Lambda publishes signed token -> Volunteer unlocks -->
+          <line x1="270" y1="252" x2="442" y2="252" stroke="#34D399" stroke-width="1.6" marker-end="url(#seq-em)"/>
+          <text x="356" y="243" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#34D399">scoped JWT + lock state</text>
+
+          <line x1="450" y1="276" x2="98" y2="276" stroke="#34D399" stroke-width="1.6" marker-end="url(#seq-em)"/>
+          <text x="274" y="267" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#CBD5E1">Unlock PLT1 console (auto-logs "Ben" to IGRF)</text>
+        </svg>
+        <figcaption>Scoped role tokens expire automatically when <code>bouts.status = 'final'</code> (or after 12 hours). League iPads provisioned by the HNSO drop the admin session cookie immediately upon locking.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- SECTION 4: API & AppSync Events Contract (Table 1) -->
+  <section class="sec grid">
+    <div class="span-8 measure">
+      <h2>Wire HTTP API v2 for commands and AppSync Events for fan-out</h2>
+      <p>
+        Every write goes through <a href="https://aws.amazon.com/api-gateway/pricing/" target="_blank" rel="noopener noreferrer">Amazon API Gateway HTTP API v2</a> ($1.00/million requests) to Go Lambda, which commits to Aurora DSQL and makes one IAM-signed HTTP POST to <a href="https://docs.aws.amazon.com/appsync/latest/eventapi/event-api-welcome.html" target="_blank" rel="noopener noreferrer">AWS AppSync Events</a> ($1.00/million operations + $0.08/million connection minutes per <a href="https://aws.amazon.com/appsync/pricing/" target="_blank" rel="noopener noreferrer">AWS AppSync Pricing</a>). Never use API Gateway WebSockets or a DynamoDB connection table.
+      </p>
+    </div>
+
+    <div class="span-12 table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Endpoint / Channel</th>
+            <th>Auth Scope</th>
+            <th>Behavior &amp; Idempotency Contract</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>GET /api/time</code></td>
+            <td>Public</td>
+            <td>Returns <code>{ server_now_ms }</code>; clients run 3-sample RTT median on boot for clock calibration</td>
+          </tr>
+          <tr>
+            <td><code>GET /api/bouts/:code/public-snapshot</code></td>
+            <td>Public (2s CF cache)</td>
+            <td>Initial spectator hydration (includes active sponsor manifest); shields Lambda &amp; DSQL from halftime QR spikes</td>
+          </tr>
+          <tr>
+            <td><code>GET /api/tournaments/:code/live</code></td>
+            <td>Public (2s CF cache)</td>
+            <td>Returns active <code>bout_id</code> summaries across all simultaneous tracks for <code>/t/:code</code> hub</td>
+          </tr>
+          <tr>
+            <td><code>POST /api/bouts/:id/commands</code></td>
+            <td>Scoped Role JWT</td>
+            <td>Requires <code>Idempotency-Key</code>; validates <code>device_id</code> + <code>lease_epoch</code>; commits DSQL + 1 AppSync POST</td>
+          </tr>
+          <tr>
+            <td><code>POST /api/bouts/:id/role-requests</code></td>
+            <td>Public (Bout Join)</td>
+            <td>Creates <code>pending</code> row in <code>bout_role_locks</code> with <code>official_name</code> + <code>device_id</code>; alerts HNSO</td>
+          </tr>
+          <tr>
+            <td><code>POST /api/bouts/:id/role-locks/approve</code></td>
+            <td>HNSO Admin Login</td>
+            <td>Atomically locks role, bumps <code>lease_epoch</code>, mints scoped JWT, or transfers Master Clock</td>
+          </tr>
+          <tr>
+            <td><code>WSS /bouts/{id}/public</code></td>
+            <td>Anonymous Subscribe</td>
+            <td>Read-only delta stream for phones, arena displays, OBS overlays, and Tournament Hub</td>
+          </tr>
+          <tr>
+            <td><code>POST /api/leagues/:id/sponsors/upload-url</code></td>
+            <td>League Admin</td>
+            <td>Returns short-lived S3 pre-signed <code>PUT</code> URL (<code>&lt;=500 KB</code> banner / <code>&lt;=2 MB</code> slide); media bypasses Lambda</td>
+          </tr>
+          <tr>
+            <td><code>WSS /bouts/{id}/nso</code> &amp; <code>/hnso</code></td>
+            <td>AppSync OnSubscribe</td>
+            <td>Authorizer validates scoped JWT; carries penalty box timers, undo snapshots, and approval queue</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- SECTION 5: OpenTofu Infrastructure Manifest (Table 2) -->
+  <section class="sec grid">
+    <div class="span-8 measure">
+      <h2>Provision the full AWS stack in six minimal OpenTofu modules</h2>
+      <p>
+        Target <code>us-east-2</code> with ARM64 Graviton2 Lambdas (<code>provided.al2023</code>) and zero idle compute. Enforce a hard $5.00/month cost alert in <code>budget.tf</code> and cap CloudWatch log retention at 14 days so log ingestion never creeps past compute spend.
+      </p>
+    </div>
+
+    <div class="span-12 table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>OpenTofu File</th>
+            <th>AWS Resources</th>
+            <th>Key Configuration Details</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>infra/cloudfront.tf</code> &amp; <code>s3.tf</code></td>
+            <td>CloudFront, S3 (OAC), CF Function</td>
+            <td>Private S3 SPA &amp; media bucket; SPA rewrite skips <code>/api/*</code>; 2s cache on <code>public-snapshot</code>; <code>max-age=31536000, immutable</code> on <code>/sponsors/*</code></td>
+          </tr>
+          <tr>
+            <td><code>infra/apigateway.tf</code></td>
+            <td>API Gateway HTTP API v2</td>
+            <td><code>payload_format_version = "2.0"</code>; default stage throttle <code>200 req/s</code>, <code>400</code> burst</td>
+          </tr>
+          <tr>
+            <td><code>infra/lambda.tf</code></td>
+            <td>ARM64 Go 1.26 Lambdas</td>
+            <td><code>api</code> Lambda + SQS-triggered <code>statsbook-worker</code> Lambda; least-privilege IAM policies</td>
+          </tr>
+          <tr>
+            <td><code>infra/dsql.tf</code></td>
+            <td>Amazon Aurora DSQL</td>
+            <td>IAM token auth (<code>dsql:DbConnect</code> / <code>dsql:DbConnectAdmin</code>) attached to Lambda roles</td>
+          </tr>
+          <tr>
+            <td><code>infra/appsync_events.tf</code></td>
+            <td>AppSync Event API + Namespaces</td>
+            <td><code>/bouts/*</code> namespace; IAM publish from <code>api</code> Lambda; JS <code>OnSubscribe</code> handler gating <code>/nso</code> &amp; <code>/hnso</code></td>
+          </tr>
+          <tr>
+            <td><code>infra/budget.tf</code></td>
+            <td>AWS Budgets + SQS</td>
+            <td>$5.00/month limit alerting at 80% ($4.00 actual) and 100% ($5.00 forecasted); StatsBook export queue</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- SECTION 6: Frontend Dynamic Formatting & Offline Resilience -->
+  <section class="sec grid">
+    <div class="col-1-6 measure">
+      <h2>Build one responsive Preact SPA for every screen</h2>
+      <p>
+        Use CSS Container Queries (<code>@container</code>) and fluid <code>clamp()</code> / <code>cqw</code> typography so a single route (<code>/b/:code</code>) adapts cleanly without reloads:
+      </p>
+      <ul class="clean-list">
+        <li><strong>Phone Portrait (&lt;600 px):</strong> Stacked high-contrast score card, live Period/Jam clocks, Lead/Star Pass badges, box indicator pills, and swipeable Jam &amp; Penalty tabs.</li>
+        <li><strong>Landscape &amp; Tablet (600–1024 px):</strong> Classic horizontal dual-team scoreboard with auto-hiding chrome and Screen Wake Lock (<code>navigator.wakeLock</code>).</li>
+        <li><strong>Arena Display (<code>?mode=arena</code>):</strong> Full-bleed 16:9 / ultrawide vector display with zero scrollbars, intermission media slot, and dynamic corner fan QR code.</li>
+        <li><strong>OBS Overlay (<code>?mode=overlay</code>):</strong> Transparent <code>rgba(0,0,0,0)</code> canvas supporting <code>lower-third</code>, <code>corner-bug</code>, and <code>jam-banner</code> query parameters.</li>
+        <li><strong>Tournament Hub (<code>/t/:tournamentCode</code>):</strong> Multi-track live grid aggregating concurrent <code>bout_id</code> scores and clocks with 1-tap navigation.</li>
+      </ul>
+    </div>
+
+    <div class="col-7-12 measure">
+      <h2>Zero-install failover covers standard venues; keep cmd/local optional</h2>
+      <p>
+        Standard bouts run <strong>100% in the browser on AWS</strong> with zero local software. Primary failover relies on three zero-install layers: browser Service Worker (<code>sw.js</code>) + IndexedDB outbox (<code>idbOutbox.js</code>, namespaced by <code>bout_id</code>) keep clocks ticking and buffer NSO taps across 15–30s Wi-Fi blips; spare laptops/tablets take over dead hardware via HNSO <em>Transfer Master Clock</em> or QR rejoin; and switching the rink router or SBO laptop to a <strong>phone mobile hotspot</strong> survives full venue Wi-Fi outages (a 2-hour bout uses ~1–5 MB of JSON traffic).
+      </p>
+      <p>
+        Because the Go core already isolates <code>store.Repository</code> and <code>pubsub.Broadcaster</code> behind interfaces, <code>cmd/local</code> (<code>jamline local</code> with SQLite + an embedded WebSocket hub) can be deferred as an <strong>optional post-v1 parachute</strong> strictly for zero-cell-signal venues—seeded from an exported browser JSON snapshot if needed.
+      </p>
+      <h3>Standardized StatsBook Worker (.xlsx)</h3>
+      <p>
+        Implement <code>internal/statsbook/exporter.go</code> using Go's <code>excelize</code> library against a league-supplied or standardized blank flat-track StatsBook <code>.xlsx</code> template. Populate the IGRF Officials Roster automatically from <code>bout_role_locks.official_name</code> and populate event header metadata from <code>bouts.sanctioning_body</code>.
+      </p>
+    </div>
+  </section>
+
+</div><!-- /.page -->
+
+  <!-- SECTION 7: Deep Frontend Implementation Guide (web/) -->
+  <section class="sec grid">
+    <div class="span-8 measure">
+      <h2>Frontend implementation guide: Modern Web Guidance, Preact signals, and 60 fps local clocks</h2>
+      <p>
+        Build <code>web/</code> as a zero-framework-bloat Vite + Preact SPA using <code>@preact/signals</code> for fine-grained reactivity, governed by Chrome's <a href="https://developer.chrome.com/docs/modern-web-guidance" target="_blank" rel="noopener noreferrer">Modern Web Guidance</a> Baseline standards. Before writing frontend code, install the skills directly into the coding agent via <code>npx modern-web-guidance@latest install</code> (or <code>gemini extensions install https://github.com/GoogleChrome/modern-web-guidance --auto-update</code> per the <a href="https://developer.chrome.com/docs/modern-web-guidance/get-started" target="_blank" rel="noopener noreferrer">Get Started guide</a>) so the agent avoids legacy workarounds and uses native browser APIs.
+      </p>
+      <ul class="clean-list">
+        <li><strong>CSS Architecture (<a href="https://developer.chrome.com/docs/modern-web-guidance/guides/css/css" target="_blank" rel="noopener noreferrer">CSS Guide</a>):</strong> Avoid global CSS resets; isolate components with <code>@scope</code>, <code>:is()</code>/<code>:where()</code>/<code>:not()</code>, native CSS nesting, and <code>currentColor</code>. Use logical properties (<code>padding-block</code>, <code>margin-inline</code>) for text/UI flow and logical container units (<code>cqi</code>/<code>cqb</code>), while keeping physical left/right positioning where Home vs. Away scoreboard sides must not flip.</li>
+        <li><strong>Native HTML Overlays &amp; Forms (<a href="https://developer.chrome.com/docs/modern-web-guidance/guides/html/html" target="_blank" rel="noopener noreferrer">HTML</a> &amp; <a href="https://developer.chrome.com/docs/modern-web-guidance/guides/forms/forms" target="_blank" rel="noopener noreferrer">Forms Guides</a>):</strong> Build HNSO break-glass confirmations and penalty pickers with native <code>&lt;dialog&gt;</code>, quick station menus with the native Popover API (<code>popover</code>), and collapsible jam logs with <code>&lt;details&gt;</code>—zero third-party modal/dropdown libraries. Use accessible native form constraints on <code>NsoJoin</code> and roster forms.</li>
+        <li><strong>Modern Baseline JS (<a href="https://developer.chrome.com/docs/modern-web-guidance/guides/js/js" target="_blank" rel="noopener noreferrer">JS Guide</a>):</strong> Use native <code>structuredClone()</code>, immutable array methods, <code>Object.groupBy()</code>, and <code>URLSearchParams</code> instead of utility libraries or polyfills. Binding 60 fps <code>requestAnimationFrame</code> clock nodes directly to <code>@preact/signals</code> prevents virtual DOM re-renders on low-end rink tablets.</li>
+      </ul>
+    </div>
+
+    <div class="span-12">
+      <figure>
+        <div class="fig-title">Preact signals decouple 60 fps local clock interpolation from WebSocket deltas and offline outbox retries</div>
+        <svg viewBox="0 0 720 336" width="100%" role="img" aria-label="Frontend dataflow diagram showing NSO taps feeding optimisticReducer and IndexedDB outbox, masterClock Web Worker emitting SBO transitions, AppSync WSS updating Preact signals, and requestAnimationFrame driving responsive container-query views">
+          <defs>
+            <marker id="fe-em" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+              <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#34D399" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </marker>
+            <marker id="fe-am" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+              <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#FBBF24" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </marker>
+            <marker id="fe-sl" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+              <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#94A3B8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </marker>
+          </defs>
+
+          <!-- Left column: Inputs -->
+          <rect x="20" y="24" width="176" height="72" rx="8" fill="#171D24" stroke="#FBBF24" stroke-width="1.4"/>
+          <text x="108" y="53" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12.5" font-weight="600" fill="#FBBF24">masterClock.worker</text>
+          <text x="108" y="75" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#CBD5E1">SBO only · performance.now()</text>
+
+          <rect x="20" y="130" width="176" height="72" rx="8" fill="#171D24" stroke="#34D399" stroke-width="1.4"/>
+          <text x="108" y="159" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="14" font-weight="600" fill="#F1F5F9">NSO Touch / Keys</text>
+          <text x="108" y="181" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#A8B8CC">optimisticReducer.js</text>
+
+          <rect x="20" y="236" width="176" height="72" rx="8" fill="#171D24" stroke="#94A3B8" stroke-width="1.4"/>
+          <text x="108" y="265" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12.5" font-weight="600" fill="#F1F5F9">appsyncClient.js</text>
+          <text x="108" y="287" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#A8B8CC">WSS delta + after_seq</text>
+
+          <!-- Center column: Store + Outbox -->
+          <rect x="256" y="76" width="192" height="84" rx="8" fill="#0D2820" stroke="#10B981" stroke-width="1.6"/>
+          <text x="352" y="110" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13.5" font-weight="600" fill="#34D399">boutStore (Signals)</text>
+          <text x="352" y="133" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#CBD5E1">Keyed by bout_id + anchors</text>
+
+          <rect x="256" y="196" width="192" height="76" rx="8" fill="#171D24" stroke="#2A3441" stroke-width="1.4"/>
+          <text x="352" y="226" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13" font-weight="600" fill="#F1F5F9">idbOutbox.js</text>
+          <text x="352" y="248" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#A8B8CC">Offline queue + Idempotency</text>
+
+          <!-- Right column: Renderers -->
+          <rect x="508" y="42" width="192" height="96" rx="8" fill="#171D24" stroke="#34D399" stroke-width="1.4"/>
+          <text x="604" y="74" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13" font-weight="600" fill="#34D399">rAF Clock Ticker</text>
+          <text x="604" y="96" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#CBD5E1">Interpolates ClockAnchor</text>
+          <text x="604" y="115" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#A8B8CC">+ serverOffsetMs (60 fps)</text>
+
+          <rect x="508" y="176" width="192" height="108" rx="8" fill="#171D24" stroke="#94A3B8" stroke-width="1.4"/>
+          <text x="604" y="208" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="14" font-weight="600" fill="#F1F5F9">@container Views</text>
+          <text x="604" y="230" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#CBD5E1">Phone · Tablet · Arena</text>
+          <text x="604" y="249" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#CBD5E1">OBS Overlay · Hub · NSO</text>
+          <text x="604" y="268" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#A8B8CC">WakeLock + Standby lock</text>
+
+          <!-- Arrows Left -> Center -->
+          <path d="M 196 60 L 226 60 L 226 102 L 248 102" fill="none" stroke="#FBBF24" stroke-width="1.6" marker-end="url(#fe-am)"/>
+          <path d="M 196 154 L 226 154 L 226 126 L 248 126" fill="none" stroke="#34D399" stroke-width="1.6" marker-end="url(#fe-em)"/>
+          <path d="M 196 178 L 226 178 L 226 234 L 248 234" fill="none" stroke="#94A3B8" stroke-width="1.5" marker-end="url(#fe-sl)"/>
+          <path d="M 196 272 L 214 272 L 214 142 L 248 142" fill="none" stroke="#34D399" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#fe-em)"/>
+
+          <!-- Arrows Center -> Right -->
+          <path d="M 448 104 L 478 104 L 478 90 L 500 90" fill="none" stroke="#34D399" stroke-width="1.6" marker-end="url(#fe-em)"/>
+          <path d="M 448 134 L 478 134 L 478 228 L 500 228" fill="none" stroke="#34D399" stroke-width="1.6" marker-end="url(#fe-em)"/>
+        </svg>
+        <figcaption>Keep all IndexedDB keys prefixed by <code>bout_id</code> so officials or fans viewing multiple tracks in adjacent tabs never share outbox queues or undo stacks.</figcaption>
+      </figure>
+    </div>
+
+    <div class="col-1-6 measure">
+      <h3>Recommended <code>web/src/</code> Layout</h3>
+<pre class="code-block">web/
+├── public/sw.js              # Offline SPA shell cache
+└── src/
+    ├── main.jsx              # Client router (/b/:code, /t/:code)
+    ├── styles/
+    │   ├── tokens.css        # High-contrast dark &amp; OBS tokens
+    │   └── layout.css        # @container rules + cqw typography
+    ├── workers/
+    │   └── masterClock.worker.js # SBO monotonic boundary loop
+    ├── state/
+    │   ├── boutStore.js      # @preact/signals keyed by bout_id
+    │   ├── clockSync.js      # 3-sample GET /api/time RTT median
+    │   ├── optimisticReducer.js  # Shared flat-track transition rules
+    │   └── idbOutbox.js      # Offline command queue + retries
+    ├── realtime/
+    │   └── appsyncClient.js  # WSS + after_seq gap catch-up
+    └── pages/
+        ├── BoutView.jsx      # Dynamic Phone / Arena / OBS view
+        ├── TournamentHub.jsx # Multi-track /t/:code live grid
+        ├── NsoJoin.jsx       # One-QR named role claim screen
+        ├── HnsoConsole.jsx   # Approval queue + station locks
+        └── nso/              # Sbo, Sk, Plt, Pbt, AllRoles views</pre>
+    </div>
+
+    <div class="col-7-12 measure">
+      <h3>Dynamic Container-Query CSS Pattern</h3>
+<pre class="code-block amber">/* web/src/styles/layout.css */
+.scoreboard-shell {
+  container-type: inline-size;
+  container-name: board;
+  width: 100%;
+  min-height: 100dvh;
+}
+
+/* Phone Portrait (&lt;600px): stacked cards + swipeable tabs */
+.board-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+/* Scoped, zero-reset layout using logical cqi units */
+@scope (.scoreboard-shell) {
+  @container board (min-width: 600px) {
+    .board-grid { grid-template-columns: 1fr auto 1fr; }
+    .score-num  { font-size: clamp(48px, 11cqi, 160px); }
+    .clock-num  { font-size: clamp(32px, 7cqi, 96px); }
+  }
+}
+
+/* OBS Broadcast Mode (?mode=overlay): transparent canvas */
+.scoreboard-shell[data-mode="overlay"] {
+  background: transparent;
+  overflow: hidden;
+  min-height: auto;
+}</pre>
+    </div>
+
+    <div class="col-1-6 measure">
+      <h3>NSO Touch Ergonomics &amp; Shortcuts</h3>
+      <ul class="clean-list">
+        <li><strong>Zero accidental zoom:</strong> Apply <code>touch-action: manipulation</code> and <code>user-select: none</code> across all NSO buttons, with minimum <code>64px</code> tap targets for SBO, Jam Timer, Scorekeeper (+1/+4/Lead/SP), and Penalty Box controls.</li>
+        <li><strong>SBO keyboard &amp; gamepad bindings:</strong> Bind <code>Space</code> (Start/Stop Jam), <code>T</code> (Timeout), <code>Z</code> (<code>clockUndo</code>), and <code>ArrowUp/Down</code> (±1s adjust) only when <code>device_id === lockedMasterId</code>; ignore hotkeys in read-only Standby SBO mode.</li>
+        <li><strong>Penalty Box cues:</strong> Highlight skater timers at 10 seconds remaining ("Stand") and 0 seconds ("Done") with high-contrast amber/emerald state transitions and an optional Web Audio API beep toggle.</li>
+      </ul>
+    </div>
+
+    <div class="col-7-12 measure">
+      <h3>Wake Lock, Standby Guard &amp; Gap Recovery</h3>
+      <ul class="clean-list">
+        <li><strong>Screen Wake Lock:</strong> Request <code>navigator.wakeLock.request('screen')</code> on active bouts and re-acquire automatically inside a <code>visibilitychange</code> listener whenever a tablet wakes.</li>
+        <li><strong>Standby SBO banner:</strong> If a second browser opens <code>/b/:code/nso/sbo</code> while another device holds the lock, disable all clock controls and display <code>Master Clock locked to Alex</code> with live read-only clocks.</li>
+        <li><strong>Seamless reconnect:</strong> Track <code>lastSeq</code> in <code>boutStore.js</code>; on WebSocket reconnect or sequence gap, fetch <code>GET /api/bouts/:id/events?after_seq={lastSeq}</code> before resuming live deltas, falling back to a full snapshot if the gap exceeds 200 events.</li>
+      </ul>
+    </div>
+
+    <div class="span-12">
+      <h3>Sponsor Advertising Placements &amp; Auto-Intermission Takeover</h3>
+      <ul class="clean-list">
+        <li><strong>Mobile &amp; Tablet Spectators (<code>/b/:code</code>):</strong> Render a non-intrusive rotating sponsor strip below the score card using CloudFront-cached WebP/SVG assets, with clickable <code>click_url</code> links opening in a new tab.</li>
+        <li><strong>Arena Jumbotron (<code>?mode=arena</code>):</strong> Display a compact lower sponsor ticker during active jams, and automatically trigger a fullscreen sponsor slide rotation whenever <code>bout_clocks</code> enters Intermission or Timeout—clearing instantaneously on <code>StartJam</code>.</li>
+        <li><strong>OBS Overlay (<code>?mode=overlay&amp;sponsors=1</code>) &amp; Tournament Hub (<code>/t/:code</code>):</strong> Support an optional corner/lower-third sponsor bug in OBS and a presenting tournament sponsor header above the multi-track grid.</li>
+        <li><strong>Hard NSO Ad-Free Invariant:</strong> Never render sponsor banners, slides, or trackers on any <code>/b/:code/nso/*</code> console. If using the optional <code>cmd/local</code> offline binary, serve cached sponsor assets directly from local disk alongside the SPA.</li>
+      </ul>
+    </div>
+  </section>
+
+
+  <!-- SECTION 8: AGENTS.md Authoring & Testing Policy -->
+  <section class="sec grid">
+    <div class="col-1-6 measure">
+      <h2>Ship a terse AGENTS.md with throw-away unit tests and curated contract tests</h2>
+      <p>
+        Create a root <code>AGENTS.md</code> written strictly for machine consumption—dense, imperative, and free of human-facing prose to minimize context-window token burn.
+      </p>
+      <ul class="clean-list">
+        <li><strong>Throw-away TDD unit tests ("cattle"):</strong> Use ephemeral unit tests locally to drive implementation, then delete or exclude them before committing (e.g., <code>*_local_test.go</code> / <code>*.local.test.js</code> in <code>.gitignore</code>). Never commit brittle tests coupled to internal helpers.</li>
+        <li><strong>Curated contract tests ("pets") &amp; chained Playwright vignettes:</strong> Commit and maintain story-level contract tests covering every invariant—clock transitions, <code>clockUndo</code>, <code>lease_epoch</code> fencing, HNSO named-role approval, DSQL concurrency, and StatsBook <code>.xlsx</code> parity. Author end-to-end UI tests in <code>scripts/vignettes/</code> as <strong>chained strings of user stories</strong> (e.g., <em>Bout Setup → HNSO QR Join → Named-Role Lock → Live Jam, Scoring &amp; Penalty Box → Intermission Sponsor Slides → Final StatsBook Export</em>) so each vignette executes as a continuous multi-device contract test while generating a complete step-by-step visual walkthrough across mobile, arena, and OBS viewports.</li>
+        <li><strong>Comment only non-obvious decisions:</strong> Explain <em>why</em> (e.g., <code>SQLSTATE 40001</code> retry bounds, <code>performance.now()</code> worker math, physical vs. logical CSS for Home/Away sides), never <em>what</em> the code does.</li>
+        <li><strong>Lockstep contracts &amp; zero drive-by edits:</strong> Keep DSQL DDL, API payloads, AppSync deltas, and contract fixtures in sync per commit; never add unrequested dependencies or refactor outside the active milestone.</li>
+      </ul>
+    </div>
+
+    <div class="col-7-12">
+      <h3>Copy-Ready Root <code>AGENTS.md</code></h3>
+<pre class="code-block"># AGENTS.md — JamLine (jamline.app)
+
+## Stack
+Go 1.26 (ARM64 Lambda) | Vite+Preact+Signals | Aurora DSQL (PG16 local) | AppSync Events | OpenTofu
+
+## Hard Rules
+- internal/engine: zero external deps. Anchor clocks only; never tick clocks server-side.
+- Comments: ONLY non-obvious "why" (concurrency, fencing, browser quirks). Zero "what" comments.
+- Docs/Prompts: terse imperative bullets only. Zero fluff.
+- No governing-body hardcoding; use ruleset config + bouts.sanctioning_body.
+- NSO routes (/nso/*): strictly ad-free.
+- Frontend: follow Chrome Modern Web Guidance (@scope, cqi, &lt;dialog&gt;, popover, native JS).
+
+## Testing (Pets vs. Cattle)
+- TDD unit tests = cattle: write *_local_test.go / *.local.test.js locally; NEVER commit/push.
+- Contract tests = pets: commit 1:1 user-story specs in tests/contracts/ &amp; chained story-string vignettes in scripts/vignettes/.
+- Schema/API/AppSync changes require matching contract test updates in same commit.
+
+## Pre-Commit Gate
+mise run check   # runs test:contracts, infra:validate, web:legacy-scan, web:e2e</pre>
+    </div>
+  </section>
+
+  <!-- SECTION 9: Local / CI Parity with mise (File-Based Tasks) -->
+  <section class="sec grid">
+    <div class="col-1-6 measure">
+      <h2>Enforce local and CI/CD parity with mise file-based tasks</h2>
+      <p>
+        Pin every toolchain binary and optional Python/Node virtualenv in a single root <code>.mise.toml</code> using <a href="https://mise.jdx.dev/" target="_blank" rel="noopener noreferrer">jdx's <code>mise</code></a>. Define all build, test, lint, and deploy workflows as standalone executable scripts under <code>mise-tasks/</code> (never inline TOML <code>[tasks]</code> blocks) so local shells and GitHub Actions (via <code>jdx/mise-action</code>) execute the exact same scripts.
+      </p>
+      <ul class="clean-list">
+        <li><strong>File-based tasks only:</strong> Use executable scripts in <code>mise-tasks/&lt;group&gt;/&lt;task&gt;</code> with <code>#MISE description="..."</code> and <code>#MISE depends=[...]</code> headers. Separate scripts get full shellcheck/editor support and stay diffable.</li>
+        <li><strong>Identical local &amp; CI entrypoints:</strong> CI workflows must only call <code>mise run &lt;task&gt;</code> (e.g., <code>mise run check</code>, <code>mise run deploy:prod</code>)—never duplicate bash logic inside <code>.github/workflows/*.yml</code>.</li>
+        <li><strong>Isolated virtualenvs &amp; local services:</strong> Manage any Python tooling (e.g., OpenAPI/StatsBook validation scripts) via <code>mise</code>-managed <code>.venv</code> and local PostgreSQL 16 via <code>mise run db:up</code>.</li>
+      </ul>
+    </div>
+
+    <div class="col-7-12">
+      <h3><code>.mise.toml</code> &amp; <code>mise-tasks/</code> Layout</h3>
+<pre class="code-block amber"># .mise.toml (pins tools &amp; optional .venv only; tasks live in mise-tasks/)
+[tools]
+go = "1.26"
+node = "22"
+opentofu = "1.9"
+
+[env]
+_.python.venv = { path = ".venv", create = true }
+
+# Executable file-based task tree:
+mise-tasks/
+├── check                # MISE depends=["test:contracts","infra:validate","web:legacy-scan","web:e2e"]
+├── dev                  # Starts local PG16, Go API, and Vite dev server
+├── db/
+│   ├── up               # Starts local postgres:16-alpine container
+│   └── migrate          # Runs single-statement DDL migrations
+├── build/
+│   ├── api              # GOOS=linux GOARCH=arm64 go build bootstrap
+│   ├── worker           # Builds StatsBook .xlsx SQS worker
+│   └── web              # Builds Vite + Preact static bundle
+├── test/
+│   └── contracts        # Runs go test -race ./tests/contracts/...
+├── web/
+│   ├── legacy-scan      # Runs Chrome Modern Web Guidance legacy-scan
+│   ├── vignettes        # Runs scripts/vignettes/ Playwright E2E + walkthrough HTML
+│   └── e2e              # Alias / CI gate for full vignette &amp; viewport suite
+└── infra/
+    ├── validate         # Runs tofu fmt -check &amp;&amp; tofu validate
+    └── deploy           # Builds artifacts + runs tofu apply</pre>
+    </div>
+  </section>
+
+  <!-- SECTION 10: Optional Idea — Licensing, Community Hosting & Cost Tagging -->
+  <section class="sec grid">
+    <div class="col-1-5">
+      <h2>Optional future idea: Apache-2.0 release with tag-tracked community hosting</h2>
+    </div>
+    <div class="col-6-12 measure">
+      <p>
+        <em>Note: The items below are optional product/operations ideas rather than mandatory v1 build requirements.</em>
+      </p>
+      <ul class="clean-list">
+        <li><strong>Apache License 2.0 (aligned with upstream):</strong> <a href="https://github.com/rollerderby/scoreboard" target="_blank" rel="noopener noreferrer">CRG ScoreBoard</a> is dual-licensed under GPLv3+ or Apache 2.0. Releasing the refactor under <strong>Apache License 2.0</strong> with proper <code>NOTICE</code> attribution keeps the codebase genuinely open source so leagues can self-host or contribute back freely.</li>
+        <li><strong>Shared AWS account with <code>service</code> cost-allocation tag:</strong> If hosted alongside other company offerings in the same AWS account, use OpenTofu <code>default_tags</code> (e.g., <code>service = "jamline"</code>) to track derby infrastructure spend cleanly in AWS Cost Explorer without managing a separate AWS account.</li>
+        <li><strong>Optional "no-perk" supporter model:</strong> If ever offered as a free hosted service, keep 100% of features unlocked and optionally invite leagues to a voluntary supporter subscription ($5/month minimum or $20–$30/season to minimize payment processor fees), framed as a hosting contribution with explicit as-is / best-effort terms.</li>
+        <li><strong>Built-in abuse guardrails:</strong> Protect shared hosting spend by auto-archiving idle bouts after 24 hours, capping concurrent live bouts per account, and keeping the 2-second CloudFront cache on <code>/public-snapshot</code>.</li>
+      </ul>
+    </div>
+  </section>
+
+<!-- FULL-BLEED LIGHT BAND: Agent Execution Order & Automated Verification Gates (Table 3) -->
+<section class="light-band">
+  <div class="grid">
+    <div class="span-8 measure">
+      <h2>Execute in four sequential milestones and pass every automated exit gate</h2>
+      <p>
+        Do not start frontend work until Phase 1 passes flat-track state-machine parity tests ported from <code>rollerderby/scoreboard/tests/</code>. Each milestone below defines exact files to build and the automated check that must pass before advancing.
+      </p>
+    </div>
+
+    <div class="span-12 table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Milestone</th>
+            <th>Required Implementation Artifacts</th>
+            <th>Mandatory Automated Exit Gate</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>1. Go Domain Engine</td>
+            <td><code>internal/engine/{game,clock,jam,team,boxtrip,rules,undo}.go</code> + <code>internal/engine/parity_test.go</code></td>
+            <td><code>go test -race ./internal/engine/...</code> passes 100% of ported CRG JUnit cases (overtime, star pass, sudden scoring, injury continuation, box carryover, <code>clockUndo</code>)</td>
+          </tr>
+          <tr>
+            <td>2. DSQL, API &amp; OpenTofu</td>
+            <td><code>internal/store/dsql/migrations/*.sql</code>, <code>internal/service/{commands,rolelocks}.go</code>, <code>infra/*.tf</code></td>
+            <td><code>tofu validate</code> clean; concurrency test with 12 goroutines on 1 bout + 3 simultaneous bouts completes with 0 unrecovered <code>40001</code> errors and rejects stale <code>lease_epoch</code></td>
+          </tr>
+          <tr>
+            <td>3. Preact SPA &amp; NSO UI</td>
+            <td><code>web/src/workers/masterClock.worker.js</code>, <code>web/src/pages/{Bout,TournamentHub,NsoJoin,HnsoConsole,NsoRole}.jsx</code></td>
+            <td>Modern Web Guidance <code>legacy-scan</code> reports 0 legacy pattern violations; <code>mise run web:vignettes</code> passes multi-device Playwright story vignettes (0 ms SBO tap, Standby SBO lock, HNSO approve-and-lock, sponsor takeover) and generates visual walkthroughs across 375 px, 768 px, 1920 px, and OBS transparent viewports</td>
+          </tr>
+          <tr>
+            <td>4. StatsBook Worker (+ Optional Local CLI)</td>
+            <td><code>cmd/worker/main.go</code>, <code>internal/statsbook/exporter.go</code> (optional post-v1: <code>cmd/local/main.go</code>)</td>
+            <td>Exported <code>.xlsx</code> opens cleanly with populated IGRF official names, jam scores, lineups, and penalties; PWA outbox + phone-hotspot failover test completes mid-bout with zero lost taps</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- SOURCES -->
+<section class="sources-sec">
+  <h2>Sources</h2>
+  <ol class="sources-list">
+    <li><a href="https://aws.amazon.com/appsync/pricing/" target="_blank" rel="noopener noreferrer">AWS AppSync Pricing (Event APIs)</a> — $1.00 per million Event API operations and $0.08 per million connection minutes with zero idle minimum.</li>
+    <li><a href="https://docs.aws.amazon.com/appsync/latest/eventapi/event-api-welcome.html" target="_blank" rel="noopener noreferrer">AWS AppSync Events Developer Guide</a> — Channel namespaces, HTTP/WebSocket publishing, and <code>OnPublish</code> / <code>OnSubscribe</code> authorization handlers.</li>
+    <li><a href="https://aws.amazon.com/api-gateway/pricing/" target="_blank" rel="noopener noreferrer">Amazon API Gateway Pricing</a> — HTTP API v2 ($1.00 per million requests) vs. WebSocket API ($1.00/M messages + $0.25/M connection minutes).</li>
+    <li><a href="https://developer.chrome.com/docs/modern-web-guidance" target="_blank" rel="noopener noreferrer">Chrome Modern Web Guidance</a> — Baseline agent skills and platform guides for <a href="https://developer.chrome.com/docs/modern-web-guidance/guides/css/css" target="_blank" rel="noopener noreferrer">CSS</a>, <a href="https://developer.chrome.com/docs/modern-web-guidance/guides/html/html" target="_blank" rel="noopener noreferrer">HTML</a>, <a href="https://developer.chrome.com/docs/modern-web-guidance/guides/js/js" target="_blank" rel="noopener noreferrer">JavaScript</a>, <a href="https://developer.chrome.com/docs/modern-web-guidance/guides/forms/forms" target="_blank" rel="noopener noreferrer">Forms</a>, and the local <a href="https://developer.chrome.com/docs/modern-web-guidance/modernization-workflow" target="_blank" rel="noopener noreferrer">Modernization Workflow</a> (<code>legacy-scan</code>).</li>
+    <li><a href="https://github.com/rollerderby/scoreboard" target="_blank" rel="noopener noreferrer">CRG ScoreBoard (<code>rollerderby/scoreboard</code>)</a> — Upstream inspiration and reference codebase (<code>core/game/*</code>, <code>rules/Rule.java</code>, <code>core/prepared/RulesetsImpl.java</code>, <code>utils/ScoreBoardClock.java</code>, and <code>utils/StatsbookExporter.java</code>); contributors modifying overlapping rules or StatsBook export logic are encouraged to submit fixes upstream.</li>
+  </ol>
+</section>
+
+</main>
+</body>
+</html>
