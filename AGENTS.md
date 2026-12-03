@@ -18,3 +18,6 @@ Go 1.26 (ARM64 Lambda) | Vite+Preact+Signals | Aurora DSQL (PG16 local) | AppSyn
 
 ## Pre-Commit Gate
 mise run check   # runs test:contracts, infra:validate, web:legacy-scan, web:e2e
+
+## Commits
+- Construct Conventional Commits with `mise exec -- convco commit`.
