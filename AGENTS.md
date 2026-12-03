@@ -5,6 +5,7 @@ Go 1.26 (ARM64 Lambda) | Vite+Preact+Signals | Aurora DSQL (PG16 local) | AppSyn
 
 ## Hard Rules
 - internal/engine: zero external deps. Anchor clocks only; never tick clocks server-side.
+- Keep the offline executable portable across Linux, macOS, and Windows. Smoke-test offline startup on each OS before shipping it.
 - Comments: ONLY non-obvious "why" (concurrency, fencing, browser quirks). Zero "what" comments.
 - Docs/Prompts: terse imperative bullets only. Zero fluff.
 - No governing-body hardcoding; use ruleset config + bouts.sanctioning_body.
@@ -21,6 +22,7 @@ Go 1.26 (ARM64 Lambda) | Vite+Preact+Signals | Aurora DSQL (PG16 local) | AppSyn
 - Run `mise run check` to invoke the same checks as the Lefthook pre-commit hook.
 
 ## Commits
+- Review the changes and resolve actionable findings before proposing a commit.
 - Construct Conventional Commits with `mise exec -- convco commit`.
 
 ## Releases
