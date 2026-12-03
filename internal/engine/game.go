@@ -150,7 +150,10 @@ func (g *Game) StartJam(serverNowMs int64) error {
 			warningElapsedMs = jamGapMs - g.rules.LineupDurationMs
 		}
 		lateStart = warningElapsedMs > g.rules.PostTimeoutStartLimitMs
-		state.PeriodClock = state.PeriodClock.StartAt(serverNowMs)
+		// The period clock stays at zero during overtime and is not restarted after the timeout.
+		if !state.InOvertime {
+			state.PeriodClock = state.PeriodClock.StartAt(serverNowMs)
+		}
 	default:
 		return ErrInvalidTransition
 	}
@@ -249,7 +252,7 @@ func (g *Game) EndPeriod(serverNowMs int64) error {
 		}
 		g.closePeriodAtExpiry()
 	case PhaseAfterTimeout:
-		if !g.shortPeriodAtJamEnd {
+		if g.state.InOvertime || !g.shortPeriodAtJamEnd {
 			return ErrInvalidTransition
 		}
 		g.closePeriod(serverNowMs, periodEndedByOfficials)

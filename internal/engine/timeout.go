@@ -36,16 +36,21 @@ func (g *Game) EndOfficialTimeout(serverNowMs int64) error {
 	}
 	snapshot := g.captureUndo(TransitionEndTimeout)
 	g.state.TimeoutClock = g.state.TimeoutClock.StopAt(serverNowMs)
-	status := g.periodStatus
-	if status == periodOpen && g.state.PeriodClock.BaseMs == 0 {
-		status = periodExpired
+	// WFTDA 1.5.1 treats overtime as an extension of the last period, so a timeout during the overtime lineup must not close the period or clear InOvertime.
+	if !g.state.InOvertime {
+		status := g.periodStatus
+		if status == periodOpen && g.state.PeriodClock.BaseMs == 0 {
+			status = periodExpired
+		}
+		if status != periodOpen {
+			g.closePeriod(serverNowMs, status)
+			g.lastCommandMs = serverNowMs
+			g.undo.push(snapshot)
+			return nil
+		}
 	}
-	if status != periodOpen {
-		g.closePeriod(serverNowMs, status)
-	} else {
-		g.state.Phase = PhaseAfterTimeout
-		g.timeoutEndedAtMs = serverNowMs
-	}
+	g.state.Phase = PhaseAfterTimeout
+	g.timeoutEndedAtMs = serverNowMs
 	g.lastCommandMs = serverNowMs
 	g.undo.push(snapshot)
 	return nil

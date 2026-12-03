@@ -107,16 +107,39 @@ func TestScoreboardOperatorCallsATimeoutDuringOvertimeLineup(t *testing.T) {
 	ended := endRegulation(t, game)
 	must(t, game.StartOvertime(ended))
 	must(t, game.StartOfficialTimeout(ended+20_000))
-	if state := game.State(); state.Phase != engine.PhaseOfficialTimeout || state.LineupClock.Running || state.LineupClock.BaseMs != 20_000 {
-		t.Fatalf("the timeout should pause the overtime lineup, got %+v", state)
+	if state := game.State(); state.Phase != engine.PhaseOfficialTimeout || !state.InOvertime || state.LineupClock.Running ||
+		state.LineupClock.BaseMs != 20_000 || state.PeriodClock.Running || state.PeriodClock.BaseMs != 0 {
+		t.Fatalf("the timeout should pause the overtime lineup without closing the period, got %+v", state)
 	}
 	must(t, game.EndOfficialTimeout(ended+50_000))
-	if state := game.State(); state.Phase != engine.PhaseRegulationEnded || state.InOvertime {
-		t.Fatalf("after the timeout officials restart overtime explicitly, got %+v", state)
+	if state := game.State(); state.Phase != engine.PhaseAfterTimeout || !state.InOvertime || state.Period != 2 ||
+		state.PeriodClock.Running || state.PeriodClock.BaseMs != 0 || state.TimeoutClock.Running {
+		t.Fatalf("ending the timeout should leave overtime open, got %+v", state)
 	}
-	must(t, game.StartOvertime(ended+51_000))
-	must(t, game.ClockUndo(ended+52_000))
-	if state := game.State(); state.Phase != engine.PhaseRegulationEnded || state.InOvertime {
-		t.Fatalf("undoing overtime should return to the end of regulation, got %+v", state)
+	if err := game.StartOvertime(ended + 51_000); !errors.Is(err, engine.ErrInvalidTransition) {
+		t.Fatalf("overtime is already in progress, got %v", err)
+	}
+	if err := game.EndPeriod(ended + 51_000); !errors.Is(err, engine.ErrInvalidTransition) {
+		t.Fatalf("officials cannot close the period during overtime, got %v", err)
+	}
+	must(t, game.ClockUndo(ended+51_000))
+	if state := game.State(); state.Phase != engine.PhaseOfficialTimeout || !state.InOvertime || !state.TimeoutClock.Running {
+		t.Fatalf("undo should restore the overtime timeout, got %+v", state)
+	}
+	must(t, game.EndOfficialTimeout(ended+52_000))
+	must(t, game.StartJam(ended+52_000))
+	jam := game.State()
+	scorecard, _ := game.TeamJamScore(engine.JamID{Period: 2, Number: 2}, engine.Home)
+	if jam.Phase != engine.PhaseJam || jam.Period != 2 || jam.Jam != 2 || !jam.InOvertime || jam.JamStartLate ||
+		jam.JamClock.MaxMs != 120_000 || jam.PeriodClock.Running || jam.PeriodClock.BaseMs != 0 || !scorecard.ImmediateScoring {
+		t.Fatalf("the next jam should be overtime after the timeout, got %+v %+v", jam, scorecard)
+	}
+	if err := game.SetLead(engine.JamID{Period: 2, Number: 2}, engine.Home, true); !errors.Is(err, engine.ErrNoLeadInImmediateScoring) {
+		t.Fatalf("the overtime jam should not award lead, got %v", err)
+	}
+	must(t, game.ClockUndo(ended+53_000))
+	must(t, game.StartJam(ended+82_001))
+	if state := game.State(); !state.InOvertime || !state.JamStartLate {
+		t.Fatalf("starting more than 30s after the timeout should be late, got %+v", state)
 	}
 }
