@@ -1014,7 +1014,7 @@ type Broadcaster interface {
       </p>
       <ul class="clean-list">
         <li><strong>Throw-away TDD unit tests ("cattle"):</strong> Use ephemeral unit tests locally to drive implementation, then delete or exclude them before committing (e.g., <code>*_local_test.go</code> / <code>*.local.test.js</code> in <code>.gitignore</code>). Never commit brittle tests coupled to internal helpers.</li>
-        <li><strong>Curated contract tests ("pets") &amp; chained Playwright vignettes:</strong> Commit and maintain story-level contract tests covering every invariant—clock transitions, <code>clockUndo</code>, <code>lease_epoch</code> fencing, HNSO named-role approval, DSQL concurrency, and StatsBook <code>.xlsx</code> parity. Author end-to-end UI tests in <code>scripts/vignettes/</code> as <strong>chained strings of user stories</strong> (e.g., <em>Bout Setup → HNSO QR Join → Named-Role Lock → Live Jam, Scoring &amp; Penalty Box → Intermission Sponsor Slides → Final StatsBook Export</em>) so each vignette executes as a continuous multi-device contract test while generating a complete step-by-step visual walkthrough across mobile, arena, and OBS viewports.</li>
+        <li><strong>Curated contract tests ("pets") &amp; chained Playwright vignettes:</strong> Commit and maintain story-level contract tests covering every invariant—clock transitions, <code>clockUndo</code>, <code>lease_epoch</code> fencing, HNSO named-role approval, DSQL concurrency, and StatsBook <code>.xlsx</code> parity. Author end-to-end UI tests in <code>tests/vignettes/</code> as <strong>chained strings of user stories</strong> (e.g., <em>Bout Setup → HNSO QR Join → Named-Role Lock → Live Jam, Scoring &amp; Penalty Box → Intermission Sponsor Slides → Final StatsBook Export</em>) so each vignette executes as a continuous multi-device contract test while generating a complete step-by-step visual walkthrough across mobile, arena, and OBS viewports.</li>
         <li><strong>Comment only non-obvious decisions:</strong> Explain <em>why</em> (e.g., <code>SQLSTATE 40001</code> retry bounds, <code>performance.now()</code> worker math, physical vs. logical CSS for Home/Away sides), never <em>what</em> the code does.</li>
         <li><strong>Lockstep contracts &amp; zero drive-by edits:</strong> Keep DSQL DDL, API payloads, AppSync deltas, and contract fixtures in sync per commit; never add unrequested dependencies or refactor outside the active milestone.</li>
       </ul>
@@ -1037,7 +1037,7 @@ Go 1.26 (ARM64 Lambda) | Vite+Preact+Signals | Aurora DSQL (PG16 local) | AppSyn
 
 ## Testing (Pets vs. Cattle)
 - TDD unit tests = cattle: write *_local_test.go / *.local.test.js locally; NEVER commit/push.
-- Contract tests = pets: commit 1:1 user-story specs in tests/contracts/ &amp; chained story-string vignettes in scripts/vignettes/.
+- Contract tests = pets: commit 1:1 user-story specs in tests/contracts/ &amp; chained story-string vignettes in tests/vignettes/.
 - Schema/API/AppSync changes require matching contract test updates in same commit.
 
 ## Pre-Commit Gate
@@ -1085,7 +1085,7 @@ mise-tasks/
 │   └── contracts        # Runs go test -race ./tests/contracts/...
 ├── web/
 │   ├── legacy-scan      # Runs Chrome Modern Web Guidance legacy-scan
-│   ├── vignettes        # Runs scripts/vignettes/ Playwright E2E + walkthrough HTML
+│   ├── vignettes        # Runs tests/vignettes/ Playwright E2E + walkthrough HTML
 │   └── e2e              # Alias / CI gate for full vignette &amp; viewport suite
 └── infra/
     ├── validate         # Runs tofu fmt -check &amp;&amp; tofu validate
