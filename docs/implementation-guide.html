@@ -1029,6 +1029,7 @@ Go 1.26 (ARM64 Lambda) | Vite+Preact+Signals | Aurora DSQL (PG16 local) | AppSyn
 
 ## Hard Rules
 - internal/engine: zero external deps. Anchor clocks only; never tick clocks server-side.
+- Engine/rules/StatsBook: implement against CRG ScoreBoard (https://github.com/rollerderby/scoreboard) source and tests. Port cases into tests/contracts/. Note any delta from CRG in the test or a why-comment; do not treat a test-only shortcut as CRG behavior. Confirm a suspected CRG bug in their code before considering an upstream issue.
 - Comments: ONLY non-obvious "why" (concurrency, fencing, browser quirks). Zero "what" comments.
 - Docs/Prompts: terse imperative bullets only. Zero fluff.
 - No governing-body hardcoding; use ruleset config + bouts.sanctioning_body.
@@ -1117,7 +1118,7 @@ mise-tasks/
     <div class="span-8 measure">
       <h2>Execute in four sequential milestones and pass every automated exit gate</h2>
       <p>
-        Do not start frontend work until Phase 1 passes flat-track state-machine parity tests ported from <code>rollerderby/scoreboard/tests/</code>. Each milestone below defines exact files to build and the automated check that must pass before advancing.
+        Do not start frontend work until Phase 1 passes flat-track state-machine contract tests in <code>tests/contracts/</code> ported from <code>rollerderby/scoreboard/tests/</code>. Never commit tests under <code>internal/engine/</code>. Each milestone below defines exact files to build and the automated check that must pass before advancing.
       </p>
     </div>
 
@@ -1133,8 +1134,8 @@ mise-tasks/
         <tbody>
           <tr>
             <td>1. Go Domain Engine</td>
-            <td><code>internal/engine/{game,clock,jam,team,boxtrip,rules,undo}.go</code> + <code>internal/engine/parity_test.go</code></td>
-            <td><code>go test -race ./internal/engine/...</code> passes 100% of ported CRG JUnit cases (overtime, star pass, sudden scoring, injury continuation, box carryover, <code>clockUndo</code>)</td>
+            <td><code>internal/engine/{game,clock,jam,team,boxtrip,rules,undo}.go</code> + ported CRG cases in <code>tests/contracts/</code></td>
+            <td><code>mise run test:contracts</code> (<code>go test -race ./internal/... ./tests/contracts/...</code>) passes 100% of ported CRG JUnit cases (overtime, star pass, sudden scoring, injury continuation, box carryover, <code>clockUndo</code>). Committed tests live only in <code>tests/contracts/</code>; <code>internal/engine</code> stays test-free.</td>
           </tr>
           <tr>
             <td>2. DSQL, API &amp; OpenTofu</td>
