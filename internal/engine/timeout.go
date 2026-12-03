@@ -63,6 +63,10 @@ func (g *Game) SetPeriodClock(serverNowMs, remainingMs int64) error {
 	if remainingMs < 0 {
 		return ErrInvalidClockTime
 	}
+	// WFTDA 1.5.1 keeps the period clock at zero during overtime. Setting it here would leave a stopped non-zero clock that later jams never restart.
+	if g.state.InOvertime {
+		return ErrInvalidTransition
+	}
 	g.state.PeriodClock.BaseMs = remainingMs
 	g.state.PeriodClock.MaxMs = max(g.state.PeriodClock.MaxMs, remainingMs)
 	// The entered time is the stopped-clock value, so the jam-end reading also includes elapsed lineup.

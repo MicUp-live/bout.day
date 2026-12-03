@@ -111,6 +111,10 @@ func TestScoreboardOperatorCallsATimeoutDuringOvertimeLineup(t *testing.T) {
 		state.LineupClock.BaseMs != 20_000 || state.PeriodClock.Running || state.PeriodClock.BaseMs != 0 {
 		t.Fatalf("the timeout should pause the overtime lineup without closing the period, got %+v", state)
 	}
+	timeout := game.State()
+	if err := game.SetPeriodClock(ended+30_000, 10_000); !errors.Is(err, engine.ErrInvalidTransition) || game.State() != timeout {
+		t.Fatalf("the period clock stays at zero during overtime, got %v %+v", err, game.State())
+	}
 	must(t, game.EndOfficialTimeout(ended+50_000))
 	if state := game.State(); state.Phase != engine.PhaseAfterTimeout || !state.InOvertime || state.Period != 2 ||
 		state.PeriodClock.Running || state.PeriodClock.BaseMs != 0 || state.TimeoutClock.Running {
