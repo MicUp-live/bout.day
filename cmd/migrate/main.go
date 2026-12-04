@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jamline/internal/awsapi"
 	"jamline/internal/store/dsql"
 )
 
@@ -74,23 +74,10 @@ func connect(ctx context.Context) (*pgxpool.Pool, dsql.Dialect, error) {
 		return nil, 0, errors.New("set JAMLINE_DATABASE_URL for PostgreSQL, or DSQL_ENDPOINT and AWS_REGION for Aurora DSQL")
 	}
 	// Schema changes and IAM grants need the admin database role, which signs dsql:DbConnectAdmin tokens.
-	cfg, err := dsql.IAMPoolConfig(endpoint, region, "admin", envCredentials)
+	cfg, err := dsql.IAMPoolConfig(endpoint, region, "admin", awsapi.EnvCredentials)
 	if err != nil {
 		return nil, 0, err
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	return pool, dsql.AuroraDSQL, err
 }
-
-// envCredentials reads the standard AWS_* variables so the CLI needs no SDK config module; wrap it in aws-vault or
-// `aws configure export-credentials --format env` to use a profile.
-var envCredentials = aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
-	creds := aws.Credentials{
-		AccessKeyID: os.Getenv("AWS_ACCESS_KEY_ID"), SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY"),
-		SessionToken: os.Getenv("AWS_SESSION_TOKEN"), Source: "environment",
-	}
-	if creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
-		return aws.Credentials{}, errors.New("AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are required for Aurora DSQL")
-	}
-	return creds, nil
-})

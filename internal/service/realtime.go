@@ -1,7 +1,9 @@
 package service
 
 import (
+	"encoding/json"
 	"strings"
+	"time"
 )
 
 // RealtimeRequest is the AppSync Events AWS_LAMBDA authorizer input; Channel is empty for EVENT_CONNECT.
@@ -46,4 +48,31 @@ func (s *Service) AuthorizeRealtime(req RealtimeRequest) RealtimeDecision {
 		}
 	}
 	return deny
+}
+
+// RealtimeAuthorizer is AuthorizeRealtime without a repository, for the cmd/appsync-auth Lambda.
+type RealtimeAuthorizer struct{ s *Service }
+
+func NewRealtimeAuthorizer(key []byte, previous ...[]byte) (*RealtimeAuthorizer, error) {
+	tokens, err := newTokenSigner(key, previous...)
+	if err != nil {
+		return nil, err
+	}
+	return &RealtimeAuthorizer{s: &Service{tokens: tokens, now: time.Now, maxFuture: defaultMaxFutureDrift}}, nil
+}
+
+// HandleEvent takes the raw AppSync Events authorizer event; a malformed event is a deny rather than an error, which
+// AppSync would surface to the client as a server failure.
+func (a *RealtimeAuthorizer) HandleEvent(raw []byte) RealtimeDecision {
+	var in struct {
+		AuthorizationToken string `json:"authorizationToken"`
+		RequestContext     struct {
+			Operation string `json:"operation"`
+			Channel   string `json:"channel"`
+		} `json:"requestContext"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return RealtimeDecision{}
+	}
+	return a.s.AuthorizeRealtime(RealtimeRequest{Token: in.AuthorizationToken, Operation: in.RequestContext.Operation, Channel: in.RequestContext.Channel})
 }
