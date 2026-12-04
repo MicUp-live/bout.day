@@ -1,5 +1,14 @@
+# Cost Explorer tag activation is account-wide in us-east-1; manage only from prod to avoid multi-env state conflicts.
+# AWS Cost Explorer takes up to 24h after first resource tagging to discover a new tag key.
+resource "aws_ce_cost_allocation_tag" "service" {
+  count    = var.environment == "prod" ? 1 : 0
+  provider = aws.us_east_1
+  tag_key  = "service"
+  status   = "Active"
+}
+
 resource "aws_budgets_budget" "jamline_monthly" {
-  name         = "jamline-monthly-cap"
+  name         = "${local.name_prefix}-monthly-cap"
   budget_type  = "COST"
   limit_amount = var.budget_limit_usd
   limit_unit   = "USD"
@@ -27,18 +36,27 @@ resource "aws_budgets_budget" "jamline_monthly" {
   }
 }
 
-resource "aws_sqs_queue" "statsbook_dlq" {
-  name                      = "jamline-statsbook-exports-dlq"
-  message_retention_seconds = 1209600
-}
+# Unfiltered account-wide safety net catches Route 53 domain renewal, DNS queries, and untagged or pre-activation costs.
+resource "aws_budgets_budget" "account_total_monthly" {
+  name         = "${local.name_prefix}-account-monthly-cap"
+  budget_type  = "COST"
+  limit_amount = var.account_budget_limit_usd
+  limit_unit   = "USD"
+  time_unit    = "MONTHLY"
 
-# Visibility is six times the worker timeout, per AWS guidance for Lambda SQS event sources, so retries never overlap a running export.
-resource "aws_sqs_queue" "statsbook" {
-  name                       = "jamline-statsbook-exports"
-  visibility_timeout_seconds = 360
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 80
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "ACTUAL"
+    subscriber_email_addresses = [var.alert_email]
+  }
 
-  redrive_policy = jsonencode({
-    deadLetterTargetArn = aws_sqs_queue.statsbook_dlq.arn
-    maxReceiveCount     = 3
-  })
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 100
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "FORECASTED"
+    subscriber_email_addresses = [var.alert_email]
+  }
 }

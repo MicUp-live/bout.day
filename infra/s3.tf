@@ -1,5 +1,5 @@
 resource "aws_s3_bucket" "site" {
-  bucket_prefix = "jamline-site-"
+  bucket_prefix = "${local.name_prefix}-site-"
 }
 
 resource "aws_s3_bucket_ownership_controls" "site" {
@@ -17,6 +17,58 @@ resource "aws_s3_bucket_public_access_block" "site" {
   restrict_public_buckets = true
 }
 
+resource "aws_s3_bucket_versioning" "site" {
+  bucket = aws_s3_bucket.site.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "site" {
+  bucket = aws_s3_bucket.site.id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "site" {
+  bucket = aws_s3_bucket.site.id
+
+  rule {
+    id     = "abort-incomplete-multipart"
+    status = "Enabled"
+    filter {}
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+
+  rule {
+    id     = "expire-noncurrent-versions"
+    status = "Enabled"
+    filter {}
+    noncurrent_version_expiration {
+      noncurrent_days = 30
+    }
+  }
+
+  depends_on = [aws_s3_bucket_versioning.site]
+}
+
+resource "aws_s3_bucket_cors_configuration" "site" {
+  bucket = aws_s3_bucket.site.id
+
+  cors_rule {
+    allowed_headers = ["Content-Type", "Content-Length", "Content-MD5", "x-amz-*"]
+    allowed_methods = ["PUT", "GET", "HEAD"]
+    allowed_origins = local.allowed_origins
+    expose_headers  = ["ETag"]
+    max_age_seconds = 3600
+  }
+}
+
 data "aws_iam_policy_document" "site" {
   statement {
     actions   = ["s3:GetObject"]
@@ -29,6 +81,17 @@ data "aws_iam_policy_document" "site" {
       test     = "StringEquals"
       variable = "AWS:SourceArn"
       values   = [aws_cloudfront_distribution.jamline.arn]
+    }
+  }
+
+  # Prevent CloudFront OAC from serving private StatsBook exports via /statsbook/*.
+  statement {
+    effect    = "Deny"
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.site.arn}/statsbook/*"]
+    principals {
+      type        = "Service"
+      identifiers = ["cloudfront.amazonaws.com"]
     }
   }
 }

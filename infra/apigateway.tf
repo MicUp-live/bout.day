@@ -1,6 +1,15 @@
 resource "aws_apigatewayv2_api" "jamline" {
-  name          = "jamline-api"
+  name          = "${local.name_prefix}-api"
   protocol_type = "HTTP"
+
+  cors_configuration {
+    allow_origins     = local.allowed_origins
+    allow_methods     = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+    allow_headers     = ["Authorization", "Content-Type", "Idempotency-Key"]
+    expose_headers    = ["Idempotency-Replayed"]
+    allow_credentials = false
+    max_age           = 3600
+  }
 }
 
 resource "aws_apigatewayv2_integration" "api" {
@@ -17,14 +26,74 @@ resource "aws_apigatewayv2_route" "api" {
   target    = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
 
+# Explicit public routes use {id} consistently (Go http.ServeMux reads rawPath, avoiding {id} vs {code} conflicts)
+# so stage route_settings can throttle unauthenticated traffic separately from NSO commands.
+resource "aws_apigatewayv2_route" "role_requests" {
+  api_id    = aws_apigatewayv2_api.jamline.id
+  route_key = "POST /api/bouts/{id}/role-requests"
+  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+}
+
+resource "aws_apigatewayv2_route" "events" {
+  api_id    = aws_apigatewayv2_api.jamline.id
+  route_key = "GET /api/bouts/{id}/events"
+  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+}
+
+resource "aws_apigatewayv2_route" "public_snapshot" {
+  api_id    = aws_apigatewayv2_api.jamline.id
+  route_key = "GET /api/bouts/{id}/public-snapshot"
+  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+}
+
+resource "aws_cloudwatch_log_group" "apigateway" {
+  name              = "/aws/vendedlogs/apigateway/${local.name_prefix}-api"
+  retention_in_days = 14
+}
+
+# Budget trade-off (ENG-I13): AWS WAFv2 ($5/mo base + $1/rule/mo) exceeds the $5/mo budget cap.
+# Compensating controls: per-route throttles below, Lambda reserved concurrency, CloudFront 2s cache, and X-Origin-Verify.
 resource "aws_apigatewayv2_stage" "default" {
   api_id      = aws_apigatewayv2_api.jamline.id
   name        = "$default"
   auto_deploy = true
 
+  access_log_settings {
+    destination_arn = aws_cloudwatch_log_group.apigateway.arn
+    format = jsonencode({
+      requestId      = "$context.requestId"
+      ip             = "$context.identity.sourceIp"
+      requestTime    = "$context.requestTime"
+      httpMethod     = "$context.httpMethod"
+      routeKey       = "$context.routeKey"
+      status         = "$context.status"
+      protocol       = "$context.protocol"
+      responseLength = "$context.responseLength"
+      integrationErr = "$context.integrationErrorMessage"
+    })
+  }
+
   default_route_settings {
     throttling_rate_limit  = 200
     throttling_burst_limit = 400
+  }
+
+  route_settings {
+    route_key              = aws_apigatewayv2_route.role_requests.route_key
+    throttling_rate_limit  = 5
+    throttling_burst_limit = 10
+  }
+
+  route_settings {
+    route_key              = aws_apigatewayv2_route.events.route_key
+    throttling_rate_limit  = 20
+    throttling_burst_limit = 40
+  }
+
+  route_settings {
+    route_key              = aws_apigatewayv2_route.public_snapshot.route_key
+    throttling_rate_limit  = 30
+    throttling_burst_limit = 60
   }
 }
 

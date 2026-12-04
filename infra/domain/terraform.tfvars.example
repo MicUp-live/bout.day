@@ -1,0 +1,17 @@
+# Copy to terraform.tfvars (gitignored) and pass -backend-config="bucket=..." -backend-config="key=domain/terraform.tfstate" -backend-config="region=us-east-2" to tofu init.
+domain_name = "jamline.app"
+aws_region  = "us-east-2"
+environment = "shared"
+
+registrant_contact = {
+  first_name     = "First"
+  last_name      = "Last"
+  email          = "you@example.com"
+  phone_number   = "+1.5555555555"
+  address_line_1 = "123 Main St"
+  city           = "Austin"
+  state          = "TX"
+  zip_code       = "78701"
+  country_code   = "US"
+  contact_type   = "PERSON"
+}
