@@ -230,6 +230,7 @@ resource "aws_lambda_function" "appsync_auth" {
 
 # AppSync invokes the authorizer as a service principal scoped to this account; the API ARN cannot be the source
 # because the API itself references the function, so the account condition is what stops other accounts' APIs.
+#trivy:ignore:AVD-AWS-0067 Scoped via source_account; referencing aws_appsync_api.jamline.api_arn creates a cycle with depends_on.
 resource "aws_lambda_permission" "appsync_auth" {
   statement_id   = "AllowAppSyncEventsAuthorizer"
   action         = "lambda:InvokeFunction"

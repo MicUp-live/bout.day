@@ -169,6 +169,7 @@ locals {
   api_origin_domain = replace(aws_apigatewayv2_api.jamline.api_endpoint, "https://", "")
 }
 
+#trivy:ignore:AVD-AWS-0011 AWS WAF ($5+/mo base) exceeds the $5/mo budget; API Gateway route throttles protect origins.
 resource "aws_cloudfront_distribution" "jamline" {
   enabled             = true
   is_ipv6_enabled     = true

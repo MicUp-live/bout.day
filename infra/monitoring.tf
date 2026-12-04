@@ -1,5 +1,7 @@
+#trivy:ignore:AVD-AWS-0136 AWS-managed alias/aws/sns encrypts alerts at rest without $1/mo KMS CMK cost.
 resource "aws_sns_topic" "alerts" {
-  name = "${local.name_prefix}-alerts"
+  name              = "${local.name_prefix}-alerts"
+  kms_master_key_id = "alias/aws/sns"
 }
 
 resource "aws_sns_topic_subscription" "alert_email" {

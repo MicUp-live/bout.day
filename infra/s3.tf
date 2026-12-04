@@ -24,6 +24,7 @@ resource "aws_s3_bucket_versioning" "site" {
   }
 }
 
+#trivy:ignore:AVD-AWS-0132 SSE-S3 (AES256) avoids $1/mo/key KMS CMK cost under the $5/mo budget.
 resource "aws_s3_bucket_server_side_encryption_configuration" "site" {
   bucket = aws_s3_bucket.site.id
   rule {
@@ -113,6 +114,7 @@ resource "aws_s3_bucket_public_access_block" "statsbooks" {
   restrict_public_buckets = true
 }
 
+#trivy:ignore:AVD-AWS-0132 SSE-S3 (AES256) avoids $1/mo/key KMS CMK cost under the $5/mo budget.
 resource "aws_s3_bucket_server_side_encryption_configuration" "statsbooks" {
   bucket = aws_s3_bucket.statsbooks.id
   rule {
