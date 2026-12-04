@@ -42,48 +42,68 @@ function Crew({ boutId, code }) {
   const joinUrl = `${location.origin}/b/${code}/nso/join?pin=${l.join_pin}`;
   const pending = l.requests.filter((r) => r.status === 'pending');
   return (
-    <section class="card stack" aria-label="crew">
-      <h2>Crew</h2>
-      <p>
-        Join at <a href={joinUrl}>{joinUrl}</a> · PIN <strong data-testid="join-pin">{l.join_pin}</strong>{' '}
-        <button type="button" onClick={act(() => post(`/api/bouts/${boutId}/rotate-pin`))}>New PIN</button>
+    <section class="card stack crew-card" aria-label="crew">
+      <div class="row crew-head">
+        <h2>Crew</h2>
+        <div class="pin-box row">
+          <span class="muted">PIN</span>
+          <strong class="mono pin-code" data-testid="join-pin">{l.join_pin}</strong>
+          <button class="btn-compact" type="button" onClick={act(() => post(`/api/bouts/${boutId}/rotate-pin`))}>New PIN</button>
+        </div>
+      </div>
+      <p class="join-strip">
+        <span class="muted">Join link</span> <a href={joinUrl}>{joinUrl}</a>
       </p>
-      <p class="row">
-        <span class="muted">Displays:</span>
-        <a href={`/b/${code}`} target="_blank" rel="noopener">Fans</a>
-        <a href={`/b/${code}?mode=arena`} target="_blank" rel="noopener">Arena TV</a>
-        <a href={`/b/${code}?mode=projector`} target="_blank" rel="noopener">Projector</a>
-        <a href={`/b/${code}?mode=led`} target="_blank" rel="noopener">Low-res LED</a>
-        <a href={`/b/${code}?mode=overlay&sponsors=1&lower-third`} target="_blank" rel="noopener">OBS overlay</a>
-      </p>
-      {pending.length > 0 && <h3>Waiting for approval</h3>}
-      <ul class="stack">
-        {pending.map((r) => (
-          <li key={r.request_id} class="row">
-            {r.official_name} wants <strong>{roleNames[r.role]}</strong>
-            <button class="primary" type="button" onClick={act(() => post(`/api/bouts/${boutId}/role-locks/approve`, { request_id: r.request_id }))}>Approve</button>
-            <button type="button" onClick={act(() => post(`/api/bouts/${boutId}/role-locks/revoke`, { request_id: r.request_id }))}>Decline</button>
-          </li>
-        ))}
-      </ul>
+      <div class="display-chips row">
+        <span class="muted">Displays</span>
+        <a class="chip-link" href={`/b/${code}`} target="_blank" rel="noopener">Fans</a>
+        <a class="chip-link" href={`/b/${code}?mode=arena`} target="_blank" rel="noopener">Arena TV</a>
+        <a class="chip-link" href={`/b/${code}?mode=projector`} target="_blank" rel="noopener">Projector</a>
+        <a class="chip-link" href={`/b/${code}?mode=led`} target="_blank" rel="noopener">Low-res LED</a>
+        <a class="chip-link" href={`/b/${code}?mode=overlay&sponsors=1&lower-third`} target="_blank" rel="noopener">OBS overlay</a>
+      </div>
+      {pending.length > 0 && (
+        <div class="stack">
+          <h3>Waiting for approval</h3>
+          <ul class="stack list-reset">
+            {pending.map((r) => (
+              <li key={r.request_id} class="row approval-item">
+                <span>{r.official_name} wants <strong>{roleNames[r.role]}</strong></span>
+                <div class="row">
+                  <button class="primary btn-compact" type="button" onClick={act(() => post(`/api/bouts/${boutId}/role-locks/approve`, { request_id: r.request_id }))}>Approve</button>
+                  <button class="btn-compact" type="button" onClick={act(() => post(`/api/bouts/${boutId}/role-locks/revoke`, { request_id: r.request_id }))}>Decline</button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <h3>Stations</h3>
-      <ul class="stack">
+      <ul class="station-grid list-reset">
         {l.stations.map((st) => (
-          <li key={st.role} class="row">
-            {roleNames[st.role]}: {st.official_name || <span class="muted">open</span>}
-            {st.official_name && <button type="button" onClick={act(() => post(`/api/bouts/${boutId}/role-locks/revoke`, { role: st.role }))}>Revoke</button>}
+          <li key={st.role} class={`station-tile ${st.official_name ? 'occupied' : 'open'}`}>
+            <div class="station-info">
+              <span class={`station-dot ${st.official_name ? 'live' : ''}`} aria-hidden="true" />
+              <div class="station-text">
+                <span class="station-role">{roleNames[st.role]}</span>
+                <span class={st.official_name ? 'station-holder' : 'muted'}>{st.official_name || 'open'}</span>
+              </div>
+            </div>
+            {st.official_name && (
+              <button class="btn-compact danger" type="button" onClick={act(() => post(`/api/bouts/${boutId}/role-locks/revoke`, { role: st.role }))}>Revoke</button>
+            )}
           </li>
         ))}
       </ul>
-      <div class="row">
+      <div class="row crew-actions">
         {l.status !== 'final' && (
           <button class="danger" type="button" onClick={() => confirmFinal.current.showModal()}>Finalize bout</button>
         )}
         {l.status === 'final' && (
-          <button type="button" onClick={act(async () => (statsbook.value = await post(`/api/bouts/${boutId}/statsbook`)))}>Export StatsBook</button>
+          <button class="primary" type="button" onClick={act(async () => (statsbook.value = await post(`/api/bouts/${boutId}/statsbook`)))}>Export StatsBook</button>
         )}
         {statsbook.value && <span class="badge">StatsBook {statsbook.value.status}</span>}
-        {statsbook.value?.url && <a href={statsbook.value.url}>Download StatsBook</a>}
+        {statsbook.value?.url && <a class="chip-link" href={statsbook.value.url}>Download StatsBook</a>}
       </div>
       {error.value && <p class="error" role="alert">{error.value}</p>}
       <dialog ref={confirmFinal} aria-label="finalize bout">

@@ -8,10 +8,20 @@ import { Walkthrough } from './walkthrough.mjs';
 // offline taps → SBO lease transfer → Intermission Sponsor Slides → Final StatsBook Export. Every spectator viewport
 // (375 px phone, 768 px tablet, 1920 px arena, OBS overlay) is asserted and captured at each step.
 
-const png = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgCAIAAAAt/+nTAAAAN0lEQVR42u3PQQkAAAgEsOtk/wZ20gw+hcEKLNP1WgQEBAQEBAQEBAQEBAQEBAQEBAQEBAQErha80PDiX/aY5gAAAABJRU5ErkJggg==',
-  'base64',
-);
+async function makeSponsorPng(browser, { width, height, kicker, title, subtitle, accent }) {
+  const ctx = await browser.newContext({ viewport: { width, height } });
+  const page = await ctx.newPage();
+  await page.setContent(`<!doctype html><html><body style="margin:0;width:${width}px;height:${height}px;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 0%,${accent}44,#111622 72%);color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;box-sizing:border-box;border:4px solid ${accent};border-radius:16px;text-align:center;padding:12px 24px">
+    <div style="display:grid;gap:${height > 200 ? 14 : 2}px">
+      <div style="font-size:${height > 200 ? 22 : 11}px;font-weight:700;letter-spacing:0.18em;text-transform:uppercase;color:${accent}">${kicker}</div>
+      <div style="font-size:${height > 200 ? 74 : 28}px;font-weight:900;letter-spacing:0.05em;text-transform:uppercase;line-height:1">${title}</div>
+      <div style="font-size:${height > 200 ? 26 : 12}px;color:#cbd5e1;font-weight:500">${subtitle}</div>
+    </div>
+  </body></html>`);
+  const buf = await page.screenshot({ type: 'png' });
+  await ctx.close();
+  return buf;
+}
 const roster = (prefix) => ['3', '7', '12', '21', '33', '45', '58', '90'].map((n) => `${n} ${prefix} ${n}`).join('\n');
 const root = fileURLToPath(new URL('../../', import.meta.url));
 // Mirrors statsbook.LoadTemplate: STATSBOOK_TEMPLATE, then the repo path the API (cwd = repo root) falls back to.
@@ -55,18 +65,27 @@ test('bout night from setup to StatsBook', async ({ browser }) => {
   await hnso.getByRole('button', { name: 'Create account' }).click();
   await expect(hnso).toHaveURL(/\/dashboard$/);
 
-  for (const [name, prefix] of [['Rink Rockets', 'Rocket'], ['Track Titans', 'Titan']]) {
+  for (const [name, prefix, color] of [['Rink Rockets', 'Rocket', '#e94b5a'], ['Track Titans', 'Titan', '#3fa7ff']]) {
     const form = hnso.locator('form', { has: hnso.getByRole('heading', { name: 'New team' }) });
     await form.getByLabel('Name', { exact: true }).fill(name);
+    await form.getByLabel('Color').fill(color);
     await form.getByLabel(/Roster/).fill(roster(prefix));
     await form.getByRole('button', { name: 'Create team' }).click();
     await expect(hnso.getByText(`${name} · 8 skaters`)).toBeVisible();
   }
-  for (const [name, tier] of [['Derby Diner', 'intermission'], ['Skate Shack', 'banner']]) {
+  const intermissionPng = await makeSponsorPng(browser, {
+    width: 960, height: 540, kicker: 'Official Intermission Sponsor', title: 'Derby Diner',
+    subtitle: 'Post-bout burgers & shakes · 2 blocks from the rink', accent: '#f59e0b',
+  });
+  const bannerPng = await makeSponsorPng(browser, {
+    width: 480, height: 96, kicker: 'Local Gear Partner', title: 'Skate Shack',
+    subtitle: 'Wheels · Bearings · Toe Stops', accent: '#22d3ee',
+  });
+  for (const [name, tier, buffer] of [['Derby Diner', 'intermission', intermissionPng], ['Skate Shack', 'banner', bannerPng]]) {
     const form = hnso.locator('form', { has: hnso.getByRole('heading', { name: 'New sponsor' }) });
     await form.getByLabel('Name', { exact: true }).fill(name);
     await form.getByLabel('Tier').selectOption(tier);
-    await form.getByLabel(/Image/).setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: png });
+    await form.getByLabel(/Image/).setInputFiles({ name: `${tier}.png`, mimeType: 'image/png', buffer });
     await form.getByRole('button', { name: 'Add sponsor' }).click();
     await expect(hnso.getByRole('listitem').filter({ hasText: name })).toBeVisible();
   }
@@ -134,7 +153,18 @@ test('bout night from setup to StatsBook', async ({ browser }) => {
   await pbt.page.locator('.nso-grid.skaters').getByRole('button', { name: /^7/ }).click();
   await expect(pbt.page.locator('.box-trip')).toHaveCount(1);
   await expect(fans.tablet.getByText(/^Box /)).toBeVisible();
-  await wt.step('Jam 1: lead, a 4-point trip, a penalty and a box trip', { ...fans, sk1: sk1.page, pbt: pbt.page });
+  const projector = await device({ width: 1280, height: 720 }, `/b/${code}?mode=projector`);
+  const led = await device({ width: 640, height: 360 }, `/b/${code}?mode=led`);
+  const obsCorner = await device(wide, `/b/${code}?mode=overlay&sponsors=1&corner-bug`);
+  await expect(projector.page.getByTestId('score-home')).toHaveText('4');
+  await expect(led.page.getByTestId('score-home')).toHaveText('4');
+  await expect(obsCorner.page.getByTestId('score-home')).toHaveText('4');
+  await wt.step('Jam 1: lead, a 4-point trip, a penalty and a box trip', {
+    ...fans, projector: projector.page, led: led.page, 'obs-corner': obsCorner.page, sk1: sk1.page, pbt: pbt.page,
+  });
+  await projector.context.close();
+  await led.context.close();
+  await obsCorner.context.close();
 
   // Offline taps survive a Wi-Fi blip: the outbox keeps them and flushes in order on reconnect.
   await sk1.context.setOffline(true);

@@ -7,6 +7,18 @@ export function ClockText({ state, clock }) {
   return <span class="clock-num">{text}</span>;
 }
 
+function ClockBar({ state, clock, maxMs }) {
+  const pct = useComputed(() => {
+    const ms = computeDisplayMs(state.value?.[clock], now.value);
+    return `${Math.max(0, Math.min(100, (ms / maxMs) * 100)).toFixed(1)}%`;
+  });
+  return (
+    <div class="clock-bar" aria-hidden="true">
+      <div class="clock-bar-fill" style={{ '--pct': pct }} />
+    </div>
+  );
+}
+
 const phaseLabel = {
   scheduled: 'Pre-game', jam: 'Jam', lineup: 'Lineup', official_timeout: 'Timeout', after_timeout: 'Lineup',
   between_periods: 'Intermission', regulation_ended: 'Final',
@@ -27,21 +39,28 @@ function Team({ side, info, team, score }) {
   const toLeft = team?.timeouts_left ?? 0;
   const orLeft = team?.reviews_left ?? 0;
   return (
-    <section class={`team-card ${side}`} style={{ '--team': info?.color_hex }} aria-label={`${side} team`}>
-      <div class="team-name">{info?.name ?? side}</div>
+    <section
+      class={`team-card ${side}`}
+      data-lead={jam?.lead ? 'true' : undefined}
+      style={{ '--team': info?.color_hex }}
+      aria-label={`${side} team`}
+    >
+      <div class="team-header">
+        <div class="team-name">{info?.name ?? side}</div>
+      </div>
       <div class="score-num" data-testid={`score-${side}`}>{score}</div>
-      <div class="row" style={{ justifyContent: 'center' }}>
+      <div class="row team-meta">
         {jam?.lead && <span class="badge lead">★ Lead</span>}
         {jam?.lost && <span class="badge">Lost</span>}
         {jam?.star_pass_trip > 0 && <span class="badge star-pass">Star pass</span>}
-        {jam && <span class="badge">Jam {jam.points}</span>}
+        {jam && <span class="badge jam-pts">Jam {jam.points}</span>}
         <span class="badge to-badge"><Pips count={toLeft} total={3} /> TO {toLeft}</span>
-        <span class="badge"><Pips count={orLeft} total={1} /> OR {orLeft}</span>
+        <span class="badge or-badge"><Pips count={orLeft} total={1} /> OR {orLeft}</span>
       </div>
       {team?.box?.length > 0 && (
-        <div class="row" style={{ justifyContent: 'center' }}>
+        <div class="row team-box">
           {team.box.map((b) => (
-            <span key={b.box_trip_id} class="badge">Box {b.role || 'skater'}</span>
+            <span key={b.box_trip_id} class="badge box-badge">Box {b.role || 'skater'}</span>
           ))}
         </div>
       )}
@@ -53,20 +72,64 @@ function Team({ side, info, team, score }) {
 export function Scoreboard({ state, teams }) {
   const s = state.value;
   if (!s) return <p class="muted">Loading…</p>;
+  const homeScore = s.score?.home ?? 0;
+  const awayScore = s.score?.away ?? 0;
+  const totalScore = homeScore + awayScore;
+  const homePct = totalScore > 0 ? `${((homeScore / totalScore) * 100).toFixed(1)}%` : '50%';
   const timeout = s.phase === 'official_timeout';
+  const inJam = s.phase === 'jam';
+  const inLineup = s.phase === 'lineup' || s.phase === 'after_timeout';
+
   return (
-    <div class="board-grid">
-      <Team side="home" info={teams?.home} team={s.teams?.home} score={s.score?.home ?? 0} />
-      <section class="clocks" aria-label="clocks">
-        <div class="phase-line">
-          Period {s.period || 1} · Jam {s.jam || 0} · {phaseLabel[s.phase] ?? s.phase}
-        </div>
-        <ClockText state={state} clock="period_clock" />
-        {s.phase === 'jam' && <ClockText state={state} clock="jam_clock" />}
-        {(s.phase === 'lineup' || s.phase === 'after_timeout') && <ClockText state={state} clock="lineup_clock" />}
-        {timeout && <ClockText state={state} clock="timeout_clock" />}
-      </section>
-      <Team side="away" info={teams?.away} team={s.teams?.away} score={s.score?.away ?? 0} />
+    <div class="board-wrap" data-phase={s.phase}>
+      <div class="board-grid" data-phase={s.phase}>
+        <Team side="home" info={teams?.home} team={s.teams?.home} score={homeScore} />
+        <section class="clocks" aria-label="clocks">
+          <div class="phase-line">
+            <span class="phase-dot" aria-hidden="true" />
+            Period {s.period || 1} · Jam {s.jam || 0} · {phaseLabel[s.phase] ?? s.phase}
+          </div>
+          <div class="clock-stack">
+            <div class="clock-tile period-tile">
+              <span class="clock-label">Period</span>
+              <ClockText state={state} clock="period_clock" />
+            </div>
+            {inJam && (
+              <div class="clock-tile sub-tile jam-tile">
+                <span class="clock-label">Jam</span>
+                <ClockText state={state} clock="jam_clock" />
+                <ClockBar state={state} clock="jam_clock" maxMs={120000} />
+              </div>
+            )}
+            {inLineup && (
+              <div class="clock-tile sub-tile lineup-tile">
+                <span class="clock-label">Lineup</span>
+                <ClockText state={state} clock="lineup_clock" />
+                <ClockBar state={state} clock="lineup_clock" maxMs={30000} />
+              </div>
+            )}
+            {timeout && (
+              <div class="clock-tile sub-tile timeout-tile">
+                <span class="clock-label">Timeout</span>
+                <ClockText state={state} clock="timeout_clock" />
+              </div>
+            )}
+          </div>
+        </section>
+        <Team side="away" info={teams?.away} team={s.teams?.away} score={awayScore} />
+      </div>
+      <div
+        class="score-bar"
+        aria-hidden="true"
+        style={{
+          '--home-team': teams?.home?.color_hex ?? 'var(--home)',
+          '--away-team': teams?.away?.color_hex ?? 'var(--away)',
+          '--home-pct': homePct,
+        }}
+      >
+        <span class="score-bar-home" />
+        <span class="score-bar-away" />
+      </div>
     </div>
   );
 }

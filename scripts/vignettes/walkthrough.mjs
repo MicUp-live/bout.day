@@ -1,7 +1,10 @@
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-// Walkthrough collects one screenshot per device per story step and writes a single HTML page at the end.
+const fixedModes = new Set(['obs', 'arena', 'projector', 'led']);
+
+// Walkthrough collects screenshots per device per story step (including a scrolled shot whenever a viewport overflows)
+// and writes a single HTML page at the end.
 export class Walkthrough {
   constructor(dir) {
     this.dir = dir;
@@ -14,11 +17,35 @@ export class Walkthrough {
 
   async step(title, devices) {
     const n = this.steps.length + 1;
+    const prefix = String(n).padStart(2, '0');
     const shots = [];
     for (const [name, page] of Object.entries(devices)) {
-      const file = `${String(n).padStart(2, '0')}-${name}.png`;
-      await page.screenshot({ path: join(this.dir, file), omitBackground: name === 'obs' });
+      const file = `${prefix}-${name}.png`;
+      await page.screenshot({ path: join(this.dir, file), omitBackground: name === 'obs' || name.startsWith('obs-') });
       shots.push({ name, file });
+
+      if (!fixedModes.has(name) && !name.startsWith('obs-')) {
+        const overflow = await page.evaluate(() => {
+          const el = document.documentElement;
+          return el.scrollHeight - window.innerHeight;
+        });
+        if (overflow > 32) {
+          await page.evaluate(() => {
+            window.scrollTo(0, document.documentElement.scrollHeight);
+            const tabs = document.querySelector('.swipe-tabs');
+            if (tabs && tabs.scrollWidth > tabs.clientWidth + 16) tabs.scrollTo(tabs.scrollWidth, 0);
+          });
+          await page.waitForTimeout(80);
+          const scrolledFile = `${prefix}-${name}-scrolled.png`;
+          await page.screenshot({ path: join(this.dir, scrolledFile) });
+          shots.push({ name: `${name} (scrolled)`, file: scrolledFile });
+          await page.evaluate(() => {
+            window.scrollTo(0, 0);
+            const tabs = document.querySelector('.swipe-tabs');
+            if (tabs) tabs.scrollTo(0, 0);
+          });
+        }
+      }
     }
     this.steps.push({ n, title, shots });
   }

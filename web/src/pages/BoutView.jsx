@@ -34,23 +34,23 @@ function SpectatorTabs({ state, teams }) {
   const number = (side, id) => teams[side].roster.find((r) => r.id === id)?.number ?? '?';
   return (
     <div class="swipe-tabs" aria-label="jam and penalty details">
-      <section class="card" aria-label="jam">
+      <section class="card stat-card" aria-label="jam">
         <h2>Jam {s.jam || '–'}</h2>
         {sides.map((side) => {
           const jam = s.teams?.[side]?.jam;
           return (
-            <p key={side}>
+            <p key={side} class="team-stat-row" style={{ '--team': teams[side].color_hex }}>
               {teams[side].name}: {jam ? `${jam.points} pts, ${jam.trips?.length ?? 0} trips${jam.lead ? ', lead' : ''}${jam.lost ? ', lost lead' : ''}` : '–'}
             </p>
           );
         })}
       </section>
-      <section class="card" aria-label="penalties">
+      <section class="card stat-card" aria-label="penalties">
         <h2>Penalties</h2>
         {sides.map((side) => {
           const counts = Object.entries(s.teams?.[side]?.penalty_counts ?? {}).filter(([, n]) => n > 0);
           return (
-            <p key={side}>
+            <p key={side} class="team-stat-row" style={{ '--team': teams[side].color_hex }}>
               {teams[side].name}: {counts.length ? counts.map(([id, n]) => `#${number(side, id)}×${n}`).join(' ') : 'none'}
             </p>
           );
@@ -102,9 +102,14 @@ export function BoutView({ code, mode, query }) {
     <main class="scoreboard-shell" data-mode={mode} data-variant={variant}>
       {!overlay && !led && (
         <header class="board-head">
-          <h1>{snap.title || `${snap.teams.home.name} vs ${snap.teams.away.name}`}</h1>
+          <div class="board-title-group">
+            <h1>{snap.title || `${snap.teams.home.name} vs ${snap.teams.away.name}`}</h1>
+          </div>
           <Sponsor sponsor={presenting} class="presenting" />
-          <span class={`badge conn-${store.connection.value}`}>{store.final.value ? 'Final' : store.connection.value}</span>
+          <span class={`badge status-pill conn-${store.final.value ? 'final' : store.connection.value}`}>
+            <span class="status-dot" aria-hidden="true" />
+            {store.final.value ? 'Final' : store.connection.value}
+          </span>
         </header>
       )}
       <Scoreboard state={store.state} teams={snap.teams} />

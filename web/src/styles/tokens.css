@@ -2,31 +2,39 @@
 
 @layer tokens {
   :root {
-    --bg: oklch(13% 0.012 255);
-    --surface: oklch(19% 0.014 255);
-    --surface-2: oklch(25% 0.016 255);
-    --line: oklch(34% 0.018 255);
+    --bg: oklch(12% 0.015 255);
+    --surface: oklch(17.5% 0.017 255);
+    --surface-2: oklch(23% 0.02 255);
+    --surface-3: oklch(28% 0.022 255);
+    --line: oklch(31% 0.022 255);
+    --line-strong: oklch(42% 0.026 255);
     --text: oklch(97% 0.006 255);
-    --muted: oklch(76% 0.018 255);
-    --accent: oklch(76% 0.15 225);
-    --accent-ink: oklch(14% 0.02 225);
+    --muted: oklch(73% 0.02 255);
+    --accent: oklch(76% 0.16 215);
+    --accent-bright: oklch(83% 0.15 215);
+    --accent-ink: oklch(13% 0.025 215);
     --home: #e94b5a;
     --away: #3fa7ff;
-    --ok: oklch(75% 0.16 155);
-    --ok-ink: oklch(15% 0.03 155);
-    --warn: oklch(80% 0.16 75);
-    --warn-ink: oklch(18% 0.03 75);
-    --danger: oklch(65% 0.21 25);
-    --radius: 12px;
+    --ok: oklch(75% 0.17 152);
+    --ok-ink: oklch(14% 0.03 152);
+    --warn: oklch(81% 0.16 78);
+    --warn-ink: oklch(17% 0.03 78);
+    --danger: oklch(64% 0.22 24);
+    --danger-ink: oklch(98% 0.01 24);
+    --radius: 14px;
+    --radius-sm: 10px;
     --tap: 64px;
-    --font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-    --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    --font-display: 'Barlow Condensed', 'Arial Narrow', 'DIN Condensed', system-ui, sans-serif;
+    --font: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    --shadow-card: 0 12px 32px rgb(0 0 0 / 0.34), inset 0 1px 0 rgb(255 255 255 / 0.05);
+    --shadow-btn: 0 2px 6px rgb(0 0 0 / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.08);
 
     color-scheme: dark;
     background: var(--bg);
     color: var(--text);
     font-family: var(--font);
-    line-height: 1.4;
+    line-height: 1.45;
   }
 
   /* OBS overlays composite over video, so the canvas itself must be fully transparent. */
@@ -38,15 +46,31 @@
 @layer base {
   body {
     margin: 0;
+    min-block-size: 100dvh;
+    background:
+      radial-gradient(ellipse 90% 45% at 50% -10%, color-mix(in oklch, var(--accent) 13%, transparent), transparent 70%),
+      var(--bg);
+  }
+
+  body:has([data-mode='overlay']),
+  body:has([data-mode='projector']),
+  body:has([data-mode='led']) {
+    background: transparent;
+  }
+
+  :where(h1, h2, h3) {
+    font-family: var(--font-display);
+    letter-spacing: 0.02em;
+    line-height: 1.1;
   }
 
   :where(a) {
-    color: var(--accent);
-    text-underline-offset: 0.18em;
+    color: var(--accent-bright);
+    text-underline-offset: 0.2em;
   }
 
   :where(a, button, input, select, textarea):focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--accent-bright);
     outline-offset: 2px;
   }
 
@@ -56,42 +80,54 @@
   }
 
   :where(button) {
-    background: var(--surface-2);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
+    background: linear-gradient(180deg, var(--surface-3), var(--surface-2));
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
     padding-block: 0.6rem;
     padding-inline: 1rem;
+    font-weight: 600;
+    box-shadow: var(--shadow-btn);
     cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease, box-shadow 120ms ease;
 
-    &:hover {
+    &:hover:not(:disabled) {
       border-color: var(--muted);
+      filter: brightness(1.08);
+    }
+    &:active:not(:disabled) {
+      transform: translateY(1px);
     }
     &:disabled {
-      opacity: 0.45;
+      opacity: 0.42;
       cursor: not-allowed;
+      box-shadow: none;
     }
     &.primary {
-      background: var(--accent);
+      background: linear-gradient(180deg, var(--accent-bright), var(--accent));
       color: var(--accent-ink);
-      border-color: var(--accent);
+      border-color: color-mix(in oklch, var(--accent-bright) 70%, #fff);
       font-weight: 700;
+      box-shadow: 0 6px 20px color-mix(in oklch, var(--accent) 28%, transparent), inset 0 1px 0 rgb(255 255 255 / 0.35);
     }
     &.danger {
-      border-color: var(--danger);
-      color: var(--danger);
+      background: color-mix(in oklch, var(--danger) 14%, var(--surface-2));
+      border-color: color-mix(in oklch, var(--danger) 75%, var(--line));
+      color: oklch(84% 0.14 24);
     }
     &[aria-pressed='true'] {
-      background: var(--accent);
+      background: linear-gradient(180deg, var(--accent-bright), var(--accent));
       color: var(--accent-ink);
+      border-color: var(--accent-bright);
     }
   }
 
   :where(input, select, textarea) {
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    padding-block: 0.5rem;
-    padding-inline: 0.7rem;
+    background: oklch(13.5% 0.016 255);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    padding-block: 0.6rem;
+    padding-inline: 0.8rem;
+    box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.25);
 
     &:user-invalid {
       border-color: var(--danger);
@@ -101,12 +137,14 @@
   :where(dialog) {
     background: var(--surface);
     color: var(--text);
-    border: 1px solid var(--line);
+    border: 1px solid var(--line-strong);
     border-radius: var(--radius);
+    box-shadow: 0 24px 64px rgb(0 0 0 / 0.65);
     max-inline-size: min(92vw, 36rem);
 
     &::backdrop {
-      background: rgb(0 0 0 / 0.65);
+      background: rgb(4 6 10 / 0.72);
+      backdrop-filter: blur(4px);
     }
   }
 }
