@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -18,6 +19,29 @@ func NewHandler(s *Service, hnso HNSOAuthenticator) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/time", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]int64{"server_now_ms": s.now().UnixMilli()})
+	})
+	mux.HandleFunc("GET /api/bouts/{code}/public-snapshot", func(w http.ResponseWriter, r *http.Request) {
+		snap, err := s.PublicSnapshot(r.Context(), r.PathValue("code"))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "public, max-age=2")
+		writeJSON(w, http.StatusOK, snap)
+	})
+	mux.HandleFunc("GET /api/bouts/{id}/events", func(w http.ResponseWriter, r *http.Request) {
+		afterSeq, err := strconv.ParseInt(r.URL.Query().Get("after_seq"), 10, 64)
+		if err != nil || afterSeq < 0 {
+			writeJSON(w, http.StatusBadRequest, errorBody{Error: "invalid_request", Message: "after_seq must be a non-negative integer"})
+			return
+		}
+		page, err := s.EventsAfter(r.Context(), r.PathValue("id"), afterSeq)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, page)
 	})
 	mux.HandleFunc("POST /api/bouts/{id}/commands", func(w http.ResponseWriter, r *http.Request) {
 		var cmd Command

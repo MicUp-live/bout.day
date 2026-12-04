@@ -106,6 +106,10 @@ func (t txn) GetBout(ctx context.Context, boutID string) (store.Bout, error) {
 	return scanBout(t.tx.QueryRow(ctx, `SELECT `+boutColumns+` FROM bouts WHERE bout_id = $1`, boutID))
 }
 
+func (t txn) GetBoutByShortCode(ctx context.Context, shortCode string) (store.Bout, error) {
+	return scanBout(t.tx.QueryRow(ctx, `SELECT `+boutColumns+` FROM bouts WHERE short_code = $1`, shortCode))
+}
+
 func (t txn) LockBout(ctx context.Context, boutID string) (store.Bout, error) {
 	return scanBout(t.tx.QueryRow(ctx, `SELECT `+boutColumns+` FROM bouts WHERE bout_id = $1 FOR UPDATE`, boutID))
 }
@@ -219,4 +223,19 @@ func (t txn) UpsertBoxTrip(ctx context.Context, boutID string, b store.BoxTrip) 
 			started_at_server_ms = EXCLUDED.started_at_server_ms`,
 		boutID, b.ID, b.TeamID, b.SkaterID, b.IsCurrent, b.ClockRunning, b.BaseMs, b.StartedAtServerMs)
 	return err
+}
+
+func (t txn) ActiveSponsors(ctx context.Context, leagueID, boutID, tournamentID string) ([]store.Sponsor, error) {
+	rows, err := t.tx.Query(ctx, `SELECT s.sponsor_id, s.name, s.tier, s.asset_key, COALESCE(s.click_url, ''), s.display_ms
+		FROM bout_sponsors bs JOIN sponsors s ON s.league_id = $1 AND s.sponsor_id = bs.sponsor_id
+		WHERE bs.scope_id IN ($2, NULLIF($3, '')) AND s.active
+		ORDER BY bs.sort_order, s.sponsor_id`, leagueID, boutID, tournamentID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (store.Sponsor, error) {
+		var s store.Sponsor
+		err := row.Scan(&s.SponsorID, &s.Name, &s.Tier, &s.AssetKey, &s.ClickURL, &s.DisplayMs)
+		return s, err
+	})
 }

@@ -87,6 +87,15 @@ type BoxTrip struct {
 	StartedAtServerMs int64
 }
 
+type Sponsor struct {
+	SponsorID string
+	Name      string
+	Tier      string
+	AssetKey  string
+	ClickURL  string
+	DisplayMs int
+}
+
 // Repository runs fn in one transaction and re-runs it from the start when the commit loses an optimistic-concurrency race, so fn must be free of side effects outside tx.
 type Repository interface {
 	WithTx(ctx context.Context, fn func(ctx context.Context, tx Tx) error) error
@@ -95,6 +104,7 @@ type Repository interface {
 type Tx interface {
 	InsertBout(ctx context.Context, bout Bout) error
 	GetBout(ctx context.Context, boutID string) (Bout, error)
+	GetBoutByShortCode(ctx context.Context, shortCode string) (Bout, error)
 	LockBout(ctx context.Context, boutID string) (Bout, error)
 	UpdateBoutSummary(ctx context.Context, boutID string, summary BoutSummary) error
 
@@ -111,4 +121,6 @@ type Tx interface {
 	UpsertClocks(ctx context.Context, boutID string, clocks []Clock) error
 	ReplaceScoringTrips(ctx context.Context, boutID string, period, jam int, teamID string, trips []ScoringTrip) error
 	UpsertBoxTrip(ctx context.Context, boutID string, trip BoxTrip) error
+
+	ActiveSponsors(ctx context.Context, leagueID, boutID, tournamentID string) ([]Sponsor, error)
 }

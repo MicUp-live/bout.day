@@ -207,26 +207,9 @@ func (s *Service) ApplyCommand(ctx context.Context, token, boutID, idempotencyKe
 			return ErrStaleLease
 		}
 
-		var rules engine.Ruleset
-		if err := json.Unmarshal([]byte(bout.RulesetJSON), &rules); err != nil {
-			return err
-		}
-		game, err := engine.NewGame(rules)
+		game, events, err := replayBout(ctx, tx, bout, nil)
 		if err != nil {
 			return err
-		}
-		events, err := tx.Events(ctx, boutID)
-		if err != nil {
-			return err
-		}
-		for _, e := range events {
-			var past Command
-			if err := json.Unmarshal([]byte(e.PayloadJSON), &past); err != nil {
-				return fmt.Errorf("decode event %d: %w", e.Seq, err)
-			}
-			if _, err := applyToGame(game, past); err != nil {
-				return fmt.Errorf("replay event %d: %w", e.Seq, err)
-			}
 		}
 
 		nowMs := s.now().UnixMilli()
@@ -254,10 +237,7 @@ func (s *Service) ApplyCommand(ctx context.Context, token, boutID, idempotencyKe
 			return err
 		}
 
-		result = CommandResult{BoutID: boutID, Seq: seq, Type: cmd.Type, ActorRole: claims.Role, AtMs: cmd.AtMs, State: snapshot(game)}
-		if boxTrip != 0 {
-			result.BoxTripID = strconv.Itoa(int(boxTrip))
-		}
+		result = commandResult(boutID, seq, claims.Role, cmd, boxTrip, game)
 		response, err := json.Marshal(result)
 		if err != nil {
 			return err
@@ -273,6 +253,44 @@ func (s *Service) ApplyCommand(ctx context.Context, token, boutID, idempotencyKe
 		s.publish(ctx, boutChannel(boutID, "public"), result)
 	}
 	return result, nil
+}
+
+// replayBout rebuilds the engine from the bout's ruleset and event log; visit sees the game right after each event applies.
+func replayBout(ctx context.Context, tx store.Tx, bout store.Bout, visit func(store.Event, Command, engine.BoxTripID, *engine.Game)) (*engine.Game, []store.Event, error) {
+	var rules engine.Ruleset
+	if err := json.Unmarshal([]byte(bout.RulesetJSON), &rules); err != nil {
+		return nil, nil, err
+	}
+	game, err := engine.NewGame(rules)
+	if err != nil {
+		return nil, nil, err
+	}
+	events, err := tx.Events(ctx, bout.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, e := range events {
+		var past Command
+		if err := json.Unmarshal([]byte(e.PayloadJSON), &past); err != nil {
+			return nil, nil, fmt.Errorf("decode event %d: %w", e.Seq, err)
+		}
+		boxTrip, err := applyToGame(game, past)
+		if err != nil {
+			return nil, nil, fmt.Errorf("replay event %d: %w", e.Seq, err)
+		}
+		if visit != nil {
+			visit(e, past, boxTrip, game)
+		}
+	}
+	return game, events, nil
+}
+
+func commandResult(boutID string, seq int64, role string, cmd Command, boxTrip engine.BoxTripID, game *engine.Game) CommandResult {
+	result := CommandResult{BoutID: boutID, Seq: seq, Type: cmd.Type, ActorRole: role, AtMs: cmd.AtMs, State: snapshot(game)}
+	if boxTrip != 0 {
+		result.BoxTripID = strconv.Itoa(int(boxTrip))
+	}
+	return result
 }
 
 func snapshot(game *engine.Game) Snapshot {
