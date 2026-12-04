@@ -24,7 +24,7 @@ func startOvertimeJam(t *testing.T, game *engine.Game) engine.JamID {
 	return engine.JamID{Period: 2, Number: 2}
 }
 
-// Ported from CRG ScoreBoard TeamImplTests.testSetStarPass. Clearing hands the new jammer's points back to the original jammer, as CRG Team.setStarPass(false) clears AFTER_S_P on every trip.
+// Ported from CRG ScoreBoard TeamImplTests.testSetStarPass, which only shows setting and clearing the pass is idempotent. The point hand-back mirrors CRG TeamJamImpl STAR_PASS_TRIP and ScoringTripImpl AFTER_S_P: clearing the pass trip unsets AFTER_S_P on the last trip, which cascades back to every earlier trip.
 func TestScorekeeperClearsAMistakenStarPass(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())
 	jam := engine.JamID{Period: 1, Number: 1}

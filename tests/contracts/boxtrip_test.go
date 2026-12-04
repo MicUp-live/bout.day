@@ -202,3 +202,21 @@ func TestPenaltyBoxTrackerEndsATrip(t *testing.T) {
 		t.Fatalf("unknown team should fail, got %v", err)
 	}
 }
+
+// Ported from CRG ScoreBoard BoxTripImplTests.testBaseCase: seated during jam 2 (CRG "-"), carried over, and released by the tracker during jam 3 (CRG "$"). CRG reads these marks from the skater's fieldings; JamLine records the jams on the trip.
+func TestPenaltyBoxTripSeatedInOneJamEndsInTheNext(t *testing.T) {
+	game := newGame(t, engine.StandardFlatTrackRules())
+	next := playJams(t, game, 1, 1_000)
+	must(t, game.StartJam(next))
+	id, err := game.StartBoxTrip(next+5_000, engine.Home, "12", 1)
+	must(t, err)
+	must(t, game.EndJam(next+15_000))
+	must(t, game.StartJam(next+45_000))
+	must(t, game.EndBoxTrip(next+50_000, id))
+	must(t, game.EndJam(next+55_000))
+	trip, _ := game.BoxTrip(next+55_000, id)
+	if trip.StartedInJam != (engine.JamID{Period: 1, Number: 2}) || trip.StartedBetweenJams || !trip.Ended || trip.EndedAtExpiry ||
+		trip.EndedInJam != (engine.JamID{Period: 1, Number: 3}) || trip.EndedBetweenJams || trip.Served.BaseMs != 15_000 {
+		t.Fatalf("the trip should start in jam 2 and end in jam 3, got %+v", trip)
+	}
+}

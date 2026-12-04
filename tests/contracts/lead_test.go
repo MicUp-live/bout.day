@@ -185,3 +185,22 @@ func TestAJamThatRunsOutIsNotACalloff(t *testing.T) {
 		t.Fatalf("a full-length jam is not a call-off, got %+v", home)
 	}
 }
+
+// Ported from CRG ScoreBoard TeamImplTests.testUnStop without the fielding checks, which need skaters.
+func TestUndoingACalloffRestartsTheJamWithLead(t *testing.T) {
+	game := newGame(t, engine.StandardFlatTrackRules())
+	jam := engine.JamID{Period: 1, Number: 1}
+	must(t, game.StartJam(1_000))
+	must(t, game.SetLead(jam, engine.Home, true))
+	if home := scorecard(t, game, jam, engine.Home); home.Calloff {
+		t.Fatalf("a running jam has no call-off, got %+v", home)
+	}
+	must(t, game.EndJam(16_000))
+	if home := scorecard(t, game, jam, engine.Home); !home.Calloff {
+		t.Fatalf("stopping the jam while holding lead records the call-off, got %+v", home)
+	}
+	must(t, game.ClockUndo(17_000))
+	if state, home := game.State(), scorecard(t, game, jam, engine.Home); state.Phase != engine.PhaseJam || home.Calloff || !home.DisplayLead() {
+		t.Fatalf("undo should resume the jam with lead and no call-off, got %+v home %+v", state, home)
+	}
+}

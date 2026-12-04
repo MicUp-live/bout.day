@@ -152,3 +152,22 @@ func recordScoringTrip(t *testing.T, game *engine.Game, jam engine.JamID, team e
 		t.Fatal(err)
 	}
 }
+
+// Ported from CRG ScoreBoard TeamJamImplTests.testLateScoreChange. JamLine delta: under its WFTDA late-score rule CRG accepts the late change and offsets the official score so the total stays put; WFTDA 3.5 allows corrections only until the end of the following jam, so JamLine refuses the change and leaves the scorecard alone.
+func TestOfficialsCannotChangeAJamScoreAfterTheFollowingJamEnds(t *testing.T) {
+	game := newGame(t, engine.StandardFlatTrackRules())
+	jam := engine.JamID{Period: 1, Number: 1}
+	must(t, game.StartJam(1_000))
+	recordScoringTrip(t, game, jam, engine.Home, 2)
+	must(t, game.EndJam(11_000))
+	must(t, game.StartJam(41_000))
+	must(t, game.EndJam(51_000))
+	for _, points := range []int{3, 0} {
+		if err := game.CorrectTripScore(52_000, jam, engine.Home, 2, engine.TripScore{BeforeStarPass: points}); !errors.Is(err, engine.ErrScoreCorrectionClosed) {
+			t.Fatalf("a change after the following jam should be refused, got %v", err)
+		}
+	}
+	if home := scorecard(t, game, jam, engine.Home); home.Trips[1] != (engine.TripScore{BeforeStarPass: 2}) || game.Score().Home != 2 {
+		t.Fatalf("the scorecard and score should stay as recorded, got %+v and %+v", home, game.Score())
+	}
+}

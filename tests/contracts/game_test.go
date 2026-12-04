@@ -2,11 +2,13 @@ package contracts
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"jamline/internal/engine"
 )
 
+// Ported from CRG ScoreBoard GameImplTests.testStartJam_startOfPeriod and testStartJam_duringPeriod. JamLine delta: CRG starts a jam whenever the SBO asks; WFTDA 1.1 requires at least 30 seconds between jams, so JamLine refuses an earlier start.
 func TestScoreboardOperatorStartsNextJamAfterConfiguredLineup(t *testing.T) {
 	rules := engine.StandardFlatTrackRules()
 	rules.LineupDurationMs = 20_000
@@ -69,6 +71,7 @@ func TestScoreboardOperatorCanRecordALateJamStart(t *testing.T) {
 	}
 }
 
+// Ported from CRG ScoreBoard GameImplTests.testPeriodClockEnd_duringJam, testStopJam_endOfPeriod (here in period 1), and testStartJam_lateInIntermission. JamLine has no intermission clock, so the next start opens the next period once the WFTDA 1.1 minimum gap has passed.
 func TestScoreboardOperatorFinishesJamAfterPeriodClockExpires(t *testing.T) {
 	rules := engine.StandardFlatTrackRules()
 	rules.PeriodDurationMs = 60_000
@@ -102,6 +105,7 @@ func TestScoreboardOperatorFinishesJamAfterPeriodClockExpires(t *testing.T) {
 	}
 }
 
+// Ported from CRG ScoreBoard GameImplTests.testPeriodClockEnd_duringLineup and testIntermissionClockEnd_lastPeriod, with one period so the expiry ends regulation. JamLine never ticks, so the expiry is realized at its instant by the next command.
 func TestScoreboardOperatorClosesSinglePeriodWhenTimeExpiresDuringLineup(t *testing.T) {
 	rules := engine.StandardFlatTrackRules()
 	rules.Periods = 1
@@ -200,4 +204,76 @@ func playJams(t *testing.T, game *engine.Game, count int, startMs int64) int64 {
 		startMs += 40_000
 	}
 	return startMs
+}
+
+// Ported from CRG ScoreBoard GameImplTests.testStartJam_jamRunning and testStopJam_lineupRunning.
+func TestScoreboardOperatorRepeatsAStartOrStopToNoEffect(t *testing.T) {
+	game := newGame(t, engine.StandardFlatTrackRules())
+	must(t, game.StartJam(1_000))
+	jam, undo := game.State(), game.UndoableTransitions()
+	if err := game.StartJam(5_000); !errors.Is(err, engine.ErrInvalidTransition) || game.State() != jam || !slices.Equal(game.UndoableTransitions(), undo) {
+		t.Fatalf("a second start should leave the running jam alone, got %v and %+v", err, game.State())
+	}
+	must(t, game.EndJam(11_000))
+	lineup, undo := game.State(), game.UndoableTransitions()
+	if err := game.EndJam(12_000); !errors.Is(err, engine.ErrInvalidTransition) || game.State() != lineup || !slices.Equal(game.UndoableTransitions(), undo) {
+		t.Fatalf("a stop during lineup should leave the lineup running, got %v and %+v", err, game.State())
+	}
+}
+
+// Ported from CRG ScoreBoard GameImplTests.testStopJam_duringPeriod, TeamImplTests.testStopJam, and TeamImplTests.testStartJam. CRG's lead team is also recorded as calling off the stopped jam, as in Team.stopJam.
+func TestScoreboardOperatorEndsAJamAndItsScorecardsKeepLeadAndStarPass(t *testing.T) {
+	game := newGame(t, engine.StandardFlatTrackRules())
+	first := engine.JamID{Period: 1, Number: 1}
+	must(t, game.StartJam(1_000))
+	must(t, game.SetLead(first, engine.Away, true))
+	must(t, game.RecordStarPass(first, engine.Home, 1))
+	must(t, game.EndJam(16_000))
+	state := game.State()
+	if state.Phase != engine.PhaseLineup || !state.PeriodClock.Running || state.PeriodClock.StartedAtServerMs != 1_000 || state.JamClock.Running ||
+		!state.LineupClock.Running || state.LineupClock.ComputeDisplayMs(16_000) != 0 {
+		t.Fatalf("the period clock should keep running into a fresh lineup, got %+v", state)
+	}
+	home, away := scorecard(t, game, first, engine.Home), scorecard(t, game, first, engine.Away)
+	if home.StarPassTrip != 1 || !away.Lead || !away.Calloff {
+		t.Fatalf("the ended jam should keep its star pass and lead, got home %+v away %+v", home, away)
+	}
+	must(t, game.StartJam(46_000))
+	second := engine.JamID{Period: 1, Number: 2}
+	home, away = scorecard(t, game, second, engine.Home), scorecard(t, game, second, engine.Away)
+	if home.StarPassTrip != 0 || away.Lead || away.Calloff || len(home.Trips) != 1 || len(away.Trips) != 1 {
+		t.Fatalf("the next jam should start with fresh scorecards, got home %+v away %+v", home, away)
+	}
+	if home := scorecard(t, game, first, engine.Home); home.StarPassTrip != 1 {
+		t.Fatalf("the previous jam should keep its star pass, got %+v", home)
+	}
+}
+
+// Ported from CRG ScoreBoard GameImplTests.testIntermissionClockEnd_notLastPeriod and testIntermissionClockEnd_notLastPeriodContinueCountingJams; JamLine numbers the period's first jam at its start rather than at intermission end.
+func TestJamNumbersFollowTheRulesetAcrossPeriods(t *testing.T) {
+	for _, scenario := range []struct {
+		name    string
+		reset   bool
+		wantJam int
+	}{
+		{name: "reset each period", reset: true, wantJam: 1},
+		{name: "continue counting", reset: false, wantJam: 3},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			rules := shortPeriodRules()
+			rules.ResetJamNumberEachPeriod = scenario.reset
+			game := newGame(t, rules)
+			must(t, game.StartJam(1_000))
+			must(t, game.EndJam(11_000))
+			must(t, game.StartJam(41_000))
+			must(t, game.EndJam(70_000))
+			must(t, game.StartJam(100_000))
+			if state := game.State(); state.Period != 2 || state.Jam != scenario.wantJam {
+				t.Fatalf("unexpected first jam of period two: %+v", state)
+			}
+			if _, ok := game.TeamJamScore(engine.JamID{Period: 2, Number: scenario.wantJam}, engine.Home); !ok {
+				t.Fatal("the first jam of period two should have a scorecard")
+			}
+		})
+	}
 }

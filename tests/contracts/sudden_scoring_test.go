@@ -6,7 +6,7 @@ import (
 	"jamline/internal/engine"
 )
 
-// Ported from CRG ScoreBoard GameImplTests.testStartJam_suddenScoring; CRG sets the flag directly, JamLine derives it from the ruleset thresholds at period start.
+// Ported from CRG ScoreBoard GameImplTests.testStartJam_suddenScoring. That test sets IN_SUDDEN_SCORING directly; CRG GameImpl._preparePeriod derives it from the same thresholds at period start, so a zero point difference enters sudden scoring at 0-0 there too.
 func TestScoreboardOperatorStartsAShortenedSuddenScoringJam(t *testing.T) {
 	rules := engine.StandardFlatTrackRules()
 	rules.SuddenScoring = true

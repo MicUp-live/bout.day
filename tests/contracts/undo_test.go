@@ -44,7 +44,7 @@ func TestScoreboardOperatorUndoesTheFirstJamStart(t *testing.T) {
 	}
 }
 
-// Ported from CRG ScoreBoard GameImplTests.testJamStartUndoRedo and testJamStartUndoAfterPeriodEnd.
+// Ported from CRG ScoreBoard GameImplTests.testJamStartUndoRedo.
 func TestScoreboardOperatorRepeatsAnUndoneJamStart(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())
 	next := playJams(t, game, 5, 1_000)
@@ -241,5 +241,35 @@ func TestUndoingAJamEndKeepsBoxTimeRunningFromTheOriginalStart(t *testing.T) {
 	trip, _ = game.BoxTrip(40_000, id)
 	if !trip.Ended || !trip.EndedAtExpiry || trip.EndedBetweenJams || trip.EndedInJam != (engine.JamID{Period: 1, Number: 1}) || trip.Served.BaseMs != 30_000 {
 		t.Fatalf("the trip should end at 32s, inside the reopened jam, got %+v", trip)
+	}
+}
+
+// Ported from CRG ScoreBoard GameImplTests.testJamStartUndoAfterPeriodEnd. JamLine delta: CRG starts that jam early in intermission as jam 6 of the expired period; WFTDA 1.1 ends the period when its clock reaches zero between jams, so JamLine opens period two and undo returns to the closed period.
+func TestScoreboardOperatorUndoesAJamStartAfterThePeriodEnded(t *testing.T) {
+	rules := engine.StandardFlatTrackRules()
+	rules.PeriodDurationMs = 190_000
+	game := newGame(t, rules)
+	next := playJams(t, game, 5, 1_000)
+	if err := game.StartJam(next); !errors.Is(err, engine.ErrInvalidTransition) {
+		t.Fatalf("no jam starts in a period whose clock ran out during lineup, got %v", err)
+	}
+	must(t, game.EndPeriod(next))
+	closed := game.State()
+	if closed.Phase != engine.PhaseBetweenPeriods || closed.Period != 1 || closed.Jam != 5 || closed.PeriodClock.BaseMs != 0 {
+		t.Fatalf("the period should have ended at its expiry, got %+v", closed)
+	}
+	must(t, game.StartJam(next))
+	if state := game.State(); state.Period != 2 || state.Jam != 1 {
+		t.Fatalf("the start should open period two, got %+v", state)
+	}
+	must(t, game.ClockUndo(next+1_000))
+	if state := game.State(); state != closed {
+		t.Fatalf("undo should return to the closed period, got %+v", state)
+	}
+	if _, ok := game.TeamJamScore(engine.JamID{Period: 2, Number: 1}, engine.Home); ok {
+		t.Fatal("the undone jam must not keep a scorecard")
+	}
+	if _, ok := game.TeamJamScore(engine.JamID{Period: 1, Number: 5}, engine.Home); !ok {
+		t.Fatal("the last jam of the period should keep its scorecard")
 	}
 }
