@@ -15,7 +15,7 @@ Go 1.26 (ARM64 Lambda) | Vite+Preact+Signals | Aurora DSQL (PG16 local) | AppSyn
 
 ## Testing (Pets vs. Cattle)
 - TDD unit tests = cattle: write *_local_test.go / *.local.test.js locally; NEVER commit/push.
-- Contract tests = pets: commit 1:1 user-story specs in tests/contracts/ & chained story-string vignettes in tests/vignettes/.
+- Contract tests = pets: commit 1:1 user-story specs in tests/contracts/ & chained story-string vignettes in scripts/vignettes/ (Playwright; `mise run web:vignettes`).
 - Schema/API/AppSync changes require matching contract test updates in same commit.
 
 ## Pre-Commit Gate

@@ -30,6 +30,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v2
       - run: mise run db:migrate
+      - run: mise run web:install
       - run: mise run check
       - run: mise run lint:vuln
       - run: mise run lint:iac

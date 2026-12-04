@@ -1,0 +1,324 @@
+.page {
+  max-inline-size: 72rem;
+  margin-inline: auto;
+  padding: 1rem;
+  display: grid;
+  gap: 1rem;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1rem;
+  display: grid;
+  gap: 0.75rem;
+
+  & h2,
+  & h3 {
+    margin: 0;
+  }
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.stack {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.error {
+  color: var(--danger);
+}
+
+.badge {
+  display: inline-block;
+  padding-inline: 0.5rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  font-size: 0.8rem;
+}
+
+.mono {
+  font-family: var(--mono);
+}
+
+.scoreboard-shell {
+  container-type: inline-size;
+  container-name: board;
+  inline-size: 100%;
+  min-block-size: 100dvh;
+  box-sizing: border-box;
+  padding: 1rem;
+}
+
+.board-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+.team-card {
+  background: var(--surface);
+  border-radius: var(--radius);
+  padding: 1rem;
+  text-align: center;
+  border-block-start: 6px solid var(--team, var(--line));
+}
+
+.score-num {
+  font-size: clamp(48px, 18cqi, 120px);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.clock-num {
+  font-size: clamp(32px, 12cqi, 72px);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.clocks {
+  display: grid;
+  gap: 0.5rem;
+  text-align: center;
+  align-content: center;
+}
+
+.sponsor-strip {
+  display: flex;
+  gap: 1rem;
+  justify-content: center;
+  align-items: center;
+  margin-block-start: 1rem;
+
+  & img {
+    max-block-size: 64px;
+    max-inline-size: 40%;
+    object-fit: contain;
+  }
+}
+
+/* Home stays on the physical left in every writing direction: the arena and both benches read the board that way. */
+@scope (.scoreboard-shell) {
+  @container board (min-width: 600px) {
+    .board-grid {
+      grid-template-columns: 1fr auto 1fr;
+    }
+    .home {
+      grid-column: 1;
+      grid-row: 1;
+    }
+    .clocks {
+      grid-column: 2;
+      grid-row: 1;
+    }
+    .away {
+      grid-column: 3;
+      grid-row: 1;
+    }
+    .score-num {
+      font-size: clamp(48px, 11cqi, 160px);
+    }
+    .clock-num {
+      font-size: clamp(32px, 7cqi, 96px);
+    }
+  }
+}
+
+.scoreboard-shell[data-mode='arena'] {
+  min-block-size: 100dvh;
+  overflow: hidden;
+  display: grid;
+  align-content: center;
+}
+
+.scoreboard-shell[data-mode='overlay'] {
+  background: transparent;
+  overflow: hidden;
+  min-block-size: auto;
+  padding: 0.5rem;
+
+  & .team-card {
+    background: rgb(11 13 18 / 0.85);
+    padding: 0.5rem;
+  }
+  & .score-num {
+    font-size: clamp(28px, 6cqi, 64px);
+  }
+  & .clock-num {
+    font-size: clamp(20px, 4cqi, 40px);
+  }
+}
+
+.intermission {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+
+  & img {
+    max-inline-size: 70vw;
+    max-block-size: 70vh;
+    object-fit: contain;
+  }
+}
+
+/* NSO controls: no double-tap zoom or text selection mid-jam, and every target at least 64px. */
+.nso {
+  & button {
+    min-block-size: var(--tap);
+    min-inline-size: var(--tap);
+    touch-action: manipulation;
+    user-select: none;
+  }
+}
+
+.nso-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+  gap: 0.5rem;
+}
+
+.standby {
+  background: var(--warn);
+  color: #111;
+  padding: 0.75rem;
+  border-radius: var(--radius);
+  font-weight: 700;
+}
+
+.box-timer {
+  &[data-cue='stand'] {
+    background: var(--warn);
+    color: #111;
+  }
+  &[data-cue='done'] {
+    background: var(--ok);
+    color: #111;
+  }
+}
+
+.board-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-block-end: 1rem;
+
+  & h1 {
+    margin: 0;
+    font-size: clamp(1.1rem, 3cqi, 2rem);
+  }
+}
+
+.sponsor {
+  display: flex;
+  justify-content: center;
+
+  & img {
+    max-block-size: 64px;
+    max-inline-size: min(100%, 480px);
+    object-fit: contain;
+  }
+  &.presenting img {
+    max-block-size: 40px;
+  }
+  &.banner {
+    margin-block-start: 1rem;
+  }
+  &.full img {
+    inline-size: 70vw;
+    block-size: 70vh;
+    max-block-size: none;
+    max-inline-size: none;
+  }
+}
+
+.nso .tap-xl {
+  min-block-size: calc(var(--tap) * 1.75);
+  font-size: 1.5rem;
+}
+
+.nso-grid > button {
+  display: grid;
+  place-items: center;
+  gap: 0.125rem;
+
+  &[aria-pressed='true'],
+  &[aria-checked='true'],
+  &[aria-selected='true'] {
+    outline: 3px solid var(--accent);
+  }
+}
+
+.swatch {
+  display: inline-block;
+  inline-size: 1em;
+  block-size: 1em;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+
+.box-trip {
+  flex-wrap: wrap;
+}
+
+/* Spectator detail cards swipe sideways on phones and sit side by side once there is room. */
+.swipe-tabs {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 88%;
+  gap: 0.75rem;
+  overflow-x: auto;
+  scroll-snap-type: inline mandatory;
+  margin-block-start: 1rem;
+
+  & > * {
+    scroll-snap-align: start;
+  }
+}
+
+@container board (min-width: 600px) {
+  .swipe-tabs {
+    grid-auto-columns: 1fr;
+  }
+}
+
+.fan-link {
+  position: fixed;
+  inset-block-end: 1rem;
+  inset-inline-end: 1rem;
+  font-size: clamp(14px, 1.6cqi, 28px);
+}
+
+.scoreboard-shell[data-mode='overlay'] {
+  & .sponsor.bug {
+    position: fixed;
+    inset-block-start: 0.5rem;
+    inset-inline-end: 0.5rem;
+  }
+  &[data-variant='lower-third'] {
+    position: fixed;
+    inset-inline: 0;
+    inset-block-end: 0;
+  }
+  &[data-variant='corner-bug'] .board-grid {
+    inline-size: min(420px, 40vw);
+  }
+  &[data-variant='jam-banner'] .board-grid {
+    grid-template-columns: 1fr auto 1fr;
+  }
+}

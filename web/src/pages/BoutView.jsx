@@ -1,0 +1,120 @@
+import { useSignal } from '@preact/signals';
+import { useEffect } from 'preact/hooks';
+import { get } from '../state/api.js';
+import { boutStore, connectBout, ingest } from '../state/boutStore.js';
+import { startTicker, syncClock } from '../state/clockSync.js';
+import { Scoreboard } from '../components/Scoreboard.jsx';
+import { useWakeLock } from '../components/wakeLock.js';
+
+function useRotation(list, fallbackMs = 8000) {
+  const index = useSignal(0);
+  useEffect(() => {
+    if (list.length < 2) return;
+    const ms = list[index.value % list.length]?.display_ms || fallbackMs;
+    const id = setTimeout(() => (index.value = index.value + 1), ms);
+    return () => clearTimeout(id);
+  }, [list.length, index.value]);
+  return list.length ? list[index.value % list.length] : null;
+}
+
+function Sponsor({ sponsor, class: cls }) {
+  if (!sponsor) return null;
+  const img = <img src={sponsor.asset_url} alt={sponsor.name} decoding="async" />;
+  return (
+    <div class={`sponsor ${cls}`} data-testid={`sponsor-${cls}`}>
+      {sponsor.click_url ? <a href={sponsor.click_url} target="_blank" rel="noopener sponsored">{img}</a> : img}
+    </div>
+  );
+}
+
+function SpectatorTabs({ state, teams }) {
+  const s = state.value;
+  if (!s) return null;
+  const sides = ['home', 'away'];
+  const number = (side, id) => teams[side].roster.find((r) => r.id === id)?.number ?? '?';
+  return (
+    <div class="swipe-tabs" aria-label="jam and penalty details">
+      <section class="card" aria-label="jam">
+        <h2>Jam {s.jam || '–'}</h2>
+        {sides.map((side) => {
+          const jam = s.teams?.[side]?.jam;
+          return (
+            <p key={side}>
+              {teams[side].name}: {jam ? `${jam.points} pts, ${jam.trips?.length ?? 0} trips${jam.lead ? ', lead' : ''}${jam.lost ? ', lost lead' : ''}` : '–'}
+            </p>
+          );
+        })}
+      </section>
+      <section class="card" aria-label="penalties">
+        <h2>Penalties</h2>
+        {sides.map((side) => {
+          const counts = Object.entries(s.teams?.[side]?.penalty_counts ?? {}).filter(([, n]) => n > 0);
+          return (
+            <p key={side}>
+              {teams[side].name}: {counts.length ? counts.map(([id, n]) => `#${number(side, id)}×${n}`).join(' ') : 'none'}
+            </p>
+          );
+        })}
+      </section>
+    </div>
+  );
+}
+
+// One route for every screen: container queries pick phone/tablet layouts; ?mode=arena and ?mode=overlay are opt-in.
+export function BoutView({ code, mode, query }) {
+  const store = boutStore(`public:${code}`);
+  const error = useSignal('');
+  const snap = store.snapshot.value;
+
+  useEffect(() => {
+    let stop = () => {};
+    startTicker();
+    syncClock().catch(() => {});
+    get(`/api/bouts/${code}/public-snapshot`)
+      .then((s) => {
+        store.snapshot.value = s;
+        ingest(store, { state: s.state, last_event_ts: s.last_event_ts });
+        if (s.status === 'final') store.final.value = true;
+        stop = connectBout({ boutId: s.bout_id, code, realtime: s.realtime, store });
+      })
+      .catch((err) => (error.value = err.status === 404 ? 'No bout with that code.' : err.message));
+    return () => stop();
+  }, [code]);
+
+  useWakeLock(mode !== 'overlay' && !!snap && !store.final.value);
+
+  const sponsors = snap?.sponsors ?? [];
+  const strip = useRotation(sponsors.filter((s) => s.tier === 'banner' || s.tier === 'ticker'));
+  const slides = useRotation(sponsors.filter((s) => s.tier === 'intermission' || s.tier === 'presenting'));
+  const presenting = sponsors.find((s) => s.tier === 'presenting');
+
+  if (error.value) return <main class="page"><h1>Scoreboard</h1><p class="error">{error.value}</p><a href="/">Try another code</a></main>;
+  if (!snap) return <main class="page"><p class="muted">Loading…</p></main>;
+  const phase = store.state.value?.phase;
+  const overlay = mode === 'overlay';
+  const arena = mode === 'arena';
+  const ads = !overlay || query.get('sponsors') === '1';
+  const takeover = arena && (phase === 'between_periods' || phase === 'official_timeout') && slides;
+  const variant = ['lower-third', 'corner-bug', 'jam-banner'].find((v) => query.has(v)) ?? '';
+
+  return (
+    <main class="scoreboard-shell" data-mode={mode} data-variant={variant}>
+      {!overlay && (
+        <header class="board-head">
+          <h1>{snap.title || `${snap.teams.home.name} vs ${snap.teams.away.name}`}</h1>
+          <Sponsor sponsor={presenting} class="presenting" />
+          <span class={`badge conn-${store.connection.value}`}>{store.final.value ? 'Final' : store.connection.value}</span>
+        </header>
+      )}
+      <Scoreboard state={store.state} teams={snap.teams} />
+      {ads && <Sponsor sponsor={strip} class={overlay ? 'bug' : 'banner'} />}
+      {!overlay && !arena && <SpectatorTabs state={store.state} teams={snap.teams} />}
+      {arena && <p class="fan-link">Follow live: {location.host}/b/{snap.short_code}</p>}
+      {takeover && (
+        <div class="intermission" role="complementary" aria-label="sponsor">
+          <Sponsor sponsor={slides} class="full" />
+        </div>
+      )}
+    </main>
+  );
+}

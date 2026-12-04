@@ -1,18 +1,14 @@
 #!/usr/bin/env bash
-#MISE description="Run tests/vignettes Playwright stories and generate the walkthrough HTML"
+#MISE description="Build the SPA and run the scripts/vignettes Playwright stories; writes web/test-results/walkthrough/index.html"
 set -euo pipefail
 
-if [ ! -f web/package.json ]; then
-  if [ -n "$(find web/src tests/vignettes -type f 2>/dev/null)" ]; then
-    echo "web:vignettes: web/src or tests/vignettes has files but web/package.json is missing." >&2
-    exit 1
-  fi
-  echo "web:vignettes: NOT RUN (no web app yet)."
-  exit 0
-fi
-if [ -z "$(find tests/vignettes -type f 2>/dev/null)" ]; then
-  echo "web:vignettes: web/package.json exists but tests/vignettes is empty." >&2
+if [ -z "$(find scripts/vignettes -name '*.spec.mjs' -type f 2>/dev/null)" ]; then
+  echo "web:vignettes: scripts/vignettes has no *.spec.mjs stories." >&2
   exit 1
 fi
+export JAMLINE_DATABASE_URL="${JAMLINE_DATABASE_URL:-postgres://jamline:jamline@127.0.0.1:${JAMLINE_PG_PORT:-5432}/jamline}"
 cd web
-npx --no-install playwright test ../tests/vignettes
+[ -d node_modules ] || npm ci
+npm run build
+# Playwright starts the local API for the run and stops it when the run ends.
+npx --no-install playwright test

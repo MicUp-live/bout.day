@@ -28,7 +28,8 @@ func serveLocal(ctx context.Context, env *wiring.Env) error {
 		return err
 	}
 	listen := envOr("JAMLINE_LISTEN", "127.0.0.1:8080")
-	objects := &localObjects{dir: envOr("JAMLINE_LOCAL_OBJECTS", "bin/local-objects"), base: "http://" + listen}
+	// Root-relative URLs keep uploads and downloads same-origin whether the browser says localhost or 127.0.0.1.
+	objects := &localObjects{dir: envOr("JAMLINE_LOCAL_OBJECTS", "bin/local-objects")}
 	if env.Config.Objects == nil {
 		env.Config.Objects = objects
 	}
@@ -61,7 +62,7 @@ func serveLocal(ctx context.Context, env *wiring.Env) error {
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
-	slog.Info("jamline local api", "url", objects.base)
+	slog.Info("jamline local api", "url", "http://"+listen)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
@@ -100,15 +101,15 @@ func (q *localQueue) EnqueueStatsbook(_ context.Context, boutID string) error {
 }
 
 type localObjects struct {
-	dir, base string
+	dir string
 }
 
 func (o *localObjects) PresignSponsorUpload(_ context.Context, key, contentType string, _ int64) (service.PresignedPost, error) {
-	return service.PresignedPost{URL: o.base + "/_local/objects", AssetKey: key, Fields: map[string]string{"key": key, "Content-Type": contentType}}, nil
+	return service.PresignedPost{URL: "/_local/objects", AssetKey: key, Fields: map[string]string{"key": key, "Content-Type": contentType}}, nil
 }
 
 func (o *localObjects) PresignStatsbookDownload(_ context.Context, key string) (string, error) {
-	return o.base + "/_local/" + key, nil
+	return "/_local/" + key, nil
 }
 
 func (o *localObjects) PutObject(_ context.Context, _, key, _ string, body []byte) error {

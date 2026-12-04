@@ -1,0 +1,159 @@
+import { useSignal, useSignalEffect } from '@preact/signals';
+import { useEffect, useMemo } from 'preact/hooks';
+import { get, roleToken } from '../../state/api.js';
+import { boutStore, connectBout, ingest } from '../../state/boutStore.js';
+import { serverNow, startTicker, syncClock } from '../../state/clockSync.js';
+import { createOutbox } from '../../state/idbOutbox.js';
+import { applyOptimistic } from '../../state/optimisticReducer.js';
+import { Scoreboard } from '../../components/Scoreboard.jsx';
+import { useWakeLock } from '../../components/wakeLock.js';
+import { Sbo } from './Sbo.jsx';
+import { Sk } from './Sk.jsx';
+import { Plt } from './Plt.jsx';
+import { Pt } from './Pt.jsx';
+import { Pbt } from './Pbt.jsx';
+import { pinnedTeam, roleNames } from './roles.js';
+
+// The SBO's taps are the record of when a clock started or stopped, so they carry the calibrated tap instant.
+const clockCommands = new Set([
+  'start_jam', 'end_jam', 'end_period', 'commit_clock_expiry', 'start_overtime', 'start_additional_jam', 'clock_undo',
+  'start_official_timeout', 'start_team_timeout', 'start_official_review', 'use_official_review_as_timeout',
+  'set_official_review_retained', 'end_timeout', 'set_period_clock', 'set_next_jam_clock', 'set_injury_continuation_upcoming',
+]);
+
+// useStation hydrates an NSO console from the uncached snapshot, keeps it live, and routes taps through the outbox.
+export function useStation(code, role, tokenOverride) {
+  const store = boutStore(`nso:${code}:${role}`);
+  const nso = useSignal(null);
+  const status = useSignal('loading');
+  const notice = useSignal('');
+  const pending = useSignal(0);
+  const ctx = useMemo(() => ({ store, nso, status, notice, pending, send: () => {} }), [store]);
+
+  useEffect(() => {
+    let stop = () => {};
+    let outbox;
+    let cancelled = false;
+    (async () => {
+      startTicker();
+      await syncClock().catch(() => {});
+      const pub = await get(`/api/bouts/${code}/public-snapshot`);
+      const token = tokenOverride ?? roleToken.get(pub.bout_id, role);
+      if (!token) {
+        // Without a lease this device is a read-only standby: live clocks from the public channel, no controls.
+        store.snapshot.value = pub;
+        ingest(store, { state: pub.state, last_event_ts: pub.last_event_ts });
+        status.value = 'unclaimed';
+        stop = connectBout({ boutId: pub.bout_id, code, realtime: pub.realtime, store });
+        return;
+      }
+      const hydrate = async () => {
+        const snap = await get(`/api/bouts/${pub.bout_id}/nso-snapshot`, { token });
+        nso.value = snap;
+        ingest(store, { state: snap.state, last_event_ts: snap.last_event_ts });
+        if (snap.status === 'final') store.final.value = true;
+      };
+      try {
+        await hydrate();
+      } catch (err) {
+        status.value = err.status === 401 || err.code === 'LEASE_STALE' ? 'standby' : 'error';
+        notice.value = err.message;
+        return;
+      }
+      if (cancelled) return;
+      status.value = 'ready';
+      outbox = createOutbox(pub.bout_id, {
+        token: () => token,
+        onResult: (res) => {
+          ingest(store, res);
+          if (res.penalty_id || res.box_trip_id) hydrate().catch(() => {});
+        },
+        onDrop: (cmd, err) => {
+          notice.value = `${cmd.type.replaceAll('_', ' ')} rejected: ${err.code}`;
+          hydrate().catch(() => {});
+        },
+        onResync: () => syncClock().catch(() => {}),
+        onDemote: (err) => {
+          roleToken.clear(pub.bout_id, role);
+          status.value = err.code === 'BOUT_FINAL' ? 'final' : 'standby';
+        },
+      });
+      ctx.send = (cmd) => {
+        const s = store.state.value;
+        const full = { ...cmd };
+        if (pinnedTeam[role] && !full.team) full.team = pinnedTeam[role];
+        const at = Math.round(serverNow());
+        if (clockCommands.has(cmd.type)) full.client_occurred_at_server_ms = at;
+        store.state.value = applyOptimistic(s, full, at);
+        return outbox.enqueue(full).finally(() => (pending.value = outbox.count.value));
+      };
+      outbox.flush();
+      stop = connectBout({ boutId: pub.bout_id, code, realtime: pub.realtime, token, store });
+    })().catch((err) => {
+      status.value = 'error';
+      notice.value = err.message;
+    });
+    return () => {
+      cancelled = true;
+      stop();
+      outbox?.dispose();
+    };
+  }, [code, role, tokenOverride]);
+
+  return ctx;
+}
+
+export const panels = { sbo: Sbo, sk1: Sk, sk2: Sk, plt1: Plt, plt2: Plt, pt: Pt, pbt: Pbt };
+
+export function StationFrame({ ctx, role, children }) {
+  const { status, notice, store, nso, pending } = ctx;
+  useWakeLock(status.value === 'ready');
+  useSignalEffect(() => {
+    if (notice.value) {
+      const id = setTimeout(() => (notice.value = ''), 6000);
+      return () => clearTimeout(id);
+    }
+  });
+  return (
+    <main class="page nso" data-role={role}>
+      <header class="row">
+        <h1>{roleNames[role] ?? role}</h1>
+        {nso.value && <span class="muted">{nso.value.official_name}</span>}
+        <span class={`badge conn-${store.connection.value}`}>{store.connection.value}</span>
+        {pending.value > 0 && <span class="badge">{pending.value} queued</span>}
+      </header>
+      {status.value === 'standby' && (
+        <div class="standby" role="alert">
+          Standby: this station was handed to another device or revoked. <a href={`/b/${nso.value?.short_code ?? ''}/nso/join`}>Rejoin</a>
+        </div>
+      )}
+      {(status.value === 'final' || store.final.value) && <div class="standby" role="status">This bout is final. Commands are closed.</div>}
+      {notice.value && <p class="error" role="alert">{notice.value}</p>}
+      {nso.value && <Scoreboard state={store.state} teams={nso.value.teams} />}
+      {status.value === 'ready' && children}
+    </main>
+  );
+}
+
+export function Station({ code, role }) {
+  const ctx = useStation(code, role);
+  const Panel = panels[role];
+  if (!Panel) return <main class="page"><h1>Unknown station</h1><a href={`/b/${code}/nso/join`}>Pick a station</a></main>;
+  if (ctx.status.value === 'unclaimed') {
+    return (
+      <main class="page nso" data-role={role}>
+        <h1>{roleNames[role]}</h1>
+        <div class="standby" role="status">
+          Standby: {role === 'sbo' ? 'the Master Clock is locked to the approved SBO device' : 'this device does not hold the station'}. Controls are
+          read-only. <a href={`/b/${code}/nso/join?role=${role}`}>Request this station</a>
+        </div>
+        {ctx.store.snapshot.value && <Scoreboard state={ctx.store.state} teams={ctx.store.snapshot.value.teams} />}
+      </main>
+    );
+  }
+  return (
+    <StationFrame ctx={ctx} role={role}>
+      <Panel ctx={ctx} role={role} />
+    </StationFrame>
+  );
+}
