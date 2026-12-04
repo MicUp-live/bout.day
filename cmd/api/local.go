@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"jamline/internal/service"
+	"jamline/internal/statsbook"
 	"jamline/internal/store/dsql"
 	"jamline/internal/wiring"
 )
@@ -31,10 +32,19 @@ func serveLocal(ctx context.Context, env *wiring.Env) error {
 	if env.Config.Objects == nil {
 		env.Config.Objects = objects
 	}
+	queue := &localQueue{}
+	if env.Config.Statsbooks == nil {
+		env.Config.Statsbooks = queue
+	}
 	svc, err := service.New(env.Config)
 	if err != nil {
 		return err
 	}
+	template, err := statsbook.LoadTemplate()
+	if err != nil {
+		slog.Warn("local StatsBook exports will be marked failed", "error", err)
+	}
+	queue.worker = &statsbook.Worker{Service: svc, Objects: objects, Template: template}
 	mux := http.NewServeMux()
 	mux.Handle("/api/", service.NewHandler(svc, env.Handler))
 	mux.Handle("POST /_local/objects", objects)
@@ -77,6 +87,18 @@ func spa(dir string) http.Handler {
 	})
 }
 
+// localQueue runs the StatsBook export in-process instead of through SQS.
+type localQueue struct{ worker *statsbook.Worker }
+
+func (q *localQueue) EnqueueStatsbook(_ context.Context, boutID string) error {
+	go func() {
+		if err := q.worker.Export(context.Background(), boutID); err != nil {
+			slog.Error("local StatsBook export failed", "bout_id", boutID, "error", err)
+		}
+	}()
+	return nil
+}
+
 type localObjects struct {
 	dir, base string
 }
@@ -87,6 +109,10 @@ func (o *localObjects) PresignSponsorUpload(_ context.Context, key, contentType 
 
 func (o *localObjects) PresignStatsbookDownload(_ context.Context, key string) (string, error) {
 	return o.base + "/_local/" + key, nil
+}
+
+func (o *localObjects) PutObject(_ context.Context, _, key, _ string, body []byte) error {
+	return o.put(key, body)
 }
 
 func (o *localObjects) put(key string, body []byte) error {

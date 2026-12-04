@@ -10,11 +10,21 @@ rm -rf bin/worker bin/worker.zip
 mkdir -p bin/worker
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' \
   -o bin/worker/bootstrap ./cmd/worker
+# The blank WFTDA workbook ships beside bootstrap; without it the worker marks every export failed instead of retrying.
+template=internal/statsbook/templates/statsbook-blank.xlsx
+files=(bootstrap)
+if [ -f "$template" ]; then
+  cp "$template" bin/worker/statsbook-blank.xlsx
+  touch -t 198001010000 bin/worker/statsbook-blank.xlsx
+  files+=(statsbook-blank.xlsx)
+else
+  echo "build:worker: WARNING $template is missing; StatsBook exports will be marked failed." >&2
+fi
 # A fixed mtime and no extra attributes keep the zip hash stable, so OpenTofu only redeploys on code changes.
 touch -t 198001010000 bin/worker/bootstrap
 if command -v zip >/dev/null; then
-  (cd bin/worker && TZ=UTC zip -X -q ../worker.zip bootstrap)
+  (cd bin/worker && TZ=UTC zip -X -q ../worker.zip "${files[@]}")
 else
-  (cd bin/worker && TZ=UTC bsdtar --format zip --uid 0 --gid 0 --uname "" --gname "" -cf ../worker.zip bootstrap)
+  (cd bin/worker && TZ=UTC bsdtar --format zip --uid 0 --gid 0 --uname "" --gname "" -cf ../worker.zip "${files[@]}")
 fi
 echo "built bin/worker.zip"
