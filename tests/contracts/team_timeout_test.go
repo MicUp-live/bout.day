@@ -2,28 +2,10 @@ package contracts
 
 import (
 	"errors"
-	"slices"
 	"testing"
 
 	"jamline/internal/engine"
 )
-
-func refuses(t *testing.T, game *engine.Game, want error, command func() error) {
-	t.Helper()
-	before, undo := game.State(), game.UndoableTransitions()
-	if err := command(); !errors.Is(err, want) || game.State() != before || !slices.Equal(game.UndoableTransitions(), undo) {
-		t.Fatalf("the command should be refused with %v and no trace, got %v and %+v", want, err, game.State())
-	}
-}
-
-// afterOneJam returns a game in the lineup after a ten-second jam that ended at 11s.
-func afterOneJam(t *testing.T, rules engine.Ruleset) *engine.Game {
-	t.Helper()
-	game := newGame(t, rules)
-	must(t, game.StartJam(1_000))
-	must(t, game.EndJam(11_000))
-	return game
-}
 
 // Mirrors CRG TeamImplTests.testTimeout and GameImplTests.testSetTimeoutType. JamLine delta: CRG's second call re-sets the running timeout (and Game.timeout can end a running jam or retype a running timeout); WFTDA 1.3 allows timeouts only between jams and JamLine refuses a new timeout while one runs. WFTDA 1.3.1 gives a team 60 seconds, shown as a countdown the officials end by hand.
 func TestATeamCallsATimeoutBetweenJams(t *testing.T) {
@@ -116,9 +98,13 @@ func TestTeamTimeoutsAndReviewsFollowTheRuleset(t *testing.T) {
 	if clock := game.State().TimeoutClock; clock.MaxMs != 45_000 {
 		t.Fatalf("unexpected timeout length: %+v", clock)
 	}
-	for _, bad := range []engine.Ruleset{{TeamTimeouts: -1}, {OfficialReviewsPerPeriod: -1}, {TeamTimeoutDurationMs: -1}} {
+	for _, mutate := range []func(*engine.Ruleset){
+		func(r *engine.Ruleset) { r.TeamTimeouts = -1 },
+		func(r *engine.Ruleset) { r.OfficialReviewsPerPeriod = -1 },
+		func(r *engine.Ruleset) { r.TeamTimeoutDurationMs = -1 },
+	} {
 		rules := engine.StandardFlatTrackRules()
-		rules.TeamTimeouts, rules.OfficialReviewsPerPeriod, rules.TeamTimeoutDurationMs = bad.TeamTimeouts, bad.OfficialReviewsPerPeriod, bad.TeamTimeoutDurationMs
+		mutate(&rules)
 		if _, err := engine.NewGame(rules); !errors.Is(err, engine.ErrInvalidRuleset) {
 			t.Fatalf("a negative allowance should be invalid, got %v", err)
 		}
@@ -391,7 +377,10 @@ func TestTeamTimeoutsAndReviewsDuringTheOvertimeLineupKeepOvertimeOpen(t *testin
 		waiting.Teams[1].ReviewsLeft != 1 {
 		t.Fatalf("the overtime should stay open after the timeouts, got %+v", waiting)
 	}
-	must(t, game.StartJam(ended+31_000))
+	if err := game.StartJam(ended + 31_000); !errors.Is(err, engine.ErrLineupInProgress) {
+		t.Fatalf("overtime lineup requires 60s before next jam, got %v", err)
+	}
+	must(t, game.StartJam(ended+60_000))
 	if jam := game.State(); jam.Phase != engine.PhaseJam || !jam.InOvertime || jam.PeriodClock.Running || jam.JamStartLate {
 		t.Fatalf("the next jam should be overtime, got %+v", jam)
 	}

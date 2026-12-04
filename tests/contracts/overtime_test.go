@@ -7,25 +7,6 @@ import (
 	"jamline/internal/engine"
 )
 
-func shortPeriodRules() engine.Ruleset {
-	rules := engine.StandardFlatTrackRules()
-	rules.PeriodDurationMs = 60_000
-	return rules
-}
-
-// endRegulation plays one jam per period that outlasts the period clock and returns the regulation end time.
-func endRegulation(t *testing.T, game *engine.Game) int64 {
-	t.Helper()
-	must(t, game.StartJam(1_000))
-	must(t, game.EndJam(70_000))
-	must(t, game.StartJam(100_000))
-	must(t, game.EndJam(170_000))
-	if state := game.State(); state.Phase != engine.PhaseRegulationEnded || state.PeriodClock.ComputeDisplayMs(170_000) != 0 {
-		t.Fatalf("regulation should be over, got %+v", state)
-	}
-	return 170_000
-}
-
 // Ported from CRG ScoreBoard GameImplTests.testStartOvertime_default.
 func TestScoreboardOperatorStartsOvertimeAfterRegulation(t *testing.T) {
 	game := newGame(t, shortPeriodRules())
@@ -131,7 +112,11 @@ func TestScoreboardOperatorCallsATimeoutDuringOvertimeLineup(t *testing.T) {
 		t.Fatalf("undo should restore the overtime timeout, got %+v", state)
 	}
 	must(t, game.EndOfficialTimeout(ended+52_000))
-	must(t, game.StartJam(ended+52_000))
+	// WFTDA 1.5.1 requires a 60s overtime lineup even when a timeout occurred during it.
+	if err := game.StartJam(ended + 52_000); !errors.Is(err, engine.ErrLineupInProgress) {
+		t.Fatalf("overtime jam must wait the full 60s overtime lineup, got %v", err)
+	}
+	must(t, game.StartJam(ended+60_000))
 	jam := game.State()
 	scorecard, _ := game.TeamJamScore(engine.JamID{Period: 2, Number: 2}, engine.Home)
 	if jam.Phase != engine.PhaseJam || jam.Period != 2 || jam.Jam != 2 || !jam.InOvertime || jam.JamStartLate ||
@@ -141,9 +126,32 @@ func TestScoreboardOperatorCallsATimeoutDuringOvertimeLineup(t *testing.T) {
 	if err := game.SetLead(engine.JamID{Period: 2, Number: 2}, engine.Home, true); !errors.Is(err, engine.ErrNoLeadInImmediateScoring) {
 		t.Fatalf("the overtime jam should not award lead, got %v", err)
 	}
-	must(t, game.ClockUndo(ended+53_000))
+	must(t, game.ClockUndo(ended+61_000))
 	must(t, game.StartJam(ended+82_001))
 	if state := game.State(); !state.InOvertime || !state.JamStartLate {
 		t.Fatalf("starting more than 30s after the timeout should be late, got %+v", state)
 	}
+}
+
+func TestStartOvertimeRequiresTiedScoreAndNoPendingContinuation(t *testing.T) {
+	untied := newGame(t, shortPeriodRules())
+	must(t, untied.StartJam(1_000))
+	must(t, untied.EndJam(70_000))
+	must(t, untied.StartJam(100_000))
+	recordScoringTrip(t, untied, engine.JamID{Period: 2, Number: 1}, engine.Home, 4)
+	must(t, untied.EndJam(170_000))
+	refuses(t, untied, engine.ErrInvalidTransition, func() error { return untied.StartOvertime(171_000) })
+
+	rules := injuryRules()
+	rules.PeriodDurationMs = 60_000
+	cont := newGame(t, rules)
+	must(t, cont.StartJam(1_000))
+	must(t, cont.EndJam(70_000))
+	must(t, cont.StartJam(100_000))
+	must(t, cont.EndJam(120_000))
+	must(t, cont.StartOfficialTimeout(121_000))
+	must(t, cont.SetPeriodClock(122_000, 0))
+	must(t, cont.SetInjuryContinuationUpcoming(123_000, true))
+	must(t, cont.EndOfficialTimeout(130_000))
+	refuses(t, cont, engine.ErrInvalidTransition, func() error { return cont.StartOvertime(131_000) })
 }

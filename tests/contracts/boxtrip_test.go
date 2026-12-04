@@ -3,6 +3,8 @@ package contracts
 import (
 	"encoding/json"
 	"errors"
+	"math"
+	"reflect"
 	"testing"
 
 	"jamline/internal/engine"
@@ -172,7 +174,7 @@ func TestPenaltyBoxTripEndsDuringTheJamWhenTimeRunsOutBeforeTheJamEnds(t *testin
 		t.Fatalf("a trip whose time ran out mid-jam should end in that jam with 30s served, got %+v", trip)
 	}
 	must(t, game.StartJam(90_000))
-	if after, _ := game.BoxTrip(95_000, id); after != trip {
+	if after, _ := game.BoxTrip(95_000, id); !reflect.DeepEqual(after, trip) {
 		t.Fatalf("the next jam start must not touch an expired trip, got %+v", after)
 	}
 }
@@ -218,5 +220,67 @@ func TestPenaltyBoxTripSeatedInOneJamEndsInTheNext(t *testing.T) {
 	if trip.StartedInJam != (engine.JamID{Period: 1, Number: 2}) || trip.StartedBetweenJams || !trip.Ended || trip.EndedAtExpiry ||
 		trip.EndedInJam != (engine.JamID{Period: 1, Number: 3}) || trip.EndedBetweenJams || trip.Served.BaseMs != 15_000 {
 		t.Fatalf("the trip should start in jam 2 and end in jam 3, got %+v", trip)
+	}
+}
+
+func TestPenaltyBoxEnforcesPhaseTimestampClampingAndOverflowBoundaries(t *testing.T) {
+	game := newGame(t, shortPeriodRules())
+	if _, err := game.StartBoxTrip(500, engine.Home, "12", 1); !errors.Is(err, engine.ErrInvalidTransition) {
+		t.Fatalf("box trip in PhaseScheduled should fail, got %v", err)
+	}
+	must(t, game.StartJam(1_000))
+	// JamClock expires at 121_000, but EndJam has not been called yet.
+	id, err := game.StartBoxTrip(130_000, engine.Home, "12", 2)
+	must(t, err)
+	trip, _ := game.BoxTrip(140_000, id)
+	if trip.Served.Running || !trip.StartedBetweenJams || trip.RemainingMs(140_000) != 60_000 {
+		t.Fatalf("trip started after JamClock expiry must not tick live, got %+v", trip)
+	}
+	must(t, game.SetBoxTripTimingStopped(145_000, id, true))
+	must(t, game.SetBoxTripTimingStopped(146_000, id, false))
+	if trip, _ = game.BoxTrip(146_000, id); trip.Served.Running || trip.RemainingMs(146_000) != 60_000 {
+		t.Fatalf("unstopping after JamClock expiry must wait for next jam, got %+v", trip)
+	}
+	// Stale timestamp rejections on box mutators (ENG-E01).
+	if _, err := game.StartBoxTrip(145_999, engine.Away, "3", 1); !errors.Is(err, engine.ErrStaleTransition) {
+		t.Fatalf("stale StartBoxTrip should fail, got %v", err)
+	}
+	if err := game.AddBoxTripPenalty(145_999, id); !errors.Is(err, engine.ErrStaleTransition) {
+		t.Fatalf("stale AddBoxTripPenalty should fail, got %v", err)
+	}
+	if err := game.SetBoxTripTimingStopped(145_999, id, true); !errors.Is(err, engine.ErrStaleTransition) {
+		t.Fatalf("stale SetBoxTripTimingStopped should fail, got %v", err)
+	}
+	if err := game.EndBoxTrip(145_999, id); !errors.Is(err, engine.ErrStaleTransition) {
+		t.Fatalf("stale EndBoxTrip should fail, got %v", err)
+	}
+	// Overflow guard (ENG-E07).
+	overflowCount := int(math.MaxInt64/engine.StandardFlatTrackRules().PenaltyDurationMs) + 1
+	if _, err := game.StartBoxTrip(147_000, engine.Away, "3", overflowCount); !errors.Is(err, engine.ErrInvalidPenaltyCount) {
+		t.Fatalf("overflow penalty count should fail, got %v", err)
+	}
+	must(t, game.EndJam(148_000))
+	if state := game.State(); state.Phase != engine.PhaseBetweenPeriods {
+		t.Fatalf("expected PhaseBetweenPeriods, got %+v", state)
+	}
+	// Allowed in PhaseBetweenPeriods (WFTDA 4.4 halftime reporting).
+	if _, err := game.StartBoxTrip(149_000, engine.Away, "4", 1); err != nil {
+		t.Fatalf("box trip between periods should succeed, got %v", err)
+	}
+	must(t, game.StartJam(180_000))
+	// Check read capping after JamClock expires mid-trip before EndJam.
+	lateID, err := game.StartBoxTrip(280_000, engine.Away, "9", 1)
+	must(t, err)
+	// JamClock expires at 300_000 (20s served); reading at 320_000 must still cap at 20s served (10s remaining).
+	lateTrip, _ := game.BoxTrip(320_000, lateID)
+	if lateTrip.Served.Running || lateTrip.RemainingMs(320_000) != 10_000 {
+		t.Fatalf("read copy after JamClock expiry must clamp at 20s served, got %+v", lateTrip)
+	}
+	must(t, game.EndJam(321_000))
+	if state := game.State(); state.Phase != engine.PhaseRegulationEnded {
+		t.Fatalf("expected PhaseRegulationEnded, got %+v", state)
+	}
+	if _, err := game.StartBoxTrip(322_000, engine.Home, "8", 1); !errors.Is(err, engine.ErrInvalidTransition) {
+		t.Fatalf("box trip in PhaseRegulationEnded should fail, got %v", err)
 	}
 }

@@ -4,7 +4,9 @@ func (g *Game) StartOvertime(serverNowMs int64) error {
 	if serverNowMs < g.lastCommandMs {
 		return ErrStaleTransition
 	}
-	if g.state.Period != g.rules.Periods || g.state.InOvertime || g.state.PeriodClock.ComputeDisplayMs(serverNowMs) != 0 {
+	// WFTDA 1.5.1: overtime applies only when regulation ends tied without a pending injury continuation.
+	if g.state.Period != g.rules.Periods || g.state.InOvertime || g.state.InjuryContinuationUpcoming ||
+		g.state.PeriodClock.ComputeDisplayMs(serverNowMs) != 0 || g.teamPoints[0] != g.teamPoints[1] {
 		return ErrInvalidTransition
 	}
 	snapshot := g.captureUndo(TransitionStartOvertime)
@@ -21,6 +23,7 @@ func (g *Game) StartOvertime(serverNowMs int64) error {
 	g.state.InOvertime = true
 	g.state.Phase = PhaseLineup
 	g.state.LineupClock = ClockAnchor{MaxMs: g.rules.OvertimeLineupDurationMs}.StartAt(serverNowMs)
+	g.overtimeLineupStartedAtMs = serverNowMs
 	g.lastCommandMs = serverNowMs
 	g.undo.push(snapshot)
 	return nil

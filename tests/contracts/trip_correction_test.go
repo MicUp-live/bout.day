@@ -7,23 +7,6 @@ import (
 	"jamline/internal/engine"
 )
 
-func scorecard(t *testing.T, game *engine.Game, jam engine.JamID, team engine.TeamSide) engine.TeamJamScore {
-	t.Helper()
-	score, ok := game.TeamJamScore(jam, team)
-	if !ok {
-		t.Fatalf("no scorecard for %+v %v", jam, team)
-	}
-	return score
-}
-
-func startOvertimeJam(t *testing.T, game *engine.Game) engine.JamID {
-	t.Helper()
-	ended := endRegulation(t, game)
-	must(t, game.StartOvertime(ended))
-	must(t, game.StartJam(ended+60_000))
-	return engine.JamID{Period: 2, Number: 2}
-}
-
 // Ported from CRG ScoreBoard TeamImplTests.testSetStarPass, which only shows setting and clearing the pass is idempotent. The point hand-back mirrors CRG TeamJamImpl STAR_PASS_TRIP and ScoringTripImpl AFTER_S_P: clearing the pass trip unsets AFTER_S_P on the last trip, which cascades back to every earlier trip.
 func TestScorekeeperClearsAMistakenStarPass(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())
@@ -65,7 +48,7 @@ func TestScorekeeperClearsAMistakenStarPass(t *testing.T) {
 	}
 }
 
-// Mirrors CRG ScoreBoard TeamImpl STAR_PASS handling: a lead jammer who passes the star loses lead, and a pass on the initial trip ends eligibility while nobody has lead. WFTDA 2.2.2 agrees. Clearing the pass leaves Lost set, as in CRG.
+// JamLine delta: CRG STAR_PASS leaves Lost=false when the opponent already holds Lead; WFTDA 2.2.2/2.2.4 renders any Jammer passing the Star ineligible to earn or hold Lead. Clearing the pass leaves Lost set, as in CRG.
 func TestJammerLosesLeadByPassingTheStar(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())
 	jam := engine.JamID{Period: 1, Number: 1}
@@ -75,16 +58,19 @@ func TestJammerLosesLeadByPassingTheStar(t *testing.T) {
 	must(t, game.RecordStarPass(jam, engine.Home, 2))
 	must(t, game.RecordStarPass(jam, engine.Away, 1))
 	home, away := scorecard(t, game, jam, engine.Home), scorecard(t, game, jam, engine.Away)
-	if !home.Lead || !home.Lost || home.DisplayLead() || away.Lost {
-		t.Fatalf("only the lead jammer has lead to lose, got home %+v away %+v", home, away)
+	if !home.Lead || !home.Lost || home.DisplayLead() || !away.Lost {
+		t.Fatalf("passing the star ends lead eligibility for both teams, got home %+v away %+v", home, away)
+	}
+	if err := game.SetLead(jam, engine.Away, true); !errors.Is(err, engine.ErrStarAlreadyPassed) {
+		t.Fatalf("a team that passed the star cannot earn lead, got %v", err)
 	}
 	must(t, game.ClearStarPass(jam, engine.Home))
 	if home := scorecard(t, game, jam, engine.Home); !home.Lost {
 		t.Fatalf("clearing the pass should not restore lead by itself, got %+v", home)
 	}
 	must(t, game.SetLost(jam, engine.Home, false))
-	if home := scorecard(t, game, jam, engine.Home); !home.DisplayLead() {
-		t.Fatalf("the scorekeeper should be able to restore lead, got %+v", home)
+	if err := game.SetLead(jam, engine.Home, true); err != nil {
+		t.Fatalf("restoring eligibility after clearing the pass should allow lead, got %v", err)
 	}
 
 	open := newGame(t, engine.StandardFlatTrackRules())

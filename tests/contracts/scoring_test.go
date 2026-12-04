@@ -2,6 +2,7 @@ package contracts
 
 import (
 	"errors"
+	"math"
 	"testing"
 
 	"jamline/internal/engine"
@@ -172,5 +173,29 @@ func TestScorekeeperRecordsAStarPassAfterAdvancingTheTrip(t *testing.T) {
 	scorecard, _ := game.TeamJamScore(jam, engine.Home)
 	if scorecard.StarPassTrip != 2 || scorecard.Trips[2] != (engine.TripScore{AfterStarPass: 3}) || game.Score().Home != 3 {
 		t.Fatalf("the late pass should reattribute later trips without changing the total, got %+v", scorecard)
+	}
+}
+
+func TestTripScoreRejectsNegativeOverLimitAndScoreOverflow(t *testing.T) {
+	rules := engine.StandardFlatTrackRules()
+	rules.MaxPointsPerTrip = math.MaxInt
+	game := newGame(t, rules)
+	jam := engine.JamID{Period: 1, Number: 1}
+	must(t, game.StartJam(1_000))
+	must(t, game.AdvanceTrip(jam, engine.Home, 1))
+	if err := game.SetTripScore(jam, engine.Home, 2, engine.TripScore{BeforeStarPass: -1}); !errors.Is(err, engine.ErrInvalidTripScore) {
+		t.Fatalf("negative points should fail, got %v", err)
+	}
+	must(t, game.SetTripScore(jam, engine.Home, 2, engine.TripScore{BeforeStarPass: math.MaxInt}))
+	must(t, game.AdvanceTrip(jam, engine.Home, 2))
+	if err := game.SetTripScore(jam, engine.Home, 3, engine.TripScore{BeforeStarPass: 1}); !errors.Is(err, engine.ErrScoreOverflow) {
+		t.Fatalf("overflowing team score should fail, got %v", err)
+	}
+
+	std := newGame(t, engine.StandardFlatTrackRules())
+	must(t, std.StartJam(1_000))
+	must(t, std.AdvanceTrip(jam, engine.Home, 1))
+	if err := std.SetTripScore(jam, engine.Home, 2, engine.TripScore{BeforeStarPass: 5}); !errors.Is(err, engine.ErrInvalidTripScore) {
+		t.Fatalf("points above MaxPointsPerTrip should fail, got %v", err)
 	}
 }

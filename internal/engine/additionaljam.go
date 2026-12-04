@@ -21,13 +21,18 @@ func (g *Game) startAdditionalJam(serverNowMs int64) error {
 	if g.state.Period != g.rules.Periods || g.state.InOvertime || g.state.InjuryContinuationUpcoming {
 		return ErrInvalidTransition
 	}
+	ended := g.jamScores[g.currentJamID()]
+	remainingMs := g.state.PeriodClock.ComputeDisplayMs(serverNowMs)
 	switch g.state.Phase {
-	case PhaseLineup, PhaseAfterTimeout, PhaseRegulationEnded:
+	case PhaseRegulationEnded:
+	case PhaseLineup:
+		// Period expiry is realized lazily; once the clock hits 0:00 during lineup the game is at regulation end.
+		if remainingMs != 0 {
+			return ErrInvalidTransition
+		}
 	default:
 		return ErrInvalidTransition
 	}
-	ended := g.jamScores[g.currentJamID()]
-	remainingMs := g.state.PeriodClock.ComputeDisplayMs(serverNowMs)
 	if ended == nil || remainingMs >= additionalJamPeriodRemainingLimitMs || (ended.overtime && remainingMs != 0) {
 		return ErrInvalidTransition
 	}
@@ -42,25 +47,15 @@ func (g *Game) startAdditionalJam(serverNowMs int64) error {
 		state.Phase = PhaseLineup
 		state.LineupClock = ClockAnchor{MaxMs: g.rules.OvertimeLineupDurationMs}.StartAt(serverNowMs)
 		g.state = state
+		g.overtimeLineupStartedAtMs = serverNowMs
 		g.periodStatus = periodOpen
 		g.lastCommandMs = serverNowMs
 		g.undo.push(snapshot)
 		return nil
 	}
 	var lateStart bool
-	switch state.Phase {
-	case PhaseLineup:
-		lateStart = serverNowMs-g.lastJamEndedAtMs > g.rules.LineupDurationMs
-		state.LineupClock = state.LineupClock.StopAt(serverNowMs)
-	case PhaseAfterTimeout:
-		lateStart = g.postTimeoutStartLate(serverNowMs)
-		if remainingMs > 0 {
-			state.PeriodClock = state.PeriodClock.StartAt(serverNowMs)
-		}
-	case PhaseRegulationEnded:
-		if remainingMs > 0 {
-			state.PeriodClock = state.PeriodClock.StartAt(serverNowMs)
-		}
+	if state.Phase == PhaseRegulationEnded && remainingMs > 0 {
+		state.PeriodClock = state.PeriodClock.StartAt(serverNowMs)
 	}
 	g.commitJam(serverNowMs, state, g.nextJamDurationMs(&state), lateStart, nil, snapshot)
 	return nil

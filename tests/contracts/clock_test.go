@@ -29,4 +29,15 @@ func TestSpectatorJoinsWithOnlyTheCurrentClockAnchor(t *testing.T) {
 	if got := received.ComputeDisplayMs(80_000); got != 30_000 {
 		t.Fatalf("lineup after cap = %d ms, want 30000", got)
 	}
+
+	countdown := engine.ClockAnchor{Running: true, BaseMs: 60_000, StartedAtServerMs: 10_000, MaxMs: 60_000, CountDown: true}
+	if got := countdown.ComputeDisplayMs(9_000); got != 60_000 {
+		t.Fatalf("countdown before start = %d ms, want 60000", got)
+	}
+	if got := countdown.ComputeDisplayMs(25_000); got != 45_000 {
+		t.Fatalf("countdown elapsed = %d ms, want 45000", got)
+	}
+	if got := countdown.ComputeDisplayMs(90_000); got != 0 {
+		t.Fatalf("countdown past zero = %d ms, want 0", got)
+	}
 }

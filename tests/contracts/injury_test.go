@@ -8,12 +8,6 @@ import (
 	"jamline/internal/engine"
 )
 
-func injuryRules() engine.Ruleset {
-	rules := engine.StandardFlatTrackRules()
-	rules.InjuryContinuation = true
-	return rules
-}
-
 // Ported from CRG ScoreBoard GameImplTests.testStartJam_injuryContiunuation. CRG calls the timeout during the jam; WFTDA 1.3 allows timeouts only between jams, so officials end the jam first. CRG advances the trip when lead is set; JamLine scorekeepers advance trips explicitly.
 func TestScoreboardOperatorStartsAnInjuryContinuationJam(t *testing.T) {
 	game := newGame(t, injuryRules())
@@ -123,4 +117,41 @@ func TestScoreboardOperatorWaitsOutTheGapBeforeAContinuationAfterThePeriodExpire
 	if state := game.State(); state.Phase != engine.PhaseJam || state.Period != 1 || state.Jam != 2 || state.PeriodClock.BaseMs != 0 || state.JamClock.MaxMs != 66_000 {
 		t.Fatalf("the continuation should still start in the expired period, got %+v", state)
 	}
+}
+
+func TestInjuryContinuationPreservesLostAndStarPassAndGuardsEmptyClock(t *testing.T) {
+	game := newGame(t, injuryRules())
+	jam1 := engine.JamID{Period: 1, Number: 1}
+	must(t, game.StartJam(1_000))
+	must(t, game.SetLead(jam1, engine.Home, true))
+	must(t, game.AdvanceTrip(jam1, engine.Home, 1))
+	must(t, game.RecordStarPass(jam1, engine.Home, 2))
+	must(t, game.AdvanceTrip(jam1, engine.Away, 1)) // Away leaves initial trip without lead -> Lost=true
+	must(t, game.EndJam(31_000))
+	must(t, game.SetInjuryContinuationUpcoming(32_000, true))
+	// Stale timestamp rejection (ENG-E01).
+	if err := game.SetInjuryContinuationUpcoming(31_500, false); !errors.Is(err, engine.ErrStaleTransition) {
+		t.Fatalf("stale SetInjuryContinuationUpcoming should fail, got %v", err)
+	}
+	must(t, game.StartJam(65_000))
+	jam2 := engine.JamID{Period: 1, Number: 2}
+	home, away := scorecard(t, game, jam2, engine.Home), scorecard(t, game, jam2, engine.Away)
+	if !home.Lead || !home.Lost || home.DisplayLead() || home.StarPassTrip != 2 {
+		t.Fatalf("continuation must preserve Lead, Lost, and StarPassTrip, got %+v", home)
+	}
+	if !away.Lost {
+		t.Fatalf("continuation must preserve Away Lost eligibility, got %+v", away)
+	}
+	if err := game.ClearStarPass(jam2, engine.Home); !errors.Is(err, engine.ErrInvalidTrip) {
+		t.Fatalf("cannot clear an inherited star pass from the injured jam, got %v", err)
+	}
+	if err := game.RecordStarPass(jam2, engine.Home, 3); !errors.Is(err, engine.ErrStarAlreadyPassed) {
+		t.Fatalf("cannot pass the star a second time in continuation, got %v", err)
+	}
+
+	// Reject continuation when JamClock ran full 2:00 (JamClock.BaseMs == 0) (ENG-E06).
+	full := newGame(t, injuryRules())
+	must(t, full.StartJam(1_000))
+	must(t, full.EndJam(121_000))
+	refuses(t, full, engine.ErrInvalidTransition, func() error { return full.SetInjuryContinuationUpcoming(122_000, true) })
 }

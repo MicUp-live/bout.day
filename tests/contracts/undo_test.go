@@ -273,3 +273,85 @@ func TestScoreboardOperatorUndoesAJamStartAfterThePeriodEnded(t *testing.T) {
 		t.Fatal("the last jam of the period should keep its scorecard")
 	}
 }
+
+func TestClockUndoRevertsManualClockAndContinuationEdits(t *testing.T) {
+	game := newGame(t, injuryRules())
+	must(t, game.StartJam(1_000))
+	must(t, game.EndJam(31_000))
+	must(t, game.StartOfficialTimeout(32_000))
+	beforePeriod := game.State()
+	must(t, game.SetPeriodClock(33_000, 120_000))
+	if got := game.UndoableTransitions()[0]; got != engine.TransitionSetPeriodClock {
+		t.Fatalf("undo label = %v", got)
+	}
+	must(t, game.SetNextJamClock(34_000, 45_000))
+	if got := game.UndoableTransitions()[0]; got != engine.TransitionSetNextJamClock {
+		t.Fatalf("undo label = %v", got)
+	}
+	must(t, game.SetInjuryContinuationUpcoming(35_000, true))
+	if got := game.UndoableTransitions()[0]; got != engine.TransitionSetInjuryContinuation {
+		t.Fatalf("undo label = %v", got)
+	}
+	// Setting continuation clears stale NextJamTimeMs; undoing it restores NextJamTimeMs=45_000.
+	must(t, game.ClockUndo(36_000))
+	if st := game.State(); st.InjuryContinuationUpcoming || st.NextJamTimeMs != 45_000 {
+		t.Fatalf("undoing continuation should restore NextJamTimeMs, got %+v", st)
+	}
+	must(t, game.ClockUndo(37_000))
+	if st := game.State(); st.NextJamTimeMs != 0 || st.PeriodClock.BaseMs != 120_000 {
+		t.Fatalf("undoing SetNextJamClock should clear NextJamTimeMs, got %+v", st)
+	}
+	must(t, game.ClockUndo(38_000))
+	if st := game.State(); st != beforePeriod {
+		t.Fatalf("undoing SetPeriodClock should restore period clock, got %+v", st)
+	}
+}
+
+// Story: WFTDA §4.4.1 ClockUndo(StartJam) reopening expired Jam 1 Blockers keeps <= 2 seated Blockers per team by queuing Jam 2 overflow Blockers.
+func TestClockUndoReopenedExpiredBlockersRespectsTwoSeatCap(t *testing.T) {
+	game := newGame(t, engine.StandardFlatTrackRules())
+	jam1 := engine.JamID{Period: 1, Number: 1}
+	must(t, game.SetJamLineup(jam1, engine.Home, "h-a", "h-b", []string{"h-c", "h-d", "h-e"}))
+	must(t, game.StartJam(1_000))
+
+	b1, err := game.StartBoxTrip(2_000, engine.Home, "h-b", 1)
+	must(t, err)
+	b2, err := game.StartBoxTrip(2_000, engine.Home, "h-c", 1)
+	must(t, err)
+	b3, err := game.StartBoxTrip(3_000, engine.Home, "h-d", 1)
+	must(t, err)
+	if t3, _ := game.BoxTrip(3_000, b3); !t3.InQueue {
+		t.Fatalf("3rd Blocker must queue, got %+v", t3)
+	}
+
+	must(t, game.EndJam(12_000))
+	jam2 := engine.JamID{Period: 1, Number: 2}
+	must(t, game.SetJamLineup(jam2, engine.Home, "h-a", "h-b", []string{"h-c", "h-d", "h-e"}))
+	must(t, game.StartJam(42_000))
+
+	// By 63s, b1 and b2 have expired (promoted b3), leaving a seat for b4.
+	b4, err := game.StartBoxTrip(63_000, engine.Home, "h-e", 1)
+	must(t, err)
+	if t4, _ := game.BoxTrip(63_000, b4); t4.InQueue {
+		t.Fatalf("b4 should seat once b1 and b2 expired, got %+v", t4)
+	}
+
+	must(t, game.ClockUndo(65_000))
+	trips := game.BoxTrips(65_000)
+	seated := 0
+	for _, tr := range trips {
+		if !tr.Ended && tr.Team == engine.Home && tr.Role != engine.RoleJammer && !tr.InQueue {
+			seated++
+		}
+	}
+	if seated > 2 {
+		t.Fatalf("ClockUndo must preserve <= 2 seated Blockers, got %d (%+v)", seated, trips)
+	}
+	t1, _ := game.BoxTrip(65_000, b1)
+	t2, _ := game.BoxTrip(65_000, b2)
+	t3, _ := game.BoxTrip(65_000, b3)
+	t4, _ := game.BoxTrip(65_000, b4)
+	if t1.Ended || t1.InQueue || t2.Ended || t2.InQueue || !t3.InQueue || !t4.InQueue {
+		t.Fatalf("b1 and b2 must reopen seated while b3 and overflow b4 stay queued, got b1=%+v b2=%+v b3=%+v b4=%+v", t1, t2, t3, t4)
+	}
+}

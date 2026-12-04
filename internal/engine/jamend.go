@@ -8,16 +8,21 @@ func (g *Game) SetCalloff(serverNowMs int64, jam JamID, team TeamSide, calloff b
 	}
 	if !calloff {
 		score.Calloff = false
+		g.lastCommandMs = serverNowMs
 		return nil
 	}
 	if !score.DisplayLead() {
 		return ErrNotLeadJammer
+	}
+	if g.state.JamClock.ComputeDisplayMs(serverNowMs) == 0 {
+		return ErrInvalidTransition
 	}
 	g.setInjury(jam, false)
 	score.Calloff = true
 	if g.state.Phase == PhaseJam {
 		g.endJam(serverNowMs)
 	}
+	g.lastCommandMs = serverNowMs
 	return nil
 }
 
@@ -47,6 +52,7 @@ func (g *Game) recordInjury(serverNowMs int64, jam JamID, injury bool) error {
 	if injury && g.state.Phase == PhaseJam {
 		g.endJam(serverNowMs)
 	}
+	g.lastCommandMs = serverNowMs
 	return nil
 }
 

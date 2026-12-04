@@ -20,6 +20,9 @@ type Ruleset struct {
 	TeamTimeouts                     int
 	OfficialReviewsPerPeriod         int
 	TeamTimeoutDurationMs            int64
+	FoulOutLimit                     int
+	MaxRosterSize                    int
+	MinEligibleSkaters               int
 }
 
 // Defaults for the override fields mirror CRG ScoreBoard rules/Rule.java, except TeamTimeoutDurationMs: CRG has no team timeout duration, so it is WFTDA 1.3.1.
@@ -42,5 +45,8 @@ func StandardFlatTrackRules() Ruleset {
 		TeamTimeouts:                     3,
 		OfficialReviewsPerPeriod:         1,
 		TeamTimeoutDurationMs:            60_000,
+		FoulOutLimit:                     7,
+		MaxRosterSize:                    15,
+		MinEligibleSkaters:               6,
 	}
 }

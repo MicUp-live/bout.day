@@ -345,3 +345,47 @@ func TestOfficialsUseCorrectedTimeAtJamEndToDecideWhetherToClosePeriod(t *testin
 		})
 	}
 }
+
+func TestClockSettingGuardsAndPostTimeoutBoundary(t *testing.T) {
+	rules := injuryRules()
+	game := newGame(t, rules)
+	// SetPeriodClock upper bound (ENG-E07) and continuation / postTimeoutStartLate boundaries (ENG-E06, ENG-E10).
+	must(t, game.StartJam(1_000))
+	must(t, game.EndJam(11_000))
+	must(t, game.StartOfficialTimeout(11_000))
+	if err := game.SetPeriodClock(12_000, rules.PeriodDurationMs+1); !errors.Is(err, engine.ErrInvalidClockTime) {
+		t.Fatalf("SetPeriodClock above PeriodDurationMs should fail, got %v", err)
+	}
+	must(t, game.SetInjuryContinuationUpcoming(13_000, true))
+	if err := game.SetNextJamClock(14_000, 45_000); !errors.Is(err, engine.ErrInvalidTransition) {
+		t.Fatalf("SetNextJamClock during injury continuation should fail, got %v", err)
+	}
+	must(t, game.SetInjuryContinuationUpcoming(15_000, false))
+	must(t, game.EndOfficialTimeout(16_000))
+	if state := game.State(); state.Phase != engine.PhaseAfterTimeout {
+		t.Fatalf("expected PhaseAfterTimeout, got %+v", state)
+	}
+}
+
+func TestPostTimeoutStartWindowAtZeroGapEnforces30sLimit(t *testing.T) {
+	game := newGame(t, engine.StandardFlatTrackRules())
+	must(t, game.StartJam(1_000))
+	must(t, game.EndJam(11_000))
+	must(t, game.StartOfficialTimeout(11_000))
+	must(t, game.EndOfficialTimeout(11_000))
+	// gapAtTimeoutEndMs == 0: 30_000 - 0 == 30_000, which must NOT shift the warning window past 30s (ENG-E10).
+	must(t, game.StartJam(41_000))
+	if game.State().JamStartLate {
+		t.Fatal("starting at exactly 30s after timeout end should not be late")
+	}
+
+	late := newGame(t, engine.StandardFlatTrackRules())
+	must(t, late.StartJam(1_000))
+	must(t, late.EndJam(11_000))
+	must(t, late.StartOfficialTimeout(11_000))
+	must(t, late.EndOfficialTimeout(11_000))
+	must(t, late.StartJam(41_001))
+	if !late.State().JamStartLate {
+		t.Fatal("starting 30_001ms after timeout end with gapAtTimeoutEndMs=0 must flag JamStartLate")
+	}
+}

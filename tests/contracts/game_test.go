@@ -179,33 +179,6 @@ func TestScoreboardOperatorReportsJamEndAfterPeriodExpiredDuringLineup(t *testin
 	}
 }
 
-func newGame(t *testing.T, rules engine.Ruleset) *engine.Game {
-	t.Helper()
-	game, err := engine.NewGame(rules)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return game
-}
-
-func must(t *testing.T, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-// playJams runs ten-second jams separated by the standard lineup and returns the earliest next start time.
-func playJams(t *testing.T, game *engine.Game, count int, startMs int64) int64 {
-	t.Helper()
-	for range count {
-		must(t, game.StartJam(startMs))
-		must(t, game.EndJam(startMs+10_000))
-		startMs += 40_000
-	}
-	return startMs
-}
-
 // Ported from CRG ScoreBoard GameImplTests.testStartJam_jamRunning and testStopJam_lineupRunning.
 func TestScoreboardOperatorRepeatsAStartOrStopToNoEffect(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())
@@ -275,5 +248,69 @@ func TestJamNumbersFollowTheRulesetAcrossPeriods(t *testing.T) {
 				t.Fatal("the first jam of period two should have a scorecard")
 			}
 		})
+	}
+}
+
+func TestNewGameRequiresPositiveDurationsAndAllowsZeroOptionalCounts(t *testing.T) {
+	required := []struct {
+		name   string
+		mutate func(*engine.Ruleset)
+	}{
+		{"Periods", func(r *engine.Ruleset) { r.Periods = 0 }},
+		{"PeriodDurationMs", func(r *engine.Ruleset) { r.PeriodDurationMs = 0 }},
+		{"JamDurationMs", func(r *engine.Ruleset) { r.JamDurationMs = 0 }},
+		{"LineupDurationMs", func(r *engine.Ruleset) { r.LineupDurationMs = 0 }},
+		{"OvertimeLineupDurationMs", func(r *engine.Ruleset) { r.OvertimeLineupDurationMs = 0 }},
+		{"PostTimeoutStartLimitMs", func(r *engine.Ruleset) { r.PostTimeoutStartLimitMs = 0 }},
+		{"ShortPeriodThresholdMs", func(r *engine.Ruleset) { r.ShortPeriodThresholdMs = 0 }},
+		{"PenaltyDurationMs", func(r *engine.Ruleset) { r.PenaltyDurationMs = 0 }},
+		{"TeamTimeoutDurationMs", func(r *engine.Ruleset) { r.TeamTimeoutDurationMs = 0 }},
+		{"SuddenScoringJamDurationMs", func(r *engine.Ruleset) { r.SuddenScoring = true; r.SuddenScoringJamDurationMs = 0 }},
+		{"FoulOutLimitNegative", func(r *engine.Ruleset) { r.FoulOutLimit = -1 }},
+		{"MaxRosterSizeNegative", func(r *engine.Ruleset) { r.MaxRosterSize = -1 }},
+		{"MinEligibleSkatersNegative", func(r *engine.Ruleset) { r.MinEligibleSkaters = -1 }},
+		{"SuddenScoringMinPointsDifferenceNegative", func(r *engine.Ruleset) { r.SuddenScoringMinPointsDifference = -1 }},
+		{"SuddenScoringMaxTrailingPointsNegative", func(r *engine.Ruleset) { r.SuddenScoringMaxTrailingPoints = -1 }},
+	}
+	for _, tc := range required {
+		t.Run(tc.name, func(t *testing.T) {
+			r := engine.StandardFlatTrackRules()
+			tc.mutate(&r)
+			if _, err := engine.NewGame(r); !errors.Is(err, engine.ErrInvalidRuleset) {
+				t.Fatalf("invalid %s should be rejected, got %v", tc.name, err)
+			}
+		})
+	}
+	rTrip := engine.StandardFlatTrackRules()
+	rTrip.MaxPointsPerTrip = -1
+	if _, err := engine.NewGame(rTrip); !errors.Is(err, engine.ErrInvalidTripLimit) {
+		t.Fatalf("negative MaxPointsPerTrip must return ErrInvalidTripLimit, got %v", err)
+	}
+	rWin := engine.StandardFlatTrackRules()
+	rWin.LateScoreCorrectionThresholdMs = -1
+	if _, err := engine.NewGame(rWin); !errors.Is(err, engine.ErrInvalidScoreCorrectionWindow) {
+		t.Fatalf("negative LateScoreCorrectionThresholdMs must return ErrInvalidScoreCorrectionWindow, got %v", err)
+	}
+
+	rules := engine.StandardFlatTrackRules()
+	rules.TeamTimeouts = 0
+	rules.OfficialReviewsPerPeriod = 0
+	rules.MaxPointsPerTrip = 0
+	rules.LateScoreCorrectionThresholdMs = 0
+	rules.FoulOutLimit = 0
+	rules.MaxRosterSize = 0
+	rules.MinEligibleSkaters = 0
+	rules.SuddenScoringJamDurationMs = 0
+	game := newGame(t, rules)
+	if st := game.State(); st.Teams[0].TimeoutsLeft != 0 || st.Teams[0].ReviewsLeft != 0 {
+		t.Fatalf("explicit zero allowances should not be overwritten, got %+v", st.Teams[0])
+	}
+	must(t, game.StartJam(1_000))
+	must(t, game.AdvanceTrip(engine.JamID{Period: 1, Number: 1}, engine.Home, 1))
+	if err := game.SetTripScore(engine.JamID{Period: 1, Number: 1}, engine.Home, 2, engine.TripScore{BeforeStarPass: 1}); !errors.Is(err, engine.ErrInvalidTripScore) {
+		t.Fatalf("explicit MaxPointsPerTrip=0 should reject 1 point, got %v", err)
+	}
+	if ids := game.JamIDs(); !slices.Equal(ids, []engine.JamID{{Period: 1, Number: 1}}) {
+		t.Fatalf("JamIDs() = %+v", ids)
 	}
 }

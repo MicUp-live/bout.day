@@ -14,23 +14,35 @@ var (
 )
 
 func (g *Game) StartOfficialTimeout(serverNowMs int64) error {
-	return g.startTimeout(serverNowMs, TimeoutOfficial, 0)
+	return g.startTimeout(serverNowMs, TimeoutOfficial, 0, "")
 }
 
 func (g *Game) StartTeamTimeout(serverNowMs int64, team TeamSide) error {
-	return g.startTimeout(serverNowMs, TimeoutTeam, team)
+	return g.StartTeamTimeoutFor(serverNowMs, team, "")
+}
+
+func (g *Game) StartTeamTimeoutFor(serverNowMs int64, team TeamSide, requesterSkaterID string) error {
+	return g.startTimeout(serverNowMs, TimeoutTeam, team, requesterSkaterID)
 }
 
 func (g *Game) StartOfficialReview(serverNowMs int64, team TeamSide) error {
-	return g.startTimeout(serverNowMs, TimeoutOfficialReview, team)
+	return g.StartOfficialReviewFor(serverNowMs, team, "")
+}
+
+func (g *Game) StartOfficialReviewFor(serverNowMs int64, team TeamSide, requesterSkaterID string) error {
+	return g.startTimeout(serverNowMs, TimeoutOfficialReview, team, requesterSkaterID)
 }
 
 // WFTDA 1.3.2: a team may elect to use a review as a 60 second timeout, in which case the review is not retained.
 func (g *Game) UseOfficialReviewAsTimeout(serverNowMs int64, team TeamSide) error {
-	return g.startTimeout(serverNowMs, TimeoutReviewAsTimeout, team)
+	return g.UseOfficialReviewAsTimeoutFor(serverNowMs, team, "")
 }
 
-func (g *Game) startTimeout(serverNowMs int64, kind TimeoutKind, team TeamSide) error {
+func (g *Game) UseOfficialReviewAsTimeoutFor(serverNowMs int64, team TeamSide, requesterSkaterID string) error {
+	return g.startTimeout(serverNowMs, TimeoutReviewAsTimeout, team, requesterSkaterID)
+}
+
+func (g *Game) startTimeout(serverNowMs int64, kind TimeoutKind, team TeamSide, requesterSkaterID string) error {
 	if serverNowMs < g.lastCommandMs {
 		return ErrStaleTransition
 	}
@@ -38,13 +50,14 @@ func (g *Game) startTimeout(serverNowMs int64, kind TimeoutKind, team TeamSide) 
 		return ErrUnknownTeam
 	}
 	switch g.state.Phase {
-	case PhaseScheduled:
-		if kind != TimeoutOfficial {
-			return ErrInvalidTransition
-		}
 	case PhaseLineup, PhaseAfterTimeout, PhaseBetweenPeriods, PhaseRegulationEnded:
 	default:
 		return ErrInvalidTransition
+	}
+	if kind != TimeoutOfficial {
+		if err := g.validateTimeoutRequester(team, requesterSkaterID); err != nil {
+			return err
+		}
 	}
 	lineupExpired := g.state.Phase == PhaseLineup && !g.state.InOvertime && g.state.PeriodClock.ComputeDisplayMs(serverNowMs) == 0
 	periodClosed := g.state.Phase == PhaseBetweenPeriods || g.state.Phase == PhaseRegulationEnded || lineupExpired
@@ -121,6 +134,7 @@ func (g *Game) SetOfficialReviewRetained(serverNowMs int64, team TeamSide, retai
 		if teams.ReviewRetained {
 			return ErrReviewNotRetainable
 		}
+		g.lastCommandMs = serverNowMs
 		return nil
 	}
 	if teams.ReviewRetained || !teams.ReviewRetainable {
@@ -181,13 +195,17 @@ func (g *Game) SetPeriodClock(serverNowMs, remainingMs int64) error {
 	if err := g.checkClockSetting(serverNowMs, g.state.PeriodClock); err != nil {
 		return err
 	}
-	if remainingMs < 0 {
+	if g.state.Phase == PhaseScheduled || g.state.Period == 0 {
+		return ErrInvalidTransition
+	}
+	if remainingMs < 0 || remainingMs > g.rules.PeriodDurationMs {
 		return ErrInvalidClockTime
 	}
 	// WFTDA 1.5.1 keeps the period clock at zero during overtime. Setting it here would leave a stopped non-zero clock that later jams never restart.
 	if g.state.InOvertime {
 		return ErrInvalidTransition
 	}
+	snapshot := g.captureUndo(TransitionSetPeriodClock)
 	g.state.PeriodClock.BaseMs = remainingMs
 	g.state.PeriodClock.MaxMs = max(g.state.PeriodClock.MaxMs, remainingMs)
 	// The entered time is the stopped-clock value, so the jam-end reading also includes elapsed lineup.
@@ -196,6 +214,7 @@ func (g *Game) SetPeriodClock(serverNowMs, remainingMs int64) error {
 		g.periodStatus = periodOpen
 	}
 	g.lastCommandMs = serverNowMs
+	g.undo.push(snapshot)
 	return nil
 }
 
@@ -203,11 +222,16 @@ func (g *Game) SetNextJamClock(serverNowMs, remainingMs int64) error {
 	if err := g.checkClockSetting(serverNowMs, g.state.JamClock); err != nil {
 		return err
 	}
+	if g.state.InjuryContinuationUpcoming {
+		return ErrInvalidTransition
+	}
 	if remainingMs <= 0 || remainingMs > g.rules.JamDurationMs {
 		return ErrInvalidClockTime
 	}
+	snapshot := g.captureUndo(TransitionSetNextJamClock)
 	g.state.NextJamTimeMs = remainingMs
 	g.lastCommandMs = serverNowMs
+	g.undo.push(snapshot)
 	return nil
 }
 

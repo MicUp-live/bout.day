@@ -37,15 +37,18 @@ func TestJammerLosesEligibilityLeavingTheInitialTripWithoutLead(t *testing.T) {
 	}
 }
 
-// Ported from CRG ScoreBoard TeamImplTests.testNoLostOnIneligibleEndOfInitial.
-func TestJammerKeepsEligibilityWhenTheOtherTeamHasLead(t *testing.T) {
+// JamLine delta: CRG testNoLostOnIneligibleEndOfInitial keeps eligibility when the opponent already has Lead; WFTDA 2.2.2 marks any Jammer leaving the initial trip without Lead as ineligible to earn Lead.
+func TestJammerLosesEligibilityLeavingInitialTripEvenWhenOtherTeamHasLead(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())
 	jam := engine.JamID{Period: 1, Number: 1}
 	must(t, game.StartJam(1_000))
 	must(t, game.SetLead(jam, engine.Away, true))
 	must(t, game.AdvanceTrip(jam, engine.Home, 1))
-	if home := scorecard(t, game, jam, engine.Home); home.Lost {
-		t.Fatalf("the other team already has lead, got %+v", home)
+	if home := scorecard(t, game, jam, engine.Home); !home.Lost {
+		t.Fatalf("leaving initial trip without lead should end eligibility even when away holds lead, got %+v", home)
+	}
+	if err := game.SetLead(jam, engine.Home, true); !errors.Is(err, engine.ErrLeadIneligible) {
+		t.Fatalf("an ineligible jammer cannot be awarded lead, got %v", err)
 	}
 }
 
@@ -202,5 +205,31 @@ func TestUndoingACalloffRestartsTheJamWithLead(t *testing.T) {
 	must(t, game.ClockUndo(17_000))
 	if state, home := game.State(), scorecard(t, game, jam, engine.Home); state.Phase != engine.PhaseJam || home.Calloff || !home.DisplayLead() {
 		t.Fatalf("undo should resume the jam with lead and no call-off, got %+v home %+v", state, home)
+	}
+}
+
+func TestSetCalloffRejectsExpiredJamAndClosedRegulation(t *testing.T) {
+	game := newGame(t, shortPeriodRules())
+	jam1 := engine.JamID{Period: 1, Number: 1}
+	must(t, game.StartJam(1_000))
+	must(t, game.SetLead(jam1, engine.Home, true))
+	if err := game.SetCalloff(121_000, jam1, engine.Home, true); !errors.Is(err, engine.ErrInvalidTransition) {
+		t.Fatalf("cannot call off an expired jam, got %v", err)
+	}
+	if home := scorecard(t, game, jam1, engine.Home); home.Calloff {
+		t.Fatalf("rejected calloff must not leave Calloff=true, got %+v", home)
+	}
+	// Stale timestamp rejection on SetCalloff(false) and SetInjury(false) (ENG-E01).
+	must(t, game.EndJam(122_000))
+	must(t, game.SetCalloff(123_000, jam1, engine.Home, false))
+	if err := game.SetInjury(122_500, jam1, engine.Home, false); !errors.Is(err, engine.ErrStaleTransition) {
+		t.Fatalf("stale SetInjury after SetCalloff should fail, got %v", err)
+	}
+	must(t, game.StartJam(155_000))
+	jam2 := engine.JamID{Period: 2, Number: 1}
+	must(t, game.SetLead(jam2, engine.Home, true))
+	must(t, game.EndJam(220_000))
+	if err := game.SetCalloff(221_000, jam2, engine.Home, true); !errors.Is(err, engine.ErrScoreCorrectionClosed) {
+		t.Fatalf("scoring mutators should be closed in PhaseRegulationEnded, got %v", err)
 	}
 }

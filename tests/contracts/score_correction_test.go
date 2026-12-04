@@ -143,16 +143,6 @@ func TestOfficialsCannotCorrectThePreviousJamAfterTheFollowingJamClockExpires(t 
 	}
 }
 
-func recordScoringTrip(t *testing.T, game *engine.Game, jam engine.JamID, team engine.TeamSide, points int) {
-	t.Helper()
-	if err := game.AdvanceTrip(jam, team, 1); err != nil {
-		t.Fatal(err)
-	}
-	if err := game.SetTripScore(jam, team, 2, engine.TripScore{BeforeStarPass: points}); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // Ported from CRG ScoreBoard TeamJamImplTests.testLateScoreChange. JamLine delta: under its WFTDA late-score rule CRG accepts the late change and offsets the official score so the total stays put; WFTDA 3.5 allows corrections only until the end of the following jam, so JamLine refuses the change and leaves the scorecard alone.
 func TestOfficialsCannotChangeAJamScoreAfterTheFollowingJamEnds(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())
@@ -169,5 +159,26 @@ func TestOfficialsCannotChangeAJamScoreAfterTheFollowingJamEnds(t *testing.T) {
 	}
 	if home := scorecard(t, game, jam, engine.Home); home.Trips[1] != (engine.TripScore{BeforeStarPass: 2}) || game.Score().Home != 2 {
 		t.Fatalf("the scorecard and score should stay as recorded, got %+v and %+v", home, game.Score())
+	}
+}
+
+func TestScoringEditsAreClosedAfterRegulationAndCorrectTripScoreAdvancesLastCommand(t *testing.T) {
+	game := newGame(t, shortPeriodRules())
+	must(t, game.StartJam(1_000))
+	must(t, game.EndJam(70_000))
+	must(t, game.StartJam(100_000))
+	lastJam := engine.JamID{Period: 2, Number: 1}
+	recordScoringTrip(t, game, lastJam, engine.Home, 2)
+	must(t, game.CorrectTripScore(105_000, lastJam, engine.Home, 2, engine.TripScore{BeforeStarPass: 3}))
+	// Stale EndJam after CorrectTripScore must fail (ENG-E01).
+	if err := game.EndJam(104_999); !errors.Is(err, engine.ErrStaleTransition) {
+		t.Fatalf("stale EndJam after CorrectTripScore should fail, got %v", err)
+	}
+	must(t, game.EndJam(170_000))
+	if err := game.SetTripScore(lastJam, engine.Home, 2, engine.TripScore{BeforeStarPass: 1}); !errors.Is(err, engine.ErrScoreCorrectionClosed) {
+		t.Fatalf("SetTripScore in PhaseRegulationEnded should fail, got %v", err)
+	}
+	if err := game.CorrectTripScore(171_000, lastJam, engine.Home, 2, engine.TripScore{BeforeStarPass: 1}); !errors.Is(err, engine.ErrScoreCorrectionClosed) {
+		t.Fatalf("CorrectTripScore in PhaseRegulationEnded should fail, got %v", err)
 	}
 }
