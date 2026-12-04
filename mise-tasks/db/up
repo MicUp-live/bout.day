@@ -2,10 +2,18 @@
 #MISE description="Start local PostgreSQL 16 container for development"
 set -euo pipefail
 
+# JAMLINE_PG_PORT avoids clashing with another PostgreSQL already bound to 5432 on the host.
 docker run -d \
   --name jamline-pg16 \
   -e POSTGRES_USER=jamline \
   -e POSTGRES_PASSWORD=jamline \
   -e POSTGRES_DB=jamline \
-  -p 5432:5432 \
+  -p "${JAMLINE_PG_PORT:-5432}:5432" \
   postgres:16-alpine || docker start jamline-pg16
+
+for _ in $(seq 1 60); do
+  docker exec jamline-pg16 pg_isready -U jamline -d jamline >/dev/null 2>&1 && exit 0
+  sleep 0.5
+done
+echo "jamline-pg16 did not become ready within 30s" >&2
+exit 1

@@ -2,4 +2,9 @@
 #MISE description="Apply single-statement SQL migrations"
 set -euo pipefail
 
-echo "Migrations will be applied from internal/store/dsql/migrations/ once Milestone 2 begins."
+# Each file runs alone because Aurora DSQL rejects multi-statement DDL; PostgreSQL 16 lacks ASYNC index builds.
+for file in internal/store/dsql/migrations/*.sql; do
+  sed 's/ INDEX ASYNC / INDEX /' "$file" |
+    docker exec -i jamline-pg16 psql -q -v ON_ERROR_STOP=1 -U jamline -d jamline -f - >/dev/null
+  echo "applied $(basename "$file")"
+done

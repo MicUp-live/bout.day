@@ -2,6 +2,8 @@
 #MISE description="Run Go contract and domain engine tests with race detector"
 set -euo pipefail
 
+export JAMLINE_DATABASE_URL="${JAMLINE_DATABASE_URL:-postgres://jamline:jamline@127.0.0.1:${JAMLINE_PG_PORT:-5432}/jamline}"
+
 if [ -n "$(find internal tests -name '*_test.go' 2>/dev/null)" ]; then
   go test -race ./internal/... ./tests/contracts/...
 else
