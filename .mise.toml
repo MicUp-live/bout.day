@@ -5,3 +5,39 @@ opentofu = "1.12"
 lefthook = "2.2.4"
 shellcheck = "0.10.0"
 "github:convco/convco" = "0.7.2"
+
+[settings]
+jobs = 8
+
+[tasks.lint]
+description = "Run fast local linters in parallel"
+depends = ["lint:go", "lint:shell"]
+
+[tasks."lint:security"]
+description = "Run network-backed vulnerability and IaC security scans in parallel"
+depends = ["lint:vuln", "lint:iac"]
+
+[tasks.build]
+description = "Build all Lambda zips and the web SPA in parallel"
+depends = ["build:api", "build:appsync-auth", "build:worker", "build:web"]
+
+[tasks.test]
+description = "Run engine parity and contract tests in parallel"
+depends = ["test:engine", "test:contracts"]
+
+[tasks."web:e2e"]
+description = "CI alias for the full vignette and viewport suite (375 px, 768 px, 1920 px arena, OBS overlay)"
+depends = ["web:vignettes"]
+
+[tasks.check]
+description = "Run all pre-commit verification gates in parallel"
+depends = ["lint", "test", "infra:validate", "web:legacy-scan", "web:vignettes"]
+run = 'echo "All JamLine verification gates passed: Go lint, shellcheck, engine parity, contracts, OpenTofu validate, legacy-scan (0 findings), vignettes."'
+
+[tasks."ci:prep"]
+description = "Prepare database migrations and Playwright/web dependencies in parallel"
+depends = ["db:migrate", "web:install"]
+
+[tasks.ci]
+description = "Run all verification gates and security scans in parallel"
+depends = ["check", "lint:security"]

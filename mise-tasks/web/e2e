@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-#MISE description="CI alias for the full vignette and viewport suite (375 px, 768 px, 1920 px arena, OBS overlay)"
-#MISE depends=["web:vignettes"]
-set -euo pipefail
-
-echo "web:e2e: vignette and viewport suite passed."

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Build, apply OpenTofu, migrate Aurora DSQL, and publish the SPA"
-#MISE depends=["infra:validate", "build:api", "build:appsync-auth", "build:worker", "build:web"]
+#MISE depends=["infra:validate", "build"]
 set -euo pipefail
 
 cd infra
