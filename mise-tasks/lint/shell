@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Run shellcheck on the mise task scripts"
+set -euo pipefail
+
+find mise-tasks -type f -print0 | xargs -0 shellcheck --shell=bash

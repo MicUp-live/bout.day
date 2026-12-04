@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-#MISE description="Run Chrome Modern Web Guidance legacy-scan on web/"
+#MISE description="Run the pinned Chrome Modern Web Guidance legacy-scan on web/"
 set -euo pipefail
 
 if [ ! -f web/package.json ]; then
-  echo "web/package.json not initialized yet; skipping legacy-scan."
+  if [ -n "$(find web/src -type f 2>/dev/null)" ]; then
+    echo "web:legacy-scan: web/src has files but web/package.json is missing." >&2
+    exit 1
+  fi
+  echo "web:legacy-scan: NOT RUN (no web app yet)."
   exit 0
 fi
-
+# --no-install runs the version pinned in web/package.json and its lockfile, never a fresh download.
 cd web
-npx modern-web-guidance@latest legacy-scan
+npx --no-install modern-web-guidance legacy-scan

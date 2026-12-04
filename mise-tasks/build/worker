@@ -1,6 +1,20 @@
 #!/usr/bin/env bash
-#MISE description="Build ARM64 Lambda binary for cmd/worker"
+#MISE description="Build cmd/worker into a deterministic ARM64 Lambda zip at bin/worker.zip"
 set -euo pipefail
 
+if [ -z "$(find cmd/worker -name '*.go' ! -name '*_test.go' 2>/dev/null)" ]; then
+  echo "build:worker: cmd/worker has no Go sources yet; there is nothing to package." >&2
+  exit 1
+fi
+rm -rf bin/worker bin/worker.zip
 mkdir -p bin/worker
-GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -tags lambda.norpc -o bin/worker/bootstrap ./cmd/worker
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -tags lambda.norpc \
+  -o bin/worker/bootstrap ./cmd/worker
+# A fixed mtime and no extra attributes keep the zip hash stable, so OpenTofu only redeploys on code changes.
+touch -t 198001010000 bin/worker/bootstrap
+if command -v zip >/dev/null; then
+  (cd bin/worker && TZ=UTC zip -X -q ../worker.zip bootstrap)
+else
+  (cd bin/worker && TZ=UTC bsdtar --format zip --uid 0 --gid 0 --uname "" --gname "" -cf ../worker.zip bootstrap)
+fi
+echo "built bin/worker.zip"

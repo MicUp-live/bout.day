@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 #MISE description="Run all pre-commit verification gates"
-#MISE depends=["test:contracts", "infra:validate", "web:legacy-scan", "web:e2e"]
+#MISE depends=["lint:go", "lint:shell", "test:contracts", "infra:validate", "web:legacy-scan", "web:e2e", "web:vignettes"]
 set -euo pipefail
 
-echo "All JamLine verification gates passed."
+# The web gates pass vacuously until web/package.json exists; say so instead of claiming everything ran.
+if [ -f web/package.json ]; then
+  echo "All JamLine verification gates passed."
+else
+  echo "Go, contract, and OpenTofu gates passed. Web gates NOT RUN: web/package.json does not exist yet."
+fi

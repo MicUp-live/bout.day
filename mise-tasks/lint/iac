@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Scan OpenTofu for HIGH/CRITICAL misconfigurations with pinned trivy (needs network; runs in CI)"
+set -euo pipefail
+
+mise exec trivy@0.58.1 -- trivy config --severity HIGH,CRITICAL --exit-code 1 infra

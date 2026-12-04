@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-#MISE description="Run Go contract and domain engine tests with race detector"
+#MISE description="Run Go contract and domain engine tests with the race detector"
 set -euo pipefail
 
-export JAMLINE_DATABASE_URL="${JAMLINE_DATABASE_URL:-postgres://jamline:jamline@127.0.0.1:${JAMLINE_PG_PORT:-5432}/jamline}"
-
-if [ -n "$(find internal tests -name '*_test.go' 2>/dev/null)" ]; then
-  go test -race ./internal/... ./tests/contracts/...
-else
-  echo "No Go test files yet; skipping go test."
+# Database stories fail without a database; set JAMLINE_SKIP_DB_TESTS=1 to skip them on purpose.
+if [ "${JAMLINE_SKIP_DB_TESTS:-}" != "1" ]; then
+  export JAMLINE_DATABASE_URL="${JAMLINE_DATABASE_URL:-postgres://jamline:jamline@127.0.0.1:${JAMLINE_PG_PORT:-5432}/jamline}"
 fi
+go test -race -count=1 ./...

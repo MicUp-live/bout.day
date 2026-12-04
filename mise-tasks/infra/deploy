@@ -1,8 +1,22 @@
 #!/usr/bin/env bash
-#MISE description="Deploy JamLine OpenTofu infrastructure"
-#MISE depends=["infra:validate"]
+#MISE description="Build, apply OpenTofu, migrate Aurora DSQL, grant Lambda roles, and publish the SPA"
+#MISE depends=["infra:validate", "build:api", "build:worker", "build:web"]
 set -euo pipefail
 
 cd infra
 tofu init -input=false
 tofu apply "$@"
+endpoint="$(tofu output -raw dsql_endpoint)"
+db_user="$(tofu output -raw dsql_user)"
+api_role="$(tofu output -raw api_lambda_role_arn)"
+worker_role="$(tofu output -raw worker_lambda_role_arn)"
+bucket="$(tofu output -raw site_bucket)"
+distribution="$(tofu output -raw cloudfront_distribution_id)"
+cd ..
+
+# cmd/migrate reads only AWS_* variables, so export the active profile's credentials; the region is part of the endpoint.
+region="${endpoint#*.dsql.}"
+eval "$(aws configure export-credentials --format env)"
+DSQL_ENDPOINT="$endpoint" AWS_REGION="${region%.on.aws}" go run ./cmd/migrate -grant "$db_user=$api_role" -grant "$db_user=$worker_role"
+aws s3 sync web/dist "s3://$bucket" --delete --exclude "sponsors/*" --exclude "statsbooks/*"
+aws cloudfront create-invalidation --distribution-id "$distribution" --paths "/*"

@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
-#MISE description="Apply single-statement SQL migrations"
+#MISE description="Apply migrations with cmd/migrate (local PostgreSQL, or Aurora DSQL via DSQL_ENDPOINT)"
 set -euo pipefail
 
-# Each file runs alone because Aurora DSQL rejects multi-statement DDL; PostgreSQL 16 lacks ASYNC index builds.
-for file in internal/store/dsql/migrations/*.sql; do
-  sed 's/ INDEX ASYNC / INDEX /' "$file" |
-    docker exec -i jamline-pg16 psql -q -v ON_ERROR_STOP=1 -U jamline -d jamline -f - >/dev/null
-  echo "applied $(basename "$file")"
-done
+if [ -z "${DSQL_ENDPOINT:-}" ]; then
+  export JAMLINE_DATABASE_URL="${JAMLINE_DATABASE_URL:-postgres://jamline:jamline@127.0.0.1:${JAMLINE_PG_PORT:-5432}/jamline}"
+fi
+go run ./cmd/migrate "$@"

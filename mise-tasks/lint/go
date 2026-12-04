@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Check Go formatting and run go vet"
+set -euo pipefail
+
+unformatted="$(gofmt -l cmd internal tests)"
+if [ -n "$unformatted" ]; then
+  echo "gofmt -w needed for:" >&2
+  echo "$unformatted" >&2
+  exit 1
+fi
+go vet ./...

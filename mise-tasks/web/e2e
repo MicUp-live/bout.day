@@ -3,9 +3,12 @@
 set -euo pipefail
 
 if [ ! -f web/package.json ]; then
-  echo "web/package.json not initialized yet; skipping Playwright E2E."
+  if [ -n "$(find web/src tests/vignettes -type f 2>/dev/null)" ]; then
+    echo "web:e2e: web/src or tests/vignettes has files but web/package.json is missing." >&2
+    exit 1
+  fi
+  echo "web:e2e: NOT RUN (no web app yet)."
   exit 0
 fi
-
 cd web
-npx playwright test
+npx --no-install playwright test

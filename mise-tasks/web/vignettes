@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
-#MISE description="Run tests/vignettes/ Playwright E2E and generate walkthrough HTML"
+#MISE description="Run tests/vignettes Playwright stories and generate the walkthrough HTML"
 set -euo pipefail
 
-if [ ! -f web/package.json ] || [ -z "$(ls -A tests/vignettes 2>/dev/null)" ]; then
-  echo "Vignettes not initialized yet; skipping web:vignettes."
+if [ ! -f web/package.json ]; then
+  if [ -n "$(find web/src tests/vignettes -type f 2>/dev/null)" ]; then
+    echo "web:vignettes: web/src or tests/vignettes has files but web/package.json is missing." >&2
+    exit 1
+  fi
+  echo "web:vignettes: NOT RUN (no web app yet)."
   exit 0
 fi
-
+if [ -z "$(find tests/vignettes -type f 2>/dev/null)" ]; then
+  echo "web:vignettes: web/package.json exists but tests/vignettes is empty." >&2
+  exit 1
+fi
 cd web
-npx playwright test ../tests/vignettes
+npx --no-install playwright test ../tests/vignettes
