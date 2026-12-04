@@ -1,5 +1,6 @@
 // scripts/vignettes sits outside web/, so the pinned Playwright is imported from web/node_modules by path.
 import { test, expect } from '../../web/node_modules/@playwright/test/index.mjs';
+import { accessSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Walkthrough } from './walkthrough.mjs';
 
@@ -12,6 +13,18 @@ const png = Buffer.from(
   'base64',
 );
 const roster = (prefix) => ['3', '7', '12', '21', '33', '45', '58', '90'].map((n) => `${n} ${prefix} ${n}`).join('\n');
+const root = fileURLToPath(new URL('../../', import.meta.url));
+// Mirrors statsbook.LoadTemplate: STATSBOOK_TEMPLATE, then the repo path the API (cwd = repo root) falls back to.
+const templateAvailable = [process.env.STATSBOOK_TEMPLATE, `${root}statsbook-blank.xlsx`, `${root}internal/statsbook/templates/statsbook-blank.xlsx`]
+  .filter(Boolean)
+  .some((p) => {
+    try {
+      accessSync(p);
+      return true;
+    } catch {
+      return false;
+    }
+  });
 const out = fileURLToPath(new URL('../../web/test-results/walkthrough/', import.meta.url));
 
 test('bout night from setup to StatsBook', async ({ browser }) => {
@@ -171,13 +184,15 @@ test('bout night from setup to StatsBook', async ({ browser }) => {
   await expect(sk1.page.locator('.standby')).toContainText(/final|Standby/);
   await expect(fans.phone.getByTestId('score-home')).toHaveText('7');
   await hnso.getByRole('button', { name: 'Export StatsBook' }).click();
-  const expected = process.env.STATSBOOK_TEMPLATE ? 'ready' : 'failed';
+  const expected = templateAvailable ? 'ready' : 'failed';
   await expect(hnso.getByText(`StatsBook ${expected}`)).toBeVisible({ timeout: 30_000 });
   if (expected === 'ready') {
     const href = await hnso.getByRole('link', { name: 'Download StatsBook' }).getAttribute('href');
     const res = await hnso.request.get(href);
     expect(res.ok()).toBeTruthy();
-    expect((await res.body()).subarray(0, 2).toString()).toBe('PK');
+    const book = await res.body();
+    expect(book.subarray(0, 2).toString()).toBe('PK');
+    expect(book.length).toBeGreaterThan(100_000);
   }
   await wt.step(`Bout final; StatsBook export ${expected}`, { hnso, ...fans });
   wt.write();
