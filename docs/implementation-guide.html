@@ -375,7 +375,7 @@ ol.sources-list li {
         <h3>Non-Negotiable Build Invariants</h3>
         <ul class="clean-list">
           <li><strong>Zero server clock ticks:</strong> Never run background loops or cron jobs to tick clocks. Persist timestamp anchors only; one device-locked SBO laptop acts as the bout Master Clock via a monotonic Web Worker.</li>
-          <li><strong>Zero volunteer accounts:</strong> Only the Head NSO logs in. Volunteers claim named roles (e.g., <code>Ben → Penalty Tracker</code>) via one bout QR code; HNSO approves and locks devices in one tap.</li>
+          <li><strong>Zero volunteer accounts:</strong> Only the Head NSO logs in, with a password. NSOs have no user accounts. Another device scans the bout QR to ask to use one of the Head NSO's named roles (e.g., <code>Ben → Penalty Tracker</code>) to help with the event. That ask is a role-request; HNSO approves and locks the device in one tap. The result is a role-limited HNSO session scoped to the role.</li>
           <li><strong>Zero cross-bout or cross-NSO OCC collisions:</strong> Partition every Aurora DSQL table by <code>bout_id</code> and NSO write domain, and enforce fencing via <code>lease_epoch</code>.</li>
           <li><strong>Configurable generic rulesets:</strong> Implement the standard Flat Track Roller Derby root ruleset with data-driven overrides (such as sudden scoring, injury continuation, custom period/jam durations, foul-out limits, and single-period formats) plus a free-text <code>sanctioning_body</code> metadata field.</li>
           <li><strong>Upstream attribution &amp; contribution:</strong> Credit <a href="https://github.com/rollerderby/scoreboard" target="_blank" rel="noopener noreferrer">CRG ScoreBoard (<code>rollerderby/scoreboard</code>)</a> as the upstream inspiration. Whenever updating overlapping logic—specifically ruleset edge cases, penalty definitions, or StatsBook <code>.xlsx</code> export mappings—document the delta and encourage contributing fixes back upstream via <a href="https://github.com/rollerderby/scoreboard/issues" target="_blank" rel="noopener noreferrer">upstream issues/PRs</a>.</li>
@@ -454,7 +454,7 @@ ol.sources-list li {
     <div class="span-8 measure">
       <h2>Apply role-partitioned Aurora DSQL migrations one statement at a time</h2>
       <p>
-        Aurora DSQL requires single-statement DDL execution and asynchronous index creation (<code>CREATE INDEX ASYNC</code> / <code>CREATE UNIQUE INDEX ASYNC</code>). Partition every live table by <code>bout_id</code> and NSO write domain so simultaneous multi-track bouts and concurrent NSOs (SBO, SK1, SK2, PLT1, PLT2, PBT) never contend on the same rows. Wrap all DSQL transactions in a bounded retry helper for <code>SQLSTATE 40001</code>.
+        Aurora DSQL requires single-statement DDL execution and asynchronous index creation (<code>CREATE INDEX ASYNC</code> / <code>CREATE UNIQUE INDEX ASYNC</code>). More than one bout can run at the same time, including in different locations. Partition every live table by <code>bout_id</code> and NSO write domain so concurrent bouts, and concurrent NSOs in a bout (SBO, SK1, SK2, PLT1, PLT2, PBT), never contend on the same rows. Wrap all DSQL transactions in a bounded retry helper for <code>SQLSTATE 40001</code>.
       </p>
     </div>
 
@@ -463,7 +463,6 @@ ol.sources-list li {
 CREATE TABLE IF NOT EXISTS bouts (
   bout_id          TEXT PRIMARY KEY,
   short_code       TEXT NOT NULL,
-  tournament_id    TEXT,
   league_id        TEXT NOT NULL,
   sanctioning_body TEXT NOT NULL DEFAULT '',
   ruleset_id       TEXT NOT NULL DEFAULT 'standard-flat-track',
@@ -559,7 +558,7 @@ CREATE TABLE IF NOT EXISTS bout_events (
   PRIMARY KEY (bout_id, seq)
 );
 
--- Sponsor assets &amp; bout/tournament placements (images served directly via CloudFront + S3)
+-- Sponsor assets &amp; bout placements (images served directly via CloudFront + S3)
 CREATE TABLE IF NOT EXISTS sponsors (
   league_id    TEXT NOT NULL,
   sponsor_id   TEXT NOT NULL,
@@ -573,7 +572,7 @@ CREATE TABLE IF NOT EXISTS sponsors (
 );
 
 CREATE TABLE IF NOT EXISTS bout_sponsors (
-  scope_id     TEXT NOT NULL, -- bout_id or tournament_id
+  scope_id     TEXT NOT NULL, -- bout_id
   sponsor_id   TEXT NOT NULL,
   sort_order   INT  NOT NULL DEFAULT 0,
   PRIMARY KEY (scope_id, sponsor_id)
@@ -584,7 +583,7 @@ CREATE TABLE IF NOT EXISTS bout_sponsors (
   <!-- SECTION 3: Go Interfaces & Single-Master Clock + Role-Lock Sequence -->
   <section class="sec grid">
     <div class="col-1-6 measure">
-      <h2>Enforce SBO clock fencing and HNSO named-role claims at the API boundary</h2>
+      <h2>Enforce SBO clock fencing and HNSO named-role approval at the API boundary</h2>
       <p>
         Every mutating command carries a signed scoped JWT (bound to <code>bout_id</code>, <code>role</code>, <code>device_id</code>, <code>official_name</code>, and <code>lease_epoch</code>) plus an <code>Idempotency-Key</code> header. For clock mutations, the backend rejects any request whose <code>device_id</code> or <code>lease_epoch</code> does not match the active <code>locked</code> row in <code>bout_role_locks</code>.
       </p>
@@ -626,8 +625,8 @@ type Broadcaster interface {
 
     <div class="span-12">
       <figure>
-        <div class="fig-title">Named volunteer claims flow through the Head NSO approval gate before unlocking scoped device tokens</div>
-        <svg viewBox="0 0 720 330" width="100%" role="img" aria-label="Sequence flow showing volunteer phone scanning bout QR, posting named role request, Head NSO approving and locking device_id and lease_epoch in DSQL, and receiving scoped token over AppSync Events">
+        <div class="fig-title">Another device scans the bout QR to ask for a named HNSO role; approval unlocks a role-limited session</div>
+        <svg viewBox="0 0 720 330" width="100%" role="img" aria-label="Sequence flow showing another device scanning the bout QR, posting a named role request, Head NSO approving and locking device_id and lease_epoch in DSQL, and receiving a role-limited session token over AppSync Events">
           <defs>
             <marker id="seq-em" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto">
               <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#34D399" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
@@ -639,7 +638,7 @@ type Broadcaster interface {
 
           <!-- 4 Actor Lifelines -->
           <rect x="20" y="16" width="140" height="40" rx="6" fill="#171D24" stroke="#34D399" stroke-width="1.2"/>
-          <text x="90" y="41" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13.5" font-weight="600" fill="#F1F5F9">Volunteer Phone</text>
+          <text x="90" y="41" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13.5" font-weight="600" fill="#F1F5F9">NSO Phone</text>
           <line x1="90" y1="56" x2="90" y2="306" stroke="#2A3441" stroke-width="1.5" stroke-dasharray="4 4"/>
 
           <rect x="200" y="16" width="140" height="40" rx="6" fill="#171D24" stroke="#94A3B8" stroke-width="1.2"/>
@@ -654,7 +653,7 @@ type Broadcaster interface {
           <text x="630" y="41" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13.5" font-weight="600" fill="#F1F5F9">Head NSO Laptop</text>
           <line x1="630" y1="56" x2="630" y2="306" stroke="#2A3441" stroke-width="1.5" stroke-dasharray="4 4"/>
 
-          <!-- Step 1: Volunteer requests role -->
+          <!-- Step 1: Another device scans the bout QR and posts a named role request -->
           <line x1="90" y1="92" x2="262" y2="92" stroke="#34D399" stroke-width="1.6" marker-end="url(#seq-em)"/>
           <text x="176" y="83" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#CBD5E1">POST /role-requests ("Ben", plt1)</text>
 
@@ -669,14 +668,14 @@ type Broadcaster interface {
           <line x1="630" y1="202" x2="278" y2="202" stroke="#FBBF24" stroke-width="1.6" marker-end="url(#seq-am)"/>
           <text x="454" y="193" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#FBBF24">POST /role-locks/approve (bump lease_epoch)</text>
 
-          <!-- Step 4: Lambda publishes signed token -> Volunteer unlocks -->
+          <!-- Step 4: Lambda publishes signed token -> NSO unlocks -->
           <line x1="270" y1="252" x2="442" y2="252" stroke="#34D399" stroke-width="1.6" marker-end="url(#seq-em)"/>
           <text x="356" y="243" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#34D399">scoped JWT + lock state</text>
 
           <line x1="450" y1="276" x2="98" y2="276" stroke="#34D399" stroke-width="1.6" marker-end="url(#seq-em)"/>
           <text x="274" y="267" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#CBD5E1">Unlock PLT1 console (auto-logs "Ben" to IGRF)</text>
         </svg>
-        <figcaption>Scoped role tokens expire automatically when <code>bouts.status = 'final'</code> (or after 12 hours). League iPads provisioned by the HNSO drop the admin session cookie immediately upon locking.</figcaption>
+        <figcaption>Scoped role tokens expire automatically when <code>bouts.status = 'final'</code> (or after 12 hours). The HNSO password session must not remain on a device once that device is locked to a named NSO role.</figcaption>
       </figure>
     </div>
   </section>
@@ -711,33 +710,28 @@ type Broadcaster interface {
             <td>Initial spectator hydration (includes active sponsor manifest); shields Lambda &amp; DSQL from halftime QR spikes</td>
           </tr>
           <tr>
-            <td><code>GET /api/tournaments/:code/live</code></td>
-            <td>Public (2s CF cache)</td>
-            <td>Returns active <code>bout_id</code> summaries across all simultaneous tracks for <code>/t/:code</code> hub</td>
-          </tr>
-          <tr>
             <td><code>POST /api/bouts/:id/commands</code></td>
             <td>Scoped Role JWT</td>
             <td>Requires <code>Idempotency-Key</code>; validates <code>device_id</code> + <code>lease_epoch</code>; commits DSQL + 1 AppSync POST</td>
           </tr>
           <tr>
             <td><code>POST /api/bouts/:id/role-requests</code></td>
-            <td>Public (Bout Join)</td>
-            <td>Creates <code>pending</code> row in <code>bout_role_locks</code> with <code>official_name</code> + <code>device_id</code>; alerts HNSO</td>
+            <td>Public (Bout QR Ask)</td>
+            <td>Another device that scanned the bout QR asks to use a named HNSO role; creates a <code>pending</code> row in <code>bout_role_locks</code> with <code>official_name</code> + <code>device_id</code> and alerts HNSO. Does not create an account</td>
           </tr>
           <tr>
             <td><code>POST /api/bouts/:id/role-locks/approve</code></td>
-            <td>HNSO Admin Login</td>
-            <td>Atomically locks role, bumps <code>lease_epoch</code>, mints scoped JWT, or transfers Master Clock</td>
+            <td>HNSO Password Login</td>
+            <td>Atomically locks role, bumps <code>lease_epoch</code>, mints a role-limited HNSO session (scoped JWT), or transfers Master Clock</td>
           </tr>
           <tr>
             <td><code>WSS /bouts/{id}/public</code></td>
             <td>Anonymous Subscribe</td>
-            <td>Read-only delta stream for phones, arena displays, OBS overlays, and Tournament Hub</td>
+            <td>Read-only delta stream for phones, arena displays, and OBS overlays</td>
           </tr>
           <tr>
             <td><code>POST /api/leagues/:id/sponsors/upload-url</code></td>
-            <td>League Admin</td>
+            <td>HNSO Password Login</td>
             <td>Returns short-lived S3 pre-signed <code>PUT</code> URL (<code>&lt;=500 KB</code> banner / <code>&lt;=2 MB</code> slide); media bypasses Lambda</td>
           </tr>
           <tr>
@@ -816,7 +810,6 @@ type Broadcaster interface {
         <li><strong>Landscape &amp; Tablet (600–1024 px):</strong> Classic horizontal dual-team scoreboard with auto-hiding chrome and Screen Wake Lock (<code>navigator.wakeLock</code>).</li>
         <li><strong>Arena Display (<code>?mode=arena</code>):</strong> Full-bleed 16:9 / ultrawide vector display with zero scrollbars, intermission media slot, and dynamic corner fan QR code.</li>
         <li><strong>OBS Overlay (<code>?mode=overlay</code>):</strong> Transparent <code>rgba(0,0,0,0)</code> canvas supporting <code>lower-third</code>, <code>corner-bug</code>, and <code>jam-banner</code> query parameters.</li>
-        <li><strong>Tournament Hub (<code>/t/:tournamentCode</code>):</strong> Multi-track live grid aggregating concurrent <code>bout_id</code> scores and clocks with 1-tap navigation.</li>
       </ul>
     </div>
 
@@ -898,7 +891,7 @@ type Broadcaster interface {
           <rect x="508" y="176" width="192" height="108" rx="8" fill="#171D24" stroke="#94A3B8" stroke-width="1.4"/>
           <text x="604" y="208" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="14" font-weight="600" fill="#F1F5F9">@container Views</text>
           <text x="604" y="230" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#CBD5E1">Phone · Tablet · Arena</text>
-          <text x="604" y="249" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#CBD5E1">OBS Overlay · Hub · NSO</text>
+          <text x="604" y="249" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#CBD5E1">OBS Overlay · NSO</text>
           <text x="604" y="268" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#A8B8CC">WakeLock + Standby lock</text>
 
           <!-- Arrows Left -> Center -->
@@ -911,7 +904,7 @@ type Broadcaster interface {
           <path d="M 448 104 L 478 104 L 478 90 L 500 90" fill="none" stroke="#34D399" stroke-width="1.6" marker-end="url(#fe-em)"/>
           <path d="M 448 134 L 478 134 L 478 228 L 500 228" fill="none" stroke="#34D399" stroke-width="1.6" marker-end="url(#fe-em)"/>
         </svg>
-        <figcaption>Keep all IndexedDB keys prefixed by <code>bout_id</code> so officials or fans viewing multiple tracks in adjacent tabs never share outbox queues or undo stacks.</figcaption>
+        <figcaption>Keep all IndexedDB keys prefixed by <code>bout_id</code> so officials or fans viewing more than one bout in adjacent tabs never share outbox queues or undo stacks.</figcaption>
       </figure>
     </div>
 
@@ -920,7 +913,7 @@ type Broadcaster interface {
 <pre class="code-block">web/
 ├── public/sw.js              # Offline SPA shell cache
 └── src/
-    ├── main.jsx              # Client router (/b/:code, /t/:code)
+    ├── main.jsx              # Client router (/b/:code)
     ├── styles/
     │   ├── tokens.css        # High-contrast dark &amp; OBS tokens
     │   └── layout.css        # @container rules + cqw typography
@@ -935,8 +928,7 @@ type Broadcaster interface {
     │   └── appsyncClient.js  # WSS + after_seq gap catch-up
     └── pages/
         ├── BoutView.jsx      # Dynamic Phone / Arena / OBS view
-        ├── TournamentHub.jsx # Multi-track /t/:code live grid
-        ├── NsoJoin.jsx       # One-QR named role claim screen
+        ├── NsoJoin.jsx       # Bout QR: another device asks for a named HNSO role
         ├── HnsoConsole.jsx   # Approval queue + station locks
         └── nso/              # Sbo, Sk, Plt, Pbt, AllRoles views</pre>
     </div>
@@ -998,7 +990,7 @@ type Broadcaster interface {
       <ul class="clean-list">
         <li><strong>Mobile &amp; Tablet Spectators (<code>/b/:code</code>):</strong> Render a non-intrusive rotating sponsor strip below the score card using CloudFront-cached WebP/SVG assets, with clickable <code>click_url</code> links opening in a new tab.</li>
         <li><strong>Arena Jumbotron (<code>?mode=arena</code>):</strong> Display a compact lower sponsor ticker during active jams, and automatically trigger a fullscreen sponsor slide rotation whenever <code>bout_clocks</code> enters Intermission or Timeout—clearing instantaneously on <code>StartJam</code>.</li>
-        <li><strong>OBS Overlay (<code>?mode=overlay&amp;sponsors=1</code>) &amp; Tournament Hub (<code>/t/:code</code>):</strong> Support an optional corner/lower-third sponsor bug in OBS and a presenting tournament sponsor header above the multi-track grid.</li>
+        <li><strong>OBS Overlay (<code>?mode=overlay&amp;sponsors=1</code>):</strong> Support an optional corner/lower-third sponsor bug in OBS.</li>
         <li><strong>Hard NSO Ad-Free Invariant:</strong> Never render sponsor banners, slides, or trackers on any <code>/b/:code/nso/*</code> console. If using the optional <code>cmd/local</code> offline binary, serve cached sponsor assets directly from local disk alongside the SPA.</li>
       </ul>
     </div>
@@ -1014,7 +1006,7 @@ type Broadcaster interface {
       </p>
       <ul class="clean-list">
         <li><strong>Throw-away TDD unit tests ("cattle"):</strong> Use ephemeral unit tests locally to drive implementation, then delete or exclude them before committing (e.g., <code>*_local_test.go</code> / <code>*.local.test.js</code> in <code>.gitignore</code>). Never commit brittle tests coupled to internal helpers.</li>
-        <li><strong>Curated contract tests ("pets") &amp; chained Playwright vignettes:</strong> Commit and maintain story-level contract tests covering every invariant—clock transitions, <code>clockUndo</code>, <code>lease_epoch</code> fencing, HNSO named-role approval, DSQL concurrency, and StatsBook <code>.xlsx</code> parity. Author end-to-end UI tests in <code>tests/vignettes/</code> as <strong>chained strings of user stories</strong> (e.g., <em>Bout Setup → HNSO QR Join → Named-Role Lock → Live Jam, Scoring &amp; Penalty Box → Intermission Sponsor Slides → Final StatsBook Export</em>) so each vignette executes as a continuous multi-device contract test while generating a complete step-by-step visual walkthrough across mobile, arena, and OBS viewports.</li>
+        <li><strong>Curated contract tests ("pets") &amp; chained Playwright vignettes:</strong> Commit and maintain story-level contract tests covering every invariant—clock transitions, <code>clockUndo</code>, <code>lease_epoch</code> fencing, HNSO named-role approval, DSQL concurrency, and StatsBook <code>.xlsx</code> parity. Author end-to-end UI tests in <code>tests/vignettes/</code> as <strong>chained strings of user stories</strong> (e.g., <em>Bout Setup → NSO QR Ask → HNSO Approve-and-Lock → Live Jam, Scoring &amp; Penalty Box → Intermission Sponsor Slides → Final StatsBook Export</em>) so each vignette executes as a continuous multi-device contract test while generating a complete step-by-step visual walkthrough across mobile, arena, and OBS viewports.</li>
         <li><strong>Comment only non-obvious decisions:</strong> Explain <em>why</em> (e.g., <code>SQLSTATE 40001</code> retry bounds, <code>performance.now()</code> worker math, physical vs. logical CSS for Home/Away sides), never <em>what</em> the code does.</li>
         <li><strong>Lockstep contracts &amp; zero drive-by edits:</strong> Keep DSQL DDL, API payloads, AppSync deltas, and contract fixtures in sync per commit; never add unrequested dependencies or refactor outside the active milestone.</li>
       </ul>
@@ -1144,7 +1136,7 @@ mise-tasks/
           </tr>
           <tr>
             <td>3. Preact SPA &amp; NSO UI</td>
-            <td><code>web/src/workers/masterClock.worker.js</code>, <code>web/src/pages/{Bout,TournamentHub,NsoJoin,HnsoConsole,NsoRole}.jsx</code></td>
+            <td><code>web/src/workers/masterClock.worker.js</code>, <code>web/src/pages/{Bout,NsoJoin,HnsoConsole,NsoRole}.jsx</code></td>
             <td>Modern Web Guidance <code>legacy-scan</code> reports 0 legacy pattern violations; <code>mise run web:vignettes</code> passes multi-device Playwright story vignettes (0 ms SBO tap, Standby SBO lock, HNSO approve-and-lock, sponsor takeover) and generates visual walkthroughs across 375 px, 768 px, 1920 px, and OBS transparent viewports</td>
           </tr>
           <tr>
