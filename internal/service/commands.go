@@ -6,8 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"slices"
 	"strconv"
+	"time"
 
 	"jamline/internal/engine"
 	"jamline/internal/store"
@@ -19,7 +20,8 @@ var (
 	ErrUnknownCommand         = errors.New("unknown command type")
 	ErrIdempotencyKeyRequired = errors.New("idempotency key is required and must be at most 200 characters")
 	ErrIdempotencyKeyReused   = errors.New("idempotency key was already used for a different command")
-	ErrInvalidCommand         = errors.New("command arguments are invalid")
+	ErrInvalidCommand         = errors.New("command arguments are missing or invalid")
+	ErrClockSkew              = errors.New("at_ms is too far from server time; resync with GET /api/time")
 )
 
 // RejectedError carries an engine rule rejection; nothing is committed or published.
@@ -35,43 +37,119 @@ type TripPoints struct {
 	AfterStarPass  int `json:"after_star_pass"`
 }
 
-type Command struct {
-	Type        string     `json:"type"`
-	AtMs        int64      `json:"at_ms,omitempty"`
-	Team        string     `json:"team,omitempty"`
-	Period      int        `json:"period,omitempty"`
-	Jam         int        `json:"jam,omitempty"`
-	Trip        int        `json:"trip,omitempty"`
-	Value       bool       `json:"value,omitempty"`
-	Points      TripPoints `json:"points,omitzero"`
-	RemainingMs int64      `json:"remaining_ms,omitempty"`
-	SkaterID    string     `json:"skater_id,omitempty"`
-	Penalties   int        `json:"penalties,omitempty"`
-	BoxTripID   string     `json:"box_trip_id,omitempty"`
+type RosterSkater struct {
+	ID        string `json:"id"`
+	Number    string `json:"number"`
+	Name      string `json:"name,omitempty"`
+	Captain   bool   `json:"captain,omitempty"`
+	Alternate bool   `json:"alternate,omitempty"`
 }
 
-type domain int
+type Lineup struct {
+	Jammer   string   `json:"jammer"`
+	Pivot    string   `json:"pivot,omitempty"`
+	Blockers []string `json:"blockers,omitempty"`
+}
+
+// Value and RemainingMs are pointers so an omitted argument is refused instead of meaning false or 0:00; replay of
+// events stored before that change reads an absent value as the false or zero it was encoded from.
+type Command struct {
+	Type              string         `json:"type"`
+	AtMs              int64          `json:"at_ms,omitempty"`
+	Team              string         `json:"team,omitempty"`
+	Period            int            `json:"period,omitempty"`
+	Jam               int            `json:"jam,omitempty"`
+	Trip              int            `json:"trip,omitempty"`
+	Value             *bool          `json:"value,omitempty"`
+	Points            TripPoints     `json:"points,omitzero"`
+	RemainingMs       *int64         `json:"remaining_ms,omitempty"`
+	SkaterID          string         `json:"skater_id,omitempty"`
+	Penalties         int            `json:"penalties,omitempty"`
+	BoxTripID         string         `json:"box_trip_id,omitempty"`
+	RequesterSkaterID string         `json:"requester_skater_id,omitempty"`
+	Code              string         `json:"code,omitempty"`
+	CaptainServed     bool           `json:"captain_served,omitempty"`
+	Reason            string         `json:"reason,omitempty"`
+	Roster            []RosterSkater `json:"roster,omitempty"`
+	Lineup            *Lineup        `json:"lineup,omitempty"`
+}
+
+type arg int
 
 const (
-	domainClock domain = iota + 1
-	domainScoring
-	domainBox
+	argValue arg = 1 << iota
+	argRemaining
+	argTeam
+	argJam
+	argBoxTrip
+	argSkater
 )
 
-func commandDomain(kind string) (domain, bool) {
-	switch kind {
-	case "start_jam", "end_jam", "end_period", "start_overtime", "start_additional_jam", "clock_undo",
-		"start_official_timeout", "start_team_timeout", "start_official_review", "use_official_review_as_timeout",
-		"set_official_review_retained", "end_timeout", "set_period_clock", "set_next_jam_clock", "set_injury_continuation_upcoming":
-		return domainClock, true
-	case "set_lead", "set_lost", "advance_trip", "record_star_pass", "clear_star_pass", "remove_scoring_trip",
-		"set_trip_score", "correct_trip_score", "set_calloff", "set_injury", "set_scoresheet_injury":
-		return domainScoring, true
-	case "start_box_trip", "add_box_trip_penalty", "remove_box_trip_penalty", "set_box_trip_timing_stopped", "end_box_trip":
-		return domainBox, true
-	}
-	return 0, false
+type permission struct {
+	roles []string
+	// clientTime honors the officiating device's calibrated at_ms, within MaxClockSkew, for taps whose instant is the record.
+	clientTime bool
+	args       arg
 }
+
+var (
+	clockRoles   = []string{RoleSBO}
+	timerRoles   = []string{RoleSBO, RoleJT}
+	rulingRoles  = []string{RoleSBO, RoleHNSO}
+	stopperRoles = []string{RoleSBO, RoleJT, RoleHNSO}
+	scorerRoles  = []string{RoleSK1, RoleSK2}
+	trackerRoles = []string{RolePLT1, RolePLT2}
+	boxRoles     = []string{RolePBT}
+)
+
+// Roles follow WFTDA 5.1/5.1.2: the Jam Timer runs jams and timeouts, Head Referee rulings arrive through the SBO or Head NSO,
+// Scorekeepers own their team's scoresheet, Penalty Lineup Trackers own their team's lineups and penalties, and the Penalty Box Timer owns the box.
+var permissions = map[string]permission{
+	"start_jam":                        {roles: timerRoles, clientTime: true},
+	"end_jam":                          {roles: timerRoles, clientTime: true},
+	"end_period":                       {roles: clockRoles, clientTime: true},
+	"start_overtime":                   {roles: rulingRoles, clientTime: true},
+	"start_additional_jam":             {roles: rulingRoles, clientTime: true},
+	"clock_undo":                       {roles: clockRoles, clientTime: true},
+	"start_official_timeout":           {roles: timerRoles, clientTime: true},
+	"start_team_timeout":               {roles: timerRoles, clientTime: true, args: argTeam},
+	"start_official_review":            {roles: timerRoles, clientTime: true, args: argTeam},
+	"use_official_review_as_timeout":   {roles: timerRoles, clientTime: true, args: argTeam},
+	"set_official_review_retained":     {roles: rulingRoles, clientTime: true, args: argTeam | argValue},
+	"end_timeout":                      {roles: timerRoles, clientTime: true},
+	"set_period_clock":                 {roles: clockRoles, clientTime: true, args: argRemaining},
+	"set_next_jam_clock":               {roles: clockRoles, clientTime: true, args: argRemaining},
+	"set_injury_continuation_upcoming": {roles: rulingRoles, clientTime: true, args: argValue},
+	"set_injury":                       {roles: stopperRoles, args: argTeam | argJam | argValue},
+
+	"set_lead":              {roles: scorerRoles, args: argTeam | argJam | argValue},
+	"set_lost":              {roles: scorerRoles, args: argTeam | argJam | argValue},
+	"advance_trip":          {roles: scorerRoles, args: argTeam | argJam},
+	"record_star_pass":      {roles: scorerRoles, args: argTeam | argJam},
+	"clear_star_pass":       {roles: scorerRoles, args: argTeam | argJam},
+	"remove_scoring_trip":   {roles: scorerRoles, args: argTeam | argJam},
+	"set_trip_score":        {roles: scorerRoles, args: argTeam | argJam},
+	"correct_trip_score":    {roles: scorerRoles, args: argTeam | argJam},
+	"set_calloff":           {roles: scorerRoles, args: argTeam | argJam | argValue},
+	"set_scoresheet_injury": {roles: scorerRoles, args: argTeam | argJam | argValue},
+
+	"set_jam_lineup":          {roles: trackerRoles, args: argTeam | argJam},
+	"record_penalty":          {roles: append(slices.Clone(trackerRoles), RoleHNSO), args: argTeam | argJam | argSkater},
+	"record_skater_injury":    {roles: append(slices.Clone(trackerRoles), RoleSBO, RoleHNSO), args: argTeam | argJam | argSkater | argValue},
+	"set_team_roster":         {roles: []string{RoleHNSO}, args: argTeam},
+	"remove_skater_from_play": {roles: []string{RoleHNSO}, args: argTeam | argSkater},
+
+	"start_box_trip":              {roles: boxRoles, args: argTeam},
+	"add_box_trip_penalty":        {roles: boxRoles, args: argBoxTrip},
+	"remove_box_trip_penalty":     {roles: boxRoles, args: argBoxTrip},
+	"set_box_trip_timing_stopped": {roles: boxRoles, args: argBoxTrip | argValue},
+	"set_box_trip_standing":       {roles: boxRoles, args: argBoxTrip | argValue},
+	"substitute_box_trip":         {roles: boxRoles, args: argBoxTrip | argSkater},
+	"end_box_trip":                {roles: boxRoles, args: argBoxTrip},
+}
+
+// Team-bound roles are pinned to one side so two scorekeepers or trackers can never write each other's sheet.
+var pinnedTeam = map[string]string{RoleSK1: "home", RoleSK2: "away", RolePLT1: "home", RolePLT2: "away"}
 
 func teamID(side engine.TeamSide) string {
 	if side == engine.Away {
@@ -90,82 +168,107 @@ func parseTeam(id string) (engine.TeamSide, bool) {
 	return 0, false
 }
 
-// authorize maps each write domain to the one role that owns it, so concurrent NSOs write disjoint rows: SK1/SK2 are pinned to their team.
-func authorize(role string, d domain, cmd *Command) error {
-	switch d {
-	case domainClock:
-		if role != RoleSBO {
-			return ErrRoleNotPermitted
-		}
-	case domainScoring:
-		team := map[string]string{RoleSK1: "home", RoleSK2: "away"}[role]
-		if team == "" || (cmd.Team != "" && cmd.Team != team) {
-			return ErrRoleNotPermitted
-		}
-		cmd.Team = team
-	case domainBox:
-		if role != RolePBT {
-			return ErrRoleNotPermitted
+const maxIDLen = 64
+
+func validArgs(p permission, cmd *Command) bool {
+	if p.args&argValue != 0 && cmd.Value == nil || p.args&argRemaining != 0 && cmd.RemainingMs == nil {
+		return false
+	}
+	if p.args&argJam != 0 && (cmd.Period <= 0 || cmd.Jam <= 0) {
+		return false
+	}
+	if p.args&argBoxTrip != 0 {
+		if n, err := strconv.Atoi(cmd.BoxTripID); err != nil || n <= 0 {
+			return false
 		}
 	}
-	return nil
+	if p.args&argSkater != 0 && cmd.SkaterID == "" {
+		return false
+	}
+	if cmd.AtMs < 0 || cmd.Trip < 0 || cmd.Penalties < 0 || len(cmd.SkaterID) > maxIDLen || len(cmd.RequesterSkaterID) > maxIDLen ||
+		len(cmd.Code) > 8 || len(cmd.Reason) > 32 || len(cmd.Roster) > 64 {
+		return false
+	}
+	if cmd.Lineup != nil && (len(cmd.Lineup.Blockers) > 4 || len(cmd.Lineup.Jammer) > maxIDLen || len(cmd.Lineup.Pivot) > maxIDLen) {
+		return false
+	}
+	return true
 }
 
-type Score struct {
-	Home int `json:"home"`
-	Away int `json:"away"`
-}
-
-type Snapshot struct {
-	Phase           engine.GamePhase   `json:"phase"`
-	Period          int                `json:"period"`
-	Jam             int                `json:"jam"`
-	PeriodClock     engine.ClockAnchor `json:"period_clock"`
-	JamClock        engine.ClockAnchor `json:"jam_clock"`
-	LineupClock     engine.ClockAnchor `json:"lineup_clock"`
-	TimeoutClock    engine.ClockAnchor `json:"timeout_clock"`
-	TimeoutKind     engine.TimeoutKind `json:"timeout_kind"`
-	TimeoutTeam     string             `json:"timeout_team,omitempty"`
-	InOvertime      bool               `json:"in_overtime"`
-	InSuddenScoring bool               `json:"in_sudden_scoring"`
-	Score           Score              `json:"score"`
+// authorize resolves the command's permission for the caller's role and pins team-bound roles to their side.
+func authorize(role string, cmd *Command) (permission, error) {
+	p, ok := permissions[cmd.Type]
+	if !ok {
+		return permission{}, ErrUnknownCommand
+	}
+	if !slices.Contains(p.roles, role) {
+		return permission{}, ErrRoleNotPermitted
+	}
+	if team, pinned := pinnedTeam[role]; pinned {
+		if cmd.Team != "" && cmd.Team != team {
+			return permission{}, ErrRoleNotPermitted
+		}
+		cmd.Team = team
+	}
+	if p.args&argTeam != 0 {
+		if _, ok := parseTeam(cmd.Team); !ok {
+			return permission{}, ErrInvalidCommand
+		}
+	}
+	if !validArgs(p, cmd) {
+		return permission{}, ErrInvalidCommand
+	}
+	return p, nil
 }
 
 type CommandResult struct {
-	BoutID    string   `json:"bout_id"`
-	Seq       int64    `json:"seq"`
-	Type      string   `json:"type"`
-	ActorRole string   `json:"actor_role"`
+	BoutID string `json:"bout_id"`
+	Seq    int64  `json:"seq"`
+	Type   string `json:"type"`
+	// ActorRole is NSO-internal; public fan-out and spectator reads omit it.
+	ActorRole string   `json:"actor_role,omitempty"`
 	AtMs      int64    `json:"at_ms"`
 	BoxTripID string   `json:"box_trip_id,omitempty"`
+	PenaltyID string   `json:"penalty_id,omitempty"`
 	State     Snapshot `json:"state"`
 	Replayed  bool     `json:"-"`
 }
 
-// ApplyCommand verifies the scoped token, then in one transaction: serializes on the bout row, honors Idempotency-Key,
-// fences on the locked role row's device_id + lease_epoch, replays the event log through the engine, applies the command,
-// and appends one event. Exactly one fan-out publish follows a fresh commit; a replayed key publishes nothing.
+func (r CommandResult) public() CommandResult {
+	r.ActorRole = ""
+	return r
+}
+
+// ApplyCommand verifies the scoped token, then in one transaction: serializes on the bout row, fences on the locked role
+// row's device_id + lease_epoch, honors the role-scoped Idempotency-Key, resumes the engine from its latest checkpoint,
+// applies the command at a bounded, monotonic timestamp, appends one event, and reconciles every projection the command
+// touched. Exactly one fan-out publish follows a fresh commit; a replayed key publishes nothing.
 func (s *Service) ApplyCommand(ctx context.Context, token, boutID, idempotencyKey string, cmd Command) (CommandResult, error) {
-	claims, err := s.tokens.verify(token, s.now())
+	claims, err := s.tokens.verify(token, s.now(), s.maxSkew)
 	if err != nil || claims.BoutID != boutID {
 		return CommandResult{}, ErrInvalidToken
 	}
 	if idempotencyKey == "" || len(idempotencyKey) > 200 {
 		return CommandResult{}, ErrIdempotencyKeyRequired
 	}
-	d, ok := commandDomain(cmd.Type)
-	if !ok {
-		return CommandResult{}, ErrUnknownCommand
+	perm, err := authorize(claims.Role, &cmd)
+	if err != nil {
+		return CommandResult{}, err
+	}
+	if !perm.clientTime {
+		cmd.AtMs = 0
+	}
+	if cmd.AtMs > 0 {
+		if skew := time.Duration(cmd.AtMs-s.now().UnixMilli()) * time.Millisecond; skew > s.maxSkew || -skew > s.maxSkew {
+			return CommandResult{}, ErrClockSkew
+		}
 	}
 	raw, err := json.Marshal(cmd)
 	if err != nil {
 		return CommandResult{}, err
 	}
-	sum := sha256.Sum256(raw)
+	sum := sha256.Sum256(append([]byte(claims.Role+"\x00"), raw...))
 	requestHash := hex.EncodeToString(sum[:])
-	if err := authorize(claims.Role, d, &cmd); err != nil {
-		return CommandResult{}, err
-	}
 
 	var result CommandResult
 	err = s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
@@ -182,18 +285,7 @@ func (s *Service) ApplyCommand(ctx context.Context, token, boutID, idempotencyKe
 		if bout.Status == store.BoutFinal {
 			return ErrBoutFinal
 		}
-		if rec, found, err := tx.Idempotency(ctx, boutID, idempotencyKey); err != nil {
-			return err
-		} else if found {
-			if rec.RequestHash != requestHash {
-				return ErrIdempotencyKeyReused
-			}
-			if err := json.Unmarshal([]byte(rec.ResponseJSON), &result); err != nil {
-				return err
-			}
-			result.Replayed = true
-			return nil
-		}
+		// The lease check precedes the idempotency lookup so a fenced device cannot read back cached responses.
 		// FOR UPDATE puts the lease row in this transaction's conflict set, so an approval that bumps lease_epoch
 		// concurrently forces a retry that then sees the new epoch and rejects this device.
 		lock, err := tx.RoleLockForUpdate(ctx, boutID, claims.Role, claims.DeviceID)
@@ -206,239 +298,228 @@ func (s *Service) ApplyCommand(ctx context.Context, token, boutID, idempotencyKe
 		if lock.Status != store.RoleLocked || lock.LeaseEpoch != claims.LeaseEpoch {
 			return ErrStaleLease
 		}
+		now := s.now()
+		if rec, found, err := tx.Idempotency(ctx, boutID, claims.Role, idempotencyKey); err != nil {
+			return err
+		} else if found && now.Before(rec.ExpiresAt) {
+			if rec.RequestHash != requestHash {
+				return ErrIdempotencyKeyReused
+			}
+			if err := json.Unmarshal([]byte(rec.ResponseJSON), &result); err != nil {
+				return err
+			}
+			result.Replayed = true
+			return nil
+		}
 
-		game, events, err := replayBout(ctx, tx, bout, nil)
+		r, err := replayBout(ctx, tx, bout, nil)
 		if err != nil {
 			return err
 		}
-
-		nowMs := s.now().UnixMilli()
-		if d != domainClock || cmd.AtMs <= 0 {
-			cmd.AtMs = nowMs
+		var before projection
+		if r.lastSeq > 0 {
+			before = project(r.game, r.lastAtMs)
 		}
-		boxTrip, err := applyToGame(game, cmd)
+		applied := cmd
+		if applied.AtMs == 0 {
+			applied.AtMs = now.UnixMilli()
+		}
+		// Commit order is the record: a tap stamped before the last accepted transition lands at that transition instead of
+		// being refused, so a slow or slightly skewed station can never wedge the bout.
+		applied.AtMs = max(applied.AtMs, r.game.LastCommandMs())
+		ids, err := applyToGame(r.game, applied)
 		if err != nil {
 			return &RejectedError{Err: err}
 		}
-		seq := int64(len(events)) + 1
-		if len(events) > 0 {
-			seq = events[len(events)-1].Seq + 1
-		}
-		payload, err := json.Marshal(cmd)
+		seq := r.lastSeq + 1
+		payload, err := json.Marshal(applied)
 		if err != nil {
 			return err
 		}
 		if err := tx.InsertEvent(ctx, store.Event{
-			BoutID: boutID, Seq: seq, ActorName: claims.OfficialName, ActorRole: claims.Role, EventType: cmd.Type, PayloadJSON: string(payload),
+			BoutID: boutID, Seq: seq, ActorName: claims.OfficialName, ActorRole: claims.Role, EventType: applied.Type, PayloadJSON: string(payload),
 		}); err != nil {
 			return err
 		}
-		if err := project(ctx, tx, boutID, bout.Status, d, game, cmd); err != nil {
+		after := project(r.game, applied.AtMs)
+		if err := writeProjection(ctx, tx, boutID, before, after); err != nil {
 			return err
 		}
-
-		result = commandResult(boutID, seq, claims.Role, cmd, boxTrip, game)
+		if err := updateSummary(ctx, tx, bout, r.game); err != nil {
+			return err
+		}
+		if seq%snapshotEvery == 0 {
+			if err := saveSnapshot(ctx, tx, boutID, seq, r.game, after); err != nil {
+				return err
+			}
+		}
+		result = commandResult(boutID, seq, claims.Role, applied, ids, r.game)
 		response, err := json.Marshal(result)
 		if err != nil {
 			return err
 		}
-		return tx.InsertIdempotency(ctx, boutID, store.IdempotencyRecord{
-			Key: idempotencyKey, RequestHash: requestHash, Seq: seq, ResponseJSON: string(response),
+		return tx.UpsertIdempotency(ctx, boutID, store.IdempotencyRecord{
+			ActorRole: claims.Role, Key: idempotencyKey, RequestHash: requestHash, Seq: seq, ResponseJSON: string(response),
+			ExpiresAt: now.Add(idempotencyTTL),
 		})
 	})
 	if err != nil {
 		return CommandResult{}, err
 	}
 	if !result.Replayed {
-		s.publish(ctx, boutChannel(boutID, "public"), result)
+		s.publish(ctx, boutChannel(boutID, "public"), result.public())
 	}
 	return result, nil
 }
 
-// replayBout rebuilds the engine from the bout's ruleset and event log; visit sees the game right after each event applies.
-func replayBout(ctx context.Context, tx store.Tx, bout store.Bout, visit func(store.Event, Command, engine.BoxTripID, *engine.Game)) (*engine.Game, []store.Event, error) {
-	var rules engine.Ruleset
-	if err := json.Unmarshal([]byte(bout.RulesetJSON), &rules); err != nil {
-		return nil, nil, err
+func updateSummary(ctx context.Context, tx store.Tx, bout store.Bout, game *engine.Game) error {
+	st := game.State()
+	status := bout.Status
+	if status == store.BoutScheduled && st.Phase != engine.PhaseScheduled {
+		status = store.BoutLive
 	}
-	game, err := engine.NewGame(rules)
-	if err != nil {
-		return nil, nil, err
-	}
-	events, err := tx.Events(ctx, bout.ID)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, e := range events {
-		var past Command
-		if err := json.Unmarshal([]byte(e.PayloadJSON), &past); err != nil {
-			return nil, nil, fmt.Errorf("decode event %d: %w", e.Seq, err)
-		}
-		boxTrip, err := applyToGame(game, past)
-		if err != nil {
-			return nil, nil, fmt.Errorf("replay event %d: %w", e.Seq, err)
-		}
-		if visit != nil {
-			visit(e, past, boxTrip, game)
-		}
-	}
-	return game, events, nil
+	return tx.UpdateBoutSummary(ctx, bout.ID, store.BoutSummary{
+		Status: status, CurrentPeriod: st.Period, CurrentJam: st.Jam, InJam: st.Phase == engine.PhaseJam,
+		InOvertime: st.InOvertime, InSuddenScore: st.InSuddenScoring,
+	})
 }
 
-func commandResult(boutID string, seq int64, role string, cmd Command, boxTrip engine.BoxTripID, game *engine.Game) CommandResult {
-	result := CommandResult{BoutID: boutID, Seq: seq, Type: cmd.Type, ActorRole: role, AtMs: cmd.AtMs, State: snapshot(game)}
-	if boxTrip != 0 {
-		result.BoxTripID = strconv.Itoa(int(boxTrip))
+func commandResult(boutID string, seq int64, role string, cmd Command, ids createdIDs, game *engine.Game) CommandResult {
+	result := CommandResult{BoutID: boutID, Seq: seq, Type: cmd.Type, ActorRole: role, AtMs: cmd.AtMs, State: snapshot(game, cmd.AtMs)}
+	if ids.boxTrip != 0 {
+		result.BoxTripID = strconv.Itoa(int(ids.boxTrip))
+	}
+	if ids.penalty != 0 {
+		result.PenaltyID = strconv.Itoa(int(ids.penalty))
 	}
 	return result
 }
 
-func snapshot(game *engine.Game) Snapshot {
-	st := game.State()
-	score := game.Score()
-	snap := Snapshot{
-		Phase: st.Phase, Period: st.Period, Jam: st.Jam,
-		PeriodClock: st.PeriodClock, JamClock: st.JamClock, LineupClock: st.LineupClock, TimeoutClock: st.TimeoutClock,
-		TimeoutKind: st.TimeoutKind, InOvertime: st.InOvertime, InSuddenScoring: st.InSuddenScoring,
-		Score: Score{Home: score.Home, Away: score.Away},
-	}
-	if st.TimeoutTeam != 0 {
-		snap.TimeoutTeam = teamID(st.TimeoutTeam)
-	}
-	return snap
+type createdIDs struct {
+	boxTrip engine.BoxTripID
+	penalty engine.PenaltyID
 }
 
-// project writes only the rows owned by the command's write domain, keeping SBO, SK1, SK2, and PBT on disjoint keys.
-func project(ctx context.Context, tx store.Tx, boutID, status string, d domain, game *engine.Game, cmd Command) error {
-	st := game.State()
-	if status == store.BoutScheduled && st.Phase != engine.PhaseScheduled {
-		status = store.BoutLive
+func boolArg(v *bool) bool { return v != nil && *v }
+
+func int64Arg(v *int64) int64 {
+	if v == nil {
+		return 0
 	}
-	if err := tx.UpdateBoutSummary(ctx, boutID, store.BoutSummary{
-		Status: status, CurrentPeriod: st.Period, CurrentJam: st.Jam, InJam: st.Phase == engine.PhaseJam,
-		InOvertime: st.InOvertime, InSuddenScore: st.InSuddenScoring,
-	}); err != nil {
-		return err
-	}
-	switch d {
-	case domainClock:
-		clock := func(kind string, c engine.ClockAnchor) store.Clock {
-			return store.Clock{Type: kind, Running: c.Running, BaseMs: c.BaseMs, StartedAtServerMs: c.StartedAtServerMs, MaxMs: c.MaxMs, CountDown: c.CountDown}
-		}
-		return tx.UpsertClocks(ctx, boutID, []store.Clock{
-			clock("period", st.PeriodClock), clock("jam", st.JamClock), clock("lineup", st.LineupClock), clock("timeout", st.TimeoutClock),
-		})
-	case domainScoring:
-		side, _ := parseTeam(cmd.Team)
-		score, ok := game.TeamJamScore(engine.JamID{Period: cmd.Period, Number: cmd.Jam}, side)
-		if !ok {
-			return nil
-		}
-		trips := make([]store.ScoringTrip, len(score.Trips))
-		for i, t := range score.Trips {
-			trips[i] = store.ScoringTrip{TripNo: i + 1, Points: t.BeforeStarPass + t.AfterStarPass, AfterSP: score.StarPassTrip > 0 && i+1 >= score.StarPassTrip}
-		}
-		return tx.ReplaceScoringTrips(ctx, boutID, cmd.Period, cmd.Jam, cmd.Team, trips)
-	case domainBox:
-		for _, trip := range game.BoxTrips(cmd.AtMs) {
-			if err := tx.UpsertBoxTrip(ctx, boutID, store.BoxTrip{
-				ID: strconv.Itoa(int(trip.ID)), TeamID: teamID(trip.Team), SkaterID: trip.SkaterID, IsCurrent: !trip.Ended,
-				ClockRunning: trip.Served.Running && !trip.TimingStopped, BaseMs: trip.DurationMs - trip.Served.BaseMs,
-				StartedAtServerMs: trip.Served.StartedAtServerMs,
-			}); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return *v
 }
 
-func applyToGame(g *engine.Game, cmd Command) (engine.BoxTripID, error) {
+func applyToGame(g *engine.Game, cmd Command) (createdIDs, error) {
 	at := cmd.AtMs
 	jam := engine.JamID{Period: cmd.Period, Number: cmd.Jam}
-	team, hasTeam := parseTeam(cmd.Team)
+	team, _ := parseTeam(cmd.Team)
+	value := boolArg(cmd.Value)
 	points := engine.TripScore{BeforeStarPass: cmd.Points.BeforeStarPass, AfterStarPass: cmd.Points.AfterStarPass}
+	boxTrip := func() engine.BoxTripID {
+		n, _ := strconv.Atoi(cmd.BoxTripID)
+		return engine.BoxTripID(n)
+	}
+	var ids createdIDs
+	var err error
 
 	switch cmd.Type {
 	case "start_jam":
-		return 0, g.StartJam(at)
+		err = g.StartJam(at)
 	case "end_jam":
-		return 0, g.EndJam(at)
+		err = g.EndJam(at)
 	case "end_period":
-		return 0, g.EndPeriod(at)
+		err = g.EndPeriod(at)
 	case "start_overtime":
-		return 0, g.StartOvertime(at)
+		err = g.StartOvertime(at)
 	case "start_additional_jam":
-		return 0, g.StartAdditionalJam(at)
+		err = g.StartAdditionalJam(at)
 	case "clock_undo":
-		return 0, g.ClockUndo(at)
+		err = g.ClockUndo(at)
 	case "start_official_timeout":
-		return 0, g.StartOfficialTimeout(at)
+		err = g.StartOfficialTimeout(at)
 	case "end_timeout":
-		return 0, g.EndTimeout(at)
+		err = g.EndTimeout(at)
 	case "set_period_clock":
-		return 0, g.SetPeriodClock(at, cmd.RemainingMs)
+		err = g.SetPeriodClock(at, int64Arg(cmd.RemainingMs))
 	case "set_next_jam_clock":
-		return 0, g.SetNextJamClock(at, cmd.RemainingMs)
+		err = g.SetNextJamClock(at, int64Arg(cmd.RemainingMs))
 	case "set_injury_continuation_upcoming":
-		return 0, g.SetInjuryContinuationUpcoming(at, cmd.Value)
-	case "add_box_trip_penalty", "remove_box_trip_penalty", "set_box_trip_timing_stopped", "end_box_trip":
-		return applyToBoxTrip(g, cmd)
-	}
-	if !hasTeam {
-		return 0, ErrInvalidCommand
-	}
-	switch cmd.Type {
+		err = g.SetInjuryContinuationUpcoming(at, value)
 	case "start_team_timeout":
-		return 0, g.StartTeamTimeout(at, team)
+		if cmd.RequesterSkaterID != "" {
+			err = g.StartTeamTimeoutFor(at, team, cmd.RequesterSkaterID)
+		} else {
+			err = g.StartTeamTimeout(at, team)
+		}
 	case "start_official_review":
-		return 0, g.StartOfficialReview(at, team)
+		if cmd.RequesterSkaterID != "" {
+			err = g.StartOfficialReviewFor(at, team, cmd.RequesterSkaterID)
+		} else {
+			err = g.StartOfficialReview(at, team)
+		}
 	case "use_official_review_as_timeout":
-		return 0, g.UseOfficialReviewAsTimeout(at, team)
+		if cmd.RequesterSkaterID != "" {
+			err = g.UseOfficialReviewAsTimeoutFor(at, team, cmd.RequesterSkaterID)
+		} else {
+			err = g.UseOfficialReviewAsTimeout(at, team)
+		}
 	case "set_official_review_retained":
-		return 0, g.SetOfficialReviewRetained(at, team, cmd.Value)
+		err = g.SetOfficialReviewRetained(at, team, value)
 	case "set_lead":
-		return 0, g.SetLead(jam, team, cmd.Value)
+		err = g.SetLead(jam, team, value)
 	case "set_lost":
-		return 0, g.SetLost(jam, team, cmd.Value)
+		err = g.SetLost(jam, team, value)
 	case "advance_trip":
-		return 0, g.AdvanceTrip(jam, team, cmd.Trip)
+		err = g.AdvanceTrip(jam, team, cmd.Trip)
 	case "record_star_pass":
-		return 0, g.RecordStarPass(jam, team, cmd.Trip)
+		err = g.RecordStarPass(jam, team, cmd.Trip)
 	case "clear_star_pass":
-		return 0, g.ClearStarPass(jam, team)
+		err = g.ClearStarPass(jam, team)
 	case "remove_scoring_trip":
-		return 0, g.RemoveScoringTrip(jam, team, cmd.Trip)
+		err = g.RemoveScoringTrip(jam, team, cmd.Trip)
 	case "set_trip_score":
-		return 0, g.SetTripScore(jam, team, cmd.Trip, points)
+		err = g.SetTripScore(jam, team, cmd.Trip, points)
 	case "correct_trip_score":
-		return 0, g.CorrectTripScore(at, jam, team, cmd.Trip, points)
+		err = g.CorrectTripScore(at, jam, team, cmd.Trip, points)
 	case "set_calloff":
-		return 0, g.SetCalloff(at, jam, team, cmd.Value)
+		err = g.SetCalloff(at, jam, team, value)
 	case "set_injury":
-		return 0, g.SetInjury(at, jam, team, cmd.Value)
+		err = g.SetInjury(at, jam, team, value)
 	case "set_scoresheet_injury":
-		return 0, g.SetScoresheetInjury(at, jam, team, cmd.Value)
+		err = g.SetScoresheetInjury(at, jam, team, value)
+	case "set_team_roster":
+		roster := make([]engine.Skater, len(cmd.Roster))
+		for i, sk := range cmd.Roster {
+			roster[i] = engine.Skater{ID: sk.ID, Number: sk.Number, Name: sk.Name, Captain: sk.Captain, Alternate: sk.Alternate}
+		}
+		err = g.SetTeamRoster(team, roster)
+	case "set_jam_lineup":
+		if cmd.Lineup == nil {
+			return ids, ErrInvalidCommand
+		}
+		err = g.SetJamLineup(jam, team, cmd.Lineup.Jammer, cmd.Lineup.Pivot, cmd.Lineup.Blockers)
+	case "record_penalty":
+		ids.penalty, err = g.RecordPenalty(at, team, cmd.SkaterID, cmd.Code, jam, cmd.CaptainServed)
+	case "record_skater_injury":
+		err = g.RecordSkaterInjury(at, jam, team, cmd.SkaterID, value)
+	case "remove_skater_from_play":
+		err = g.RemoveSkaterFromPlay(at, team, cmd.SkaterID, cmd.Reason)
 	case "start_box_trip":
-		return g.StartBoxTrip(at, team, cmd.SkaterID, cmd.Penalties)
-	}
-	return 0, ErrUnknownCommand
-}
-
-func applyToBoxTrip(g *engine.Game, cmd Command) (engine.BoxTripID, error) {
-	n, err := strconv.Atoi(cmd.BoxTripID)
-	if err != nil || n <= 0 {
-		return 0, ErrInvalidCommand
-	}
-	id := engine.BoxTripID(n)
-	switch cmd.Type {
+		ids.boxTrip, err = g.StartBoxTrip(at, team, cmd.SkaterID, cmd.Penalties)
 	case "add_box_trip_penalty":
-		return id, g.AddBoxTripPenalty(cmd.AtMs, id)
+		ids.boxTrip, err = boxTrip(), g.AddBoxTripPenalty(at, boxTrip())
 	case "remove_box_trip_penalty":
-		return id, g.RemoveBoxTripPenalty(cmd.AtMs, id)
+		ids.boxTrip, err = boxTrip(), g.RemoveBoxTripPenalty(at, boxTrip())
 	case "set_box_trip_timing_stopped":
-		return id, g.SetBoxTripTimingStopped(cmd.AtMs, id, cmd.Value)
+		ids.boxTrip, err = boxTrip(), g.SetBoxTripTimingStopped(at, boxTrip(), value)
+	case "set_box_trip_standing":
+		ids.boxTrip, err = boxTrip(), g.SetBoxTripStanding(at, boxTrip(), value)
+	case "substitute_box_trip":
+		ids.boxTrip, err = boxTrip(), g.SubstituteBoxTrip(at, boxTrip(), cmd.SkaterID)
+	case "end_box_trip":
+		ids.boxTrip, err = boxTrip(), g.EndBoxTrip(at, boxTrip())
 	default:
-		return id, g.EndBoxTrip(cmd.AtMs, id)
+		return ids, ErrUnknownCommand
 	}
+	return ids, err
 }

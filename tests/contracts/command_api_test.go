@@ -60,8 +60,8 @@ func TestEachNSORoleWritesOnlyItsOwnDomain(t *testing.T) {
 		cmd   service.Command
 	}{
 		{"SK1 ending the jam", sk1, service.Command{Type: "end_jam"}},
-		{"SK1 scoring for Away", sk1, service.Command{Type: "set_lead", Team: "away", Period: jam.State.Period, Jam: jam.State.Jam, Value: true}},
-		{"PBT awarding lead", pbt, service.Command{Type: "set_lead", Period: jam.State.Period, Jam: jam.State.Jam, Value: true}},
+		{"SK1 scoring for Away", sk1, service.Command{Type: "set_lead", Team: "away", Period: jam.State.Period, Jam: jam.State.Jam, Value: yes}},
+		{"PBT awarding lead", pbt, service.Command{Type: "set_lead", Period: jam.State.Period, Jam: jam.State.Jam, Value: yes}},
 		{"SBO seating a skater", sbo, service.Command{Type: "start_box_trip", Team: "home", SkaterID: "12", Penalties: 1}},
 	}
 	for _, r := range refusals {
@@ -98,7 +98,7 @@ func TestCommittedCommandPublishesOneDeltaAndPersistsClockAnchors(t *testing.T) 
 	b := newBackend(t)
 	bout := b.newBout(t)
 	sbo := b.lockRole(t, bout, "sbo", "laptop-alex", "Alex")
-	const tapMs = 1_800_000_000_000
+	tapMs := time.Now().UnixMilli() - 2_000
 	result := b.command(t, sbo, bout, service.Command{Type: "start_jam", AtMs: tapMs})
 
 	deltas := b.pub.on("/bouts/" + bout + "/public")
@@ -124,7 +124,7 @@ func TestCommittedCommandPublishesOneDeltaAndPersistsClockAnchors(t *testing.T) 
 func TestServerTimeEndpointReturnsServerNow(t *testing.T) {
 	b := newBackend(t)
 	before := time.Now().UnixMilli()
-	resp, err := http.Get(b.api.URL + "/api/time")
+	resp, err := httpClient.Get(b.api.URL + "/api/time")
 	must(t, err)
 	defer resp.Body.Close()
 	var body struct {
@@ -133,5 +133,58 @@ func TestServerTimeEndpointReturnsServerNow(t *testing.T) {
 	must(t, json.NewDecoder(resp.Body).Decode(&body))
 	if resp.StatusCode != http.StatusOK || body.ServerNowMs < before || body.ServerNowMs > time.Now().UnixMilli() {
 		t.Fatalf("GET /api/time should return the server's current time in ms, got %d %+v", resp.StatusCode, body)
+	}
+}
+
+// Story: on a full crew the Jam Timer runs jams and timeouts, the SBO alone sets clocks, Head Referee rulings come through
+// the SBO or Head NSO, and each Penalty Lineup Tracker writes only its own team's penalties (WFTDA 5.1).
+func TestOfficiatingRolesFollowTheWFTDACrewMatrix(t *testing.T) {
+	b := newBackend(t)
+	bout := b.newBout(t)
+	jt := b.lockRole(t, bout, "jt", "phone-jt", "Jo")
+	sk1 := b.lockRole(t, bout, "sk1", "phone-sk1", "Ben")
+	plt1 := b.lockRole(t, bout, "plt1", "phone-plt1", "Pia")
+	hnso := b.lockRole(t, bout, "hnso", "laptop-hnso", "Hana")
+	jam := b.command(t, jt, bout, service.Command{Type: "start_jam"})
+	p, j := jam.State.Period, jam.State.Jam
+	path := "/api/bouts/" + bout + "/commands"
+	cases := []struct {
+		name   string
+		token  string
+		cmd    service.Command
+		status int
+	}{
+		{"JT setting the period clock", jt, service.Command{Type: "set_period_clock", RemainingMs: ptr(int64(60_000))}, http.StatusForbidden},
+		{"SK1 stopping the jam for injury", sk1, service.Command{Type: "set_injury", Team: "home", Period: p, Jam: j, Value: yes}, http.StatusForbidden},
+		{"PLT1 penalizing an Away skater", plt1, service.Command{Type: "record_penalty", Team: "away", Period: p, Jam: j, SkaterID: "9", Code: "B"}, http.StatusForbidden},
+		{"PLT1 seating a skater", plt1, service.Command{Type: "start_box_trip", Team: "home", SkaterID: "9", Penalties: 1}, http.StatusForbidden},
+		{"Head NSO calling overtime mid-jam", hnso, service.Command{Type: "start_overtime"}, http.StatusUnprocessableEntity},
+		{"JT stopping the jam for injury", jt, service.Command{Type: "set_injury", Team: "home", Period: p, Jam: j, Value: yes}, http.StatusOK},
+		{"JT calling a team timeout", jt, service.Command{Type: "start_team_timeout", Team: "away"}, http.StatusOK},
+	}
+	for _, c := range cases {
+		if resp, body := b.post(t, path, bearer(c.token), c.cmd); resp.StatusCode != c.status {
+			t.Fatalf("%s: want %d, got %d %v", c.name, c.status, resp.StatusCode, body)
+		}
+	}
+}
+
+// Story: a key from last weekend's bout comes around again after its 24-hour window; the nightly prune removes it and the
+// new command applies instead of being refused as a reuse.
+func TestExpiredIdempotencyKeysArePrunedAndReusable(t *testing.T) {
+	clock, b := pinnedClock(t)
+	bout := b.newBout(t)
+	sbo := b.lockRole(t, bout, "sbo", "laptop-alex", "Alex")
+	ctx := context.Background()
+	_, err := b.svc.ApplyCommand(ctx, sbo, bout, "outbox-1", service.Command{Type: "start_jam"})
+	must(t, err)
+	clock.advance(25 * time.Hour)
+	if pruned, err := b.svc.PruneIdempotencyKeys(ctx, 1_000); err != nil || pruned == 0 {
+		t.Fatalf("the expired key should be pruned, got %d %v", pruned, err)
+	}
+	sbo = b.lockRole(t, bout, "sbo", "laptop-alex", "Alex")
+	result, err := b.svc.ApplyCommand(ctx, sbo, bout, "outbox-1", service.Command{Type: "end_jam"})
+	if err != nil || result.Replayed || result.Seq != 2 {
+		t.Fatalf("an expired key should be free for a new command, got %+v %v", result, err)
 	}
 }

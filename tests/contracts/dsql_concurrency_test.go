@@ -68,7 +68,7 @@ func TestTwelveNSOsOnOneBoutAndThreeSimultaneousBoutsCommitWithoutUnrecoveredCon
 	for _, bout := range tracks {
 		stations[bout] = openJam(t, b, bout)
 	}
-	_, err := b.svc.RequestRole(ctx, hot, service.RoleRequest{Role: "sbo", DeviceID: "laptop-spare", OfficialName: "Alex"})
+	_, err := b.svc.RequestRole(ctx, hot, service.RoleRequest{Role: "sbo", DeviceID: "laptop-spare", OfficialName: "Alex", JoinPIN: joinPIN})
 	must(t, err)
 
 	var res outcome
@@ -100,8 +100,8 @@ func TestTwelveNSOsOnOneBoutAndThreeSimultaneousBoutsCommitWithoutUnrecoveredCon
 			}
 			for _, cmd := range []service.Command{
 				{Type: "add_box_trip_penalty", BoxTripID: seat.BoxTripID},
-				{Type: "set_box_trip_timing_stopped", BoxTripID: seat.BoxTripID, Value: true},
-				{Type: "set_box_trip_timing_stopped", BoxTripID: seat.BoxTripID, Value: false},
+				{Type: "set_box_trip_timing_stopped", BoxTripID: seat.BoxTripID, Value: yes},
+				{Type: "set_box_trip_timing_stopped", BoxTripID: seat.BoxTripID, Value: no},
 				{Type: "end_box_trip", BoxTripID: seat.BoxTripID},
 			} {
 				_, err := b.svc.ApplyCommand(ctx, token, bout, randomID(), cmd)

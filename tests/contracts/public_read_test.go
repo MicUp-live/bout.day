@@ -12,7 +12,17 @@ import (
 
 func get(t *testing.T, b *backend, path string, out any) *http.Response {
 	t.Helper()
-	resp, err := http.Get(b.api.URL + path)
+	return getWith(t, b, path, nil, out)
+}
+
+func getWith(t *testing.T, b *backend, path string, headers map[string]string, out any) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, b.api.URL+path, nil)
+	must(t, err)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := httpClient.Do(req)
 	must(t, err)
 	defer resp.Body.Close()
 	if out != nil {
@@ -28,7 +38,7 @@ func TestSpectatorHydratesFromPublicSnapshotWithSponsorManifest(t *testing.T) {
 	bout, code := "bout-"+randomID(), "c"+randomID()
 	must(t, b.svc.CreateBout(ctx, service.BoutSpec{
 		ID: bout, ShortCode: code, LeagueID: "league-snap", SanctioningBody: "Flat Track Open",
-		Ruleset: engine.StandardFlatTrackRules(),
+		Ruleset: engine.StandardFlatTrackRules(), JoinPIN: joinPIN,
 	}))
 	_, err := b.pool.Exec(ctx, `INSERT INTO sponsors (league_id, sponsor_id, name, tier, asset_key, click_url, active) VALUES
 		('league-snap', 'sp-bout', 'Bout Bakery', 'banner', 'sponsors/league-snap/bakery.webp', 'https://bakery.example', TRUE),
@@ -60,31 +70,44 @@ func TestSpectatorHydratesFromPublicSnapshotWithSponsorManifest(t *testing.T) {
 	}
 }
 
-// Story: an arena display drops off Wi-Fi, reconnects, and replays exactly the deltas it missed from after_seq before resuming live.
+// Story: an NSO tablet drops off Wi-Fi, reconnects, and replays exactly the deltas it missed from after_seq before resuming live;
+// spectators have no raw event feed and the NSO-internal actor role never reaches the public channel.
 func TestReconnectingClientCatchesUpExactlyThePublishedDeltas(t *testing.T) {
 	b := newBackend(t)
 	bout := b.newBout(t)
 	s := openJam(t, b, bout)
 	b.command(t, s.pbt, bout, service.Command{Type: "start_box_trip", Team: "away", SkaterID: "9", Penalties: 1})
-	b.command(t, s.sk1, bout, service.Command{Type: "set_lead", Period: s.jam.State.Period, Jam: s.jam.State.Jam, Value: true})
+	b.command(t, s.sk1, bout, service.Command{Type: "set_lead", Period: s.jam.State.Period, Jam: s.jam.State.Jam, Value: yes})
 	b.command(t, s.sbo, bout, service.Command{Type: "end_jam"})
 
 	published, err := json.Marshal(b.pub.on("/bouts/" + bout + "/public"))
 	must(t, err)
+	if resp := get(t, b, "/api/bouts/"+bout+"/events?after_seq=0", nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("raw catch-up without an NSO token or Head NSO session must be refused, got %d", resp.StatusCode)
+	}
+	nso := map[string]string{"Authorization": "Bearer " + s.pbt}
 	var page service.EventPage
-	if resp := get(t, b, "/api/bouts/"+bout+"/events?after_seq=0", &page); resp.StatusCode != http.StatusOK {
+	if resp := getWith(t, b, "/api/bouts/"+bout+"/events?after_seq=0", nso, &page); resp.StatusCode != http.StatusOK {
 		t.Fatalf("catch-up should succeed, got %d", resp.StatusCode)
 	}
-	replayed, err := json.Marshal(page.Events)
+	public := make([]service.CommandResult, len(page.Events))
+	for i, e := range page.Events {
+		if e.ActorRole == "" {
+			t.Fatalf("NSO catch-up should keep the actor role, got %+v", e)
+		}
+		e.ActorRole = ""
+		public[i] = e
+	}
+	replayed, err := json.Marshal(public)
 	must(t, err)
 	if string(replayed) != string(published) || page.LatestSeq != 4 {
 		t.Fatalf("catch-up should return the published deltas verbatim\npublished %s\nreplayed  %s", published, replayed)
 	}
-	get(t, b, "/api/bouts/"+bout+"/events?after_seq=2", &page)
+	getWith(t, b, "/api/bouts/"+bout+"/events?after_seq=2", map[string]string{hnsoHeader: "logged-in"}, &page)
 	if len(page.Events) != 2 || page.Events[0].Seq != 3 || page.Events[0].ActorRole != "sk1" || page.Events[1].Type != "end_jam" {
 		t.Fatalf("catch-up should return only events after after_seq, got %+v", page.Events)
 	}
-	if resp := get(t, b, "/api/bouts/"+bout+"/events", nil); resp.StatusCode != http.StatusBadRequest {
+	if resp := getWith(t, b, "/api/bouts/"+bout+"/events", nso, nil); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("after_seq is required, got %d", resp.StatusCode)
 	}
 }
@@ -98,7 +121,7 @@ func TestCatchUpStopsAtTwoHundredEvents(t *testing.T) {
 		b.command(t, s.sk2, bout, service.Command{Type: "advance_trip", Period: s.jam.State.Period, Jam: s.jam.State.Jam, Trip: trip})
 	}
 	var page service.EventPage
-	get(t, b, "/api/bouts/"+bout+"/events?after_seq=0", &page)
+	getWith(t, b, "/api/bouts/"+bout+"/events?after_seq=0", map[string]string{"Authorization": "Bearer " + s.sk2}, &page)
 	if len(page.Events) != 200 || page.Events[199].Seq != 200 || page.LatestSeq != 205 {
 		t.Fatalf("catch-up should stop at 200 events and report latest_seq 205, got %d events, latest %d", len(page.Events), page.LatestSeq)
 	}

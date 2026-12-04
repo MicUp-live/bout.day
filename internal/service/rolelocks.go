@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"strings"
 
@@ -22,7 +23,12 @@ const (
 var (
 	ErrInvalidRoleRequest  = errors.New("role request needs a known role, a device id, and an official name")
 	ErrRoleRequestNotFound = errors.New("no role request exists for this device")
+	ErrInvalidJoinPIN      = errors.New("join pin does not match the bout")
+	ErrTooManyRoleRequests = errors.New("too many pending requests for this role; ask the Head NSO to approve or wait")
 )
+
+// maxPendingPerRole caps unapproved claims so an unauthenticated caller cannot grow the rows ApproveRole locks and scans.
+const maxPendingPerRole = 8
 
 func validRole(role string) bool {
 	switch role {
@@ -36,6 +42,7 @@ type RoleRequest struct {
 	Role         string `json:"role"`
 	DeviceID     string `json:"device_id"`
 	OfficialName string `json:"official_name"`
+	JoinPIN      string `json:"join_pin"`
 }
 
 type RoleRequestedDelta struct {
@@ -56,20 +63,33 @@ func (s *Service) RequestRole(ctx context.Context, boutID string, req RoleReques
 	var created bool
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		created = false
-		if err := openBout(ctx, tx, boutID); err != nil {
+		bout, err := openBout(ctx, tx, boutID)
+		if err != nil {
 			return err
 		}
-		existing, err := tx.RoleLockForUpdate(ctx, boutID, req.Role, req.DeviceID)
-		switch {
-		case err == nil && existing.Status == store.RoleLocked:
-			lock = existing
-			return nil
-		case err == nil:
-			lock = existing
-		case errors.Is(err, store.ErrNotFound):
-			lock = store.RoleLock{BoutID: boutID, Role: req.Role, DeviceID: req.DeviceID, LeaseEpoch: 1}
-		default:
+		if subtle.ConstantTimeCompare([]byte(joinPINHash(boutID, req.JoinPIN)), []byte(bout.JoinPINHash)) != 1 {
+			return ErrInvalidJoinPIN
+		}
+		locks, err := tx.RoleLocksForUpdate(ctx, boutID, req.Role)
+		if err != nil {
 			return err
+		}
+		pending, found := 0, false
+		for _, l := range locks {
+			if l.DeviceID == req.DeviceID {
+				lock, found = l, true
+			} else if l.Status == store.RolePending {
+				pending++
+			}
+		}
+		switch {
+		case found && lock.Status == store.RoleLocked:
+			return nil
+		case !found:
+			lock = store.RoleLock{BoutID: boutID, Role: req.Role, DeviceID: req.DeviceID, LeaseEpoch: 1}
+		}
+		if pending >= maxPendingPerRole {
+			return ErrTooManyRoleRequests
 		}
 		lock.OfficialName = req.OfficialName
 		lock.Status = store.RolePending
@@ -113,7 +133,7 @@ func (s *Service) ApproveRole(ctx context.Context, boutID, role, deviceID string
 	var approval Approval
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		approval = Approval{}
-		if err := openBout(ctx, tx, boutID); err != nil {
+		if _, err := openBout(ctx, tx, boutID); err != nil {
 			return err
 		}
 		locks, err := tx.RoleLocksForUpdate(ctx, boutID, role)
@@ -165,16 +185,16 @@ func (s *Service) ApproveRole(ctx context.Context, boutID, role, deviceID string
 	return approval, nil
 }
 
-func openBout(ctx context.Context, tx store.Tx, boutID string) error {
+func openBout(ctx context.Context, tx store.Tx, boutID string) (store.Bout, error) {
 	bout, err := tx.GetBout(ctx, boutID)
 	if errors.Is(err, store.ErrNotFound) {
-		return ErrBoutNotFound
+		return store.Bout{}, ErrBoutNotFound
 	}
 	if err != nil {
-		return err
+		return store.Bout{}, err
 	}
 	if bout.Status == store.BoutFinal {
-		return ErrBoutFinal
+		return store.Bout{}, ErrBoutFinal
 	}
-	return nil
+	return bout, nil
 }

@@ -15,7 +15,7 @@ func TestVolunteerClaimsNamedRoleThroughHNSOApproval(t *testing.T) {
 	bout := b.newBout(t)
 
 	resp, body := b.post(t, "/api/bouts/"+bout+"/role-requests", nil,
-		map[string]string{"role": "sk1", "device_id": "phone-ben", "official_name": "Ben"})
+		map[string]string{"role": "sk1", "device_id": "phone-ben", "official_name": "Ben", "join_pin": joinPIN})
 	if resp.StatusCode != http.StatusAccepted || body["status"] != "pending" {
 		t.Fatalf("role request should queue as pending, got %d %v", resp.StatusCode, body)
 	}
@@ -40,7 +40,7 @@ func TestVolunteerClaimsNamedRoleThroughHNSOApproval(t *testing.T) {
 	sbo := b.lockRole(t, bout, "sbo", "laptop-alex", "Alex")
 	jam := b.command(t, sbo, bout, service.Command{Type: "start_jam"})
 	resp, body = b.post(t, "/api/bouts/"+bout+"/commands", bearer(token),
-		service.Command{Type: "set_lead", Period: jam.State.Period, Jam: jam.State.Jam, Value: true})
+		service.Command{Type: "set_lead", Period: jam.State.Period, Jam: jam.State.Jam, Value: yes})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("Ben's scoped token should score for SK1, got %d %v", resp.StatusCode, body)
 	}
@@ -59,7 +59,7 @@ func TestTransferMasterClockFencesTheStaleSBOLaptop(t *testing.T) {
 	oldLaptop := b.lockRole(t, bout, "sbo", "laptop-alex", "Alex")
 	b.command(t, oldLaptop, bout, service.Command{Type: "start_jam"})
 
-	_, err := b.svc.RequestRole(context.Background(), bout, service.RoleRequest{Role: "sbo", DeviceID: "laptop-spare", OfficialName: "Alex"})
+	_, err := b.svc.RequestRole(context.Background(), bout, service.RoleRequest{Role: "sbo", DeviceID: "laptop-spare", OfficialName: "Alex", JoinPIN: joinPIN})
 	must(t, err)
 	resp, body := b.post(t, "/api/bouts/"+bout+"/role-locks/approve", map[string]string{hnsoHeader: "logged-in"},
 		map[string]string{"role": "sbo", "device_id": "laptop-spare"})
@@ -91,7 +91,7 @@ func TestUnapprovedOrTamperedTokensCannotCommand(t *testing.T) {
 	other := b.newBout(t)
 	sbo := b.lockRole(t, bout, "sbo", "laptop-alex", "Alex")
 
-	_, err := b.svc.RequestRole(context.Background(), bout, service.RoleRequest{Role: "pbt", DeviceID: "phone-pending", OfficialName: "Pat"})
+	_, err := b.svc.RequestRole(context.Background(), bout, service.RoleRequest{Role: "pbt", DeviceID: "phone-pending", OfficialName: "Pat", JoinPIN: joinPIN})
 	must(t, err)
 	if resp, _ := b.post(t, "/api/bouts/"+bout+"/commands", bearer(""), service.Command{Type: "start_jam"}); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("a pending device has no token and must be refused, got %d", resp.StatusCode)

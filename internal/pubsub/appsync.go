@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -22,6 +23,7 @@ type AppSyncEvents struct {
 	creds    aws.CredentialsProvider
 	client   *http.Client
 	signer   *v4.Signer
+	now      func() time.Time
 }
 
 // NewAppSyncEvents takes the full publish URL, https://{dns.HTTP}/event.
@@ -29,7 +31,13 @@ func NewAppSyncEvents(endpoint, region string, creds aws.CredentialsProvider, cl
 	if client == nil {
 		client = &http.Client{Timeout: 5 * time.Second}
 	}
-	return &AppSyncEvents{endpoint: endpoint, region: region, creds: creds, client: client, signer: v4.NewSigner()}
+	return &AppSyncEvents{endpoint: endpoint, region: region, creds: creds, client: client, signer: v4.NewSigner(), now: time.Now}
+}
+
+// WithClock replaces the signing clock, so a contract test can pin the SigV4 date.
+func (a *AppSyncEvents) WithClock(now func() time.Time) *AppSyncEvents {
+	a.now = now
+	return a
 }
 
 type publishRequest struct {
@@ -40,6 +48,7 @@ type publishRequest struct {
 type publishResponse struct {
 	Failed []struct {
 		Index        int    `json:"index"`
+		Code         int    `json:"code"`
 		ErrorMessage string `json:"errorMessage"`
 	} `json:"failed"`
 }
@@ -63,7 +72,7 @@ func (a *AppSyncEvents) Publish(ctx context.Context, channel string, delta any) 
 		return err
 	}
 	sum := sha256.Sum256(body)
-	if err := a.signer.SignHTTP(ctx, creds, req, hex.EncodeToString(sum[:]), "appsync", a.region, time.Now()); err != nil {
+	if err := a.signer.SignHTTP(ctx, creds, req, hex.EncodeToString(sum[:]), "appsync", a.region, a.now()); err != nil {
 		return err
 	}
 	resp, err := a.client.Do(req)
@@ -83,7 +92,11 @@ func (a *AppSyncEvents) Publish(ctx context.Context, channel string, delta any) 
 		return fmt.Errorf("appsync publish to %s: %w", channel, err)
 	}
 	if len(out.Failed) > 0 {
-		return fmt.Errorf("appsync publish to %s rejected: %s", channel, out.Failed[0].ErrorMessage)
+		failures := make([]string, len(out.Failed))
+		for i, f := range out.Failed {
+			failures[i] = fmt.Sprintf("event %d: code %d: %s", f.Index, f.Code, f.ErrorMessage)
+		}
+		return fmt.Errorf("appsync publish to %s rejected %d event(s): %s", channel, len(out.Failed), strings.Join(failures, "; "))
 	}
 	return nil
 }
