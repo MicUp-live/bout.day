@@ -340,8 +340,12 @@ func (s *Service) CreateBout(ctx context.Context, sess Session, in BoutInput) (B
 				return err
 			}
 		}
-		seeded := &replayed{game: game, lastAtMs: nowMs}
-		return writeProjection(ctx, tx, bout.ID, projection{}, seeded.project(bout))
+		seeded := &liveBout{game: game, atMs: nowMs}
+		p := seeded.project(bout)
+		if err := writeProjection(ctx, tx, bout.ID, projection{}, p); err != nil {
+			return err
+		}
+		return seeded.persist(ctx, tx, bout.ID, p)
 	})
 	if err != nil {
 		return BoutView{}, err

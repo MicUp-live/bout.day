@@ -1,8 +1,19 @@
 #!/usr/bin/env bash
-#MISE description="Apply migrations with cmd/migrate (local PostgreSQL, or Aurora DSQL via DSQL_ENDPOINT)"
+#MISE description="Apply migrations with cmd/migrate (local PostgreSQL with ASYNC stripped, or Aurora DSQL via DSQL_ENDPOINT)"
 set -euo pipefail
 
-if [ -z "${DSQL_ENDPOINT:-}" ]; then
-  export JAMLINE_DATABASE_URL="${JAMLINE_DATABASE_URL:-postgres://jamline:jamline@127.0.0.1:${JAMLINE_PG_PORT:-5432}/jamline}"
+if [ "${JAMLINE_SKIP_DB_TESTS:-}" = "1" ] && [ -z "${DSQL_ENDPOINT:-}" ]; then
+  echo "db:migrate: NOT RUN (JAMLINE_SKIP_DB_TESTS=1)."
+  exit 0
 fi
-go run ./cmd/migrate "$@"
+if [ -n "${DSQL_ENDPOINT:-}" ]; then
+  exec go run ./cmd/migrate "$@"
+fi
+export JAMLINE_DATABASE_URL="${JAMLINE_DATABASE_URL:-postgres://jamline:jamline@127.0.0.1:${JAMLINE_PG_PORT:-5432}/jamline}"
+# The canonical files target Aurora DSQL; PostgreSQL has no ASYNC index builds, so local runs apply a stripped copy.
+local_dir="$(mktemp -d)"
+trap 'rm -rf "$local_dir"' EXIT
+for f in internal/store/dsql/migrations/*.sql; do
+  sed 's/ INDEX ASYNC / INDEX /' "$f" >"$local_dir/$(basename "$f")"
+done
+go run ./cmd/migrate -dir "$local_dir" "$@"

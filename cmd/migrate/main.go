@@ -1,7 +1,7 @@
 // Command migrate applies the embedded schema migrations to local PostgreSQL or Aurora DSQL and, for DSQL, grants
 // the Lambda IAM roles their database role.
 //
-//	JAMLINE_DATABASE_URL=postgres://... migrate
+//	JAMLINE_DATABASE_URL=postgres://... migrate -dir /tmp/asyncless   (mise run db:migrate prepares the directory)
 //	DSQL_ENDPOINT=... AWS_REGION=... migrate -grant jamline_app=arn:aws:iam::123456789012:role/jamline-prod-api
 package main
 
@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 	"time"
@@ -29,22 +30,27 @@ func main() {
 	var grantFlags grants
 	flag.Var(&grantFlags, "grant", "dbrole=iam-role-arn to grant after migrating (Aurora DSQL only; repeatable)")
 	timeout := flag.Duration("timeout", 5*time.Minute, "overall deadline")
+	dir := flag.String("dir", "", "apply *.sql from this directory instead of the embedded canonical migrations")
 	flag.Parse()
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	if err := run(ctx, grantFlags); err != nil {
+	files := dsql.Migrations()
+	if *dir != "" {
+		files = os.DirFS(*dir)
+	}
+	if err := run(ctx, files, grantFlags); err != nil {
 		fmt.Fprintln(os.Stderr, "migrate:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, grantFlags grants) error {
+func run(ctx context.Context, files fs.FS, grantFlags grants) error {
 	pool, dialect, err := connect(ctx)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
-	if err := dsql.Migrate(ctx, pool, dialect); err != nil {
+	if err := dsql.Migrate(ctx, pool, dialect, files); err != nil {
 		return err
 	}
 	fmt.Println("migrations applied")

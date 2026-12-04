@@ -37,9 +37,15 @@ func (r *Repository) ConflictRetries() int64 {
 	return r.retries.Load()
 }
 
+// IsSerializationFailure reports a transaction that lost a write race and should be re-run. Two commands on one bout
+// both claim the next bout_clock_snapshots sequence; Aurora DSQL reports that as an OCC 40001 at commit, while
+// PostgreSQL reports the losing insert as a unique violation on the ring's primary key.
 func IsSerializationFailure(err error) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "40001"
+	if !errors.As(err, &pgErr) {
+		return false
+	}
+	return pgErr.Code == "40001" || pgErr.Code == "23505" && pgErr.ConstraintName == "bout_clock_snapshots_pkey"
 }
 
 func (r *Repository) WithTx(ctx context.Context, fn func(context.Context, store.Tx) error) error {
@@ -289,11 +295,6 @@ func (t txn) InsertEvent(ctx context.Context, e store.Event) error {
 		e.BoutID, e.CreatedAtMs, e.EventID, e.ActorName, e.ActorRole, e.EventType, e.PayloadJSON)
 }
 
-func (t txn) Events(ctx context.Context, boutID string) ([]store.Event, error) {
-	rows, err := t.tx.Query(ctx, `SELECT `+eventColumns+` FROM bout_events WHERE bout_id = $1 ORDER BY created_at_ms, event_id`, boutID)
-	return collect(rows, err, scanEvent)
-}
-
 func (t txn) EventsSince(ctx context.Context, boutID string, sinceMs int64, limit int) ([]store.Event, error) {
 	rows, err := t.tx.Query(ctx, `SELECT `+eventColumns+` FROM bout_events WHERE bout_id = $1 AND created_at_ms >= $2
 		ORDER BY created_at_ms, event_id LIMIT $3`, boutID, sinceMs, limit)
@@ -343,14 +344,31 @@ func (t txn) UpsertClocks(ctx context.Context, boutID string, clocks []store.Clo
 }
 
 func (t txn) InsertClockSnapshot(ctx context.Context, boutID string, s store.ClockSnapshot) error {
-	return t.exec(ctx, `INSERT INTO bout_clock_snapshots (bout_id, snapshot_seq, clocks_json, jam_state_json) VALUES ($1, $2, $3, $4)`,
-		boutID, s.Seq, s.ClocksJSON, s.JamStateJSON)
+	return t.exec(ctx, `INSERT INTO bout_clock_snapshots (bout_id, snapshot_seq, clocks_json, jam_state_json, engine_json, at_ms)
+		VALUES ($1, $2, $3, $4, $5, $6)`, boutID, s.Seq, s.ClocksJSON, s.JamStateJSON, s.EngineJSON, s.AtMs)
 }
 
-func (t txn) LatestClockSnapshotSeq(ctx context.Context, boutID string) (int64, error) {
-	var seq int64
-	err := t.tx.QueryRow(ctx, `SELECT COALESCE(MAX(snapshot_seq), 0) FROM bout_clock_snapshots WHERE bout_id = $1`, boutID).Scan(&seq)
-	return seq, err
+func (t txn) LatestClockSnapshot(ctx context.Context, boutID string) (store.ClockSnapshot, error) {
+	var s store.ClockSnapshot
+	err := t.tx.QueryRow(ctx, `SELECT snapshot_seq, clocks_json, jam_state_json, engine_json, at_ms FROM bout_clock_snapshots
+		WHERE bout_id = $1 ORDER BY snapshot_seq DESC LIMIT 1`, boutID).Scan(&s.Seq, &s.ClocksJSON, &s.JamStateJSON, &s.EngineJSON, &s.AtMs)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s, store.ErrNotFound
+	}
+	return s, err
+}
+
+func (t txn) Timeouts(ctx context.Context, boutID string) ([]store.Timeout, error) {
+	rows, err := t.tx.Query(ctx, `SELECT timeout_id, period_no, jam_no, owner_type, is_review, review_retained FROM timeouts
+		WHERE bout_id = $1 ORDER BY timeout_id`, boutID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (store.Timeout, error) {
+		var to store.Timeout
+		err := r.Scan(&to.ID, &to.Period, &to.Jam, &to.OwnerType, &to.IsReview, &to.ReviewRetained)
+		return to, err
+	})
 }
 
 func (t txn) PruneClockSnapshots(ctx context.Context, boutID string, keepAfterSeq int64) error {

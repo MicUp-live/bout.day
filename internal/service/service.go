@@ -134,7 +134,7 @@ func randomHex(n int) string {
 	return hex.EncodeToString(buf)
 }
 
-// newUUIDv7 keeps event ids time-ordered within a millisecond bucket so (created_at_ms, event_id) replays in arrival order.
+// newUUIDv7 keeps event ids time-ordered within a millisecond bucket so (created_at_ms, event_id) lists events in arrival order.
 func newUUIDv7(nowMs int64) string {
 	var b [16]byte
 	_, _ = rand.Read(b[6:])

@@ -121,10 +121,14 @@ type Clock struct {
 	CountDown         bool
 }
 
+// ClockSnapshot is one row of the bounded per-bout state ring: the clock anchors and jam pointer for audit, plus the
+// engine state the next command hydrates from, so no command ever replays the event log.
 type ClockSnapshot struct {
 	Seq          int64
 	ClocksJSON   string
 	JamStateJSON string
+	EngineJSON   string
+	AtMs         int64
 }
 
 type JamKey struct {
@@ -252,8 +256,6 @@ type Tx interface {
 	CountPendingRoleLocks(ctx context.Context, boutID string) (int, error)
 
 	InsertEvent(ctx context.Context, e Event) error
-	// Events returns every event of the bout in (created_at_ms, event_id) order.
-	Events(ctx context.Context, boutID string) ([]Event, error)
 	EventsSince(ctx context.Context, boutID string, sinceMs int64, limit int) ([]Event, error)
 	LatestEventMs(ctx context.Context, boutID string) (int64, error)
 
@@ -263,7 +265,8 @@ type Tx interface {
 
 	UpsertClocks(ctx context.Context, boutID string, clocks []Clock) error
 	InsertClockSnapshot(ctx context.Context, boutID string, s ClockSnapshot) error
-	LatestClockSnapshotSeq(ctx context.Context, boutID string) (int64, error)
+	LatestClockSnapshot(ctx context.Context, boutID string) (ClockSnapshot, error)
+	Timeouts(ctx context.Context, boutID string) ([]Timeout, error)
 	PruneClockSnapshots(ctx context.Context, boutID string, keepAfterSeq int64) error
 	UpsertJam(ctx context.Context, boutID string, k JamKey, j Jam) error
 	DeleteJam(ctx context.Context, boutID string, k JamKey) error

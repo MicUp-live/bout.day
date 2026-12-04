@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Run Go contract and domain engine tests with the race detector"
+#MISE depends=["db:migrate"]
 set -euo pipefail
 
 # Database stories fail without a database; set JAMLINE_SKIP_DB_TESTS=1 to skip them on purpose.

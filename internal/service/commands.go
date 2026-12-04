@@ -278,8 +278,9 @@ func (r CommandResult) public() CommandResult {
 
 // ApplyCommand verifies the scoped token, then in one transaction: fences on the station's bout_role_leases row FOR UPDATE
 // (DSQL validates write-write conflicts only, so the locking read is what turns a concurrent approve, revoke, or finalize
-// into a 40001 instead of a write-skew commit), honors the role-scoped Idempotency-Key, replays the event log, applies the
-// command at a bounded, monotonic instant, appends one event, and reconciles every projection row the command touched.
+// into a 40001 instead of a write-skew commit), honors the role-scoped Idempotency-Key, hydrates the engine from the
+// bout's latest state row, applies the command at a bounded, monotonic instant, writes the live-table rows it changed,
+// appends one event and the next state row, and publishes after commit.
 // Routine NSO commands never lock the bout row; the Head NSO locks it so a concurrent finalize always conflicts.
 func (s *Service) ApplyCommand(ctx context.Context, token, boutID, idempotencyKey string, cmd Command) (CommandResult, error) {
 	claims, err := s.tokens.verify(token, s.now(), s.maxFuture)
@@ -356,8 +357,11 @@ func (s *Service) ApplyCommand(ctx context.Context, token, boutID, idempotencyKe
 			return nil
 		}
 
-		r, err := replayBout(ctx, tx, bout)
+		r, err := loadBout(ctx, tx, bout)
 		if err != nil {
+			return err
+		}
+		if err := r.withTimeouts(ctx, tx, boutID); err != nil {
 			return err
 		}
 		before := r.project(bout)
@@ -370,15 +374,11 @@ func (s *Service) ApplyCommand(ctx context.Context, token, boutID, idempotencyKe
 		// Commit order is the record: a tap stamped before the last accepted transition lands at that transition instead of
 		// being refused, so a slow or slightly skewed station can never wedge the bout.
 		applied.AtMs = max(applied.AtMs, r.game.LastCommandMs())
-		// Strictly after the newest committed event, so a station's back-to-back taps replay in the order they were made
-		// even within one millisecond; only truly concurrent commits from disjoint domains can share a created_at_ms.
-		latestMs, err := tx.LatestEventMs(ctx, boutID)
-		if err != nil {
-			return err
-		}
-		createdAtMs := max(now.UnixMilli(), latestMs+1)
+		// Strictly after the newest committed event, so the log and after_ts catch-up list commands in commit order even
+		// within one millisecond.
+		createdAtMs := max(now.UnixMilli(), r.lastTs+1)
 		eventID := newUUIDv7(createdAtMs)
-		ids, err := r.apply(store.Event{EventID: eventID, CreatedAtMs: createdAtMs}, applied)
+		ids, err := r.apply(eventID, applied)
 		if err != nil {
 			if errors.Is(err, ErrPreconditionFailed) || errors.Is(err, ErrInvalidCommand) || errors.Is(err, ErrUnknownCommand) {
 				return err
@@ -399,12 +399,12 @@ func (s *Service) ApplyCommand(ctx context.Context, token, boutID, idempotencyKe
 		if err := writeProjection(ctx, tx, boutID, before, after); err != nil {
 			return err
 		}
-		// Only clock-domain and Head NSO writes touch the bouts header, so scorekeepers and trackers never conflict on it.
+		if err := r.persist(ctx, tx, boutID, after); err != nil {
+			return err
+		}
+		// Only clock-domain and Head NSO writes touch the bouts header and bout_teams counters.
 		if perm.domain == domainClock || claims.Role == RoleHNSO {
 			if err := updateSummary(ctx, tx, bout, r.game); err != nil {
-				return err
-			}
-			if err := s.snapshotClocks(ctx, tx, boutID, r.game, after); err != nil {
 				return err
 			}
 		}
@@ -422,30 +422,6 @@ func (s *Service) ApplyCommand(ctx context.Context, token, boutID, idempotencyKe
 		s.publish(ctx, PublicChannel(boutID), result.public())
 	}
 	return result, nil
-}
-
-// clockSnapshotsKept is the clockUndo audit ring depth; older rows are pruned in the same transaction.
-const clockSnapshotsKept = 5
-
-func (s *Service) snapshotClocks(ctx context.Context, tx store.Tx, boutID string, game *engine.Game, p projection) error {
-	seq, err := tx.LatestClockSnapshotSeq(ctx, boutID)
-	if err != nil {
-		return err
-	}
-	clocks, err := json.Marshal(p.clocks)
-	if err != nil {
-		return err
-	}
-	st := game.State()
-	jamState, err := json.Marshal(map[string]any{"phase": st.Phase, "period": st.Period, "jam": st.Jam, "undoable": game.UndoableTransitions()})
-	if err != nil {
-		return err
-	}
-	seq++
-	if err := tx.InsertClockSnapshot(ctx, boutID, store.ClockSnapshot{Seq: seq, ClocksJSON: string(clocks), JamStateJSON: string(jamState)}); err != nil {
-		return err
-	}
-	return tx.PruneClockSnapshots(ctx, boutID, seq-clockSnapshotsKept)
 }
 
 func updateSummary(ctx context.Context, tx store.Tx, bout store.Bout, game *engine.Game) error {

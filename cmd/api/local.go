@@ -17,16 +17,12 @@ import (
 
 	"jamline/internal/service"
 	"jamline/internal/statsbook"
-	"jamline/internal/store/dsql"
 	"jamline/internal/wiring"
 )
 
-// serveLocal is development mode: migrations run on start, sponsor uploads and StatsBooks land in a local directory
-// instead of S3, and the SPA is served from web/dist with the same extensionless rewrite CloudFront applies.
+// serveLocal is development mode against a database migrated by mise run db:migrate: sponsor uploads and StatsBooks
+// land in a local directory instead of S3, and the SPA is served from web/dist with CloudFront's extensionless rewrite.
 func serveLocal(ctx context.Context, env *wiring.Env) error {
-	if err := dsql.Migrate(ctx, env.Pool, env.Dialect); err != nil {
-		return err
-	}
 	listen := envOr("JAMLINE_LISTEN", "127.0.0.1:8080")
 	// Root-relative URLs keep uploads and downloads same-origin whether the browser says localhost or 127.0.0.1.
 	objects := &localObjects{dir: envOr("JAMLINE_LOCAL_OBJECTS", "bin/local-objects")}

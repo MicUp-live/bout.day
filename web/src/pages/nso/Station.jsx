@@ -138,6 +138,16 @@ export function StationFrame({ ctx, role, children }) {
 export function Station({ code, role }) {
   const ctx = useStation(code, role);
   const Panel = panels[role];
+  // The Jam Timer never holds a lease: clocks are the SBO's, so the JT console is the live read-only board.
+  if (role === 'jt') {
+    return (
+      <main class="page nso" data-role="jt">
+        <h1>{roleNames.jt}</h1>
+        <p class="muted">Read-only: the Scoreboard Operator runs the clocks; call jam starts and ends to them.</p>
+        {ctx.store.snapshot.value && <Scoreboard state={ctx.store.state} teams={ctx.store.snapshot.value.teams} />}
+      </main>
+    );
+  }
   if (!Panel) return <main class="page"><h1>Unknown station</h1><a href={`/b/${code}/nso/join`}>Pick a station</a></main>;
   if (ctx.status.value === 'unclaimed') {
     return (

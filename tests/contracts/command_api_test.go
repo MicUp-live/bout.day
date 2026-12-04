@@ -228,3 +228,82 @@ func TestCommandsReconcileRelationalLiveState(t *testing.T) {
 		}
 	}
 }
+
+// Story: a command hydrates the bout from its newest state row, not from the event log. Wiping the log mid-bout leaves
+// play and the score intact, each command appends exactly one state row, and the ring never holds more than five.
+func TestCommandsHydrateFromTheStateRingNotTheEventLog(t *testing.T) {
+	b := newBackend(t)
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	c := o.fullCrew(t, bout)
+	latestSeq := func() int {
+		return b.count(t, `SELECT COALESCE(MAX(snapshot_seq), 0) FROM bout_clock_snapshots WHERE bout_id = $1`, bout.ID)
+	}
+	if got := latestSeq(); got != 1 {
+		t.Fatalf("bout creation must write state row 1, got %d", got)
+	}
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "start_jam"})
+	b.command(t, c.sk1, bout.ID, service.Command{Type: "set_lead", Period: 1, Jam: 1, Value: yes})
+	b.command(t, c.sk1, bout.ID, service.Command{Type: "advance_trip", Period: 1, Jam: 1, Trip: 1})
+	b.command(t, c.sk1, bout.ID, service.Command{Type: "set_trip_score", Period: 1, Jam: 1, Trip: 2, Points: service.TripPoints{BeforeStarPass: 3}})
+	if got := latestSeq(); got != 5 {
+		t.Fatalf("each command appends one state row: want seq 5, got %d", got)
+	}
+
+	if _, err := b.pool.Exec(context.Background(), `DELETE FROM bout_events WHERE bout_id = $1`, bout.ID); err != nil {
+		t.Fatal(err)
+	}
+	res := b.command(t, c.sk1, bout.ID, service.Command{Type: "advance_trip", Period: 1, Jam: 1, Trip: 2})
+	if res.State.Score.Home != 3 || res.State.Phase != "jam" || res.State.Teams.Home.Jam == nil || len(res.State.Teams.Home.Jam.Trips) != 3 {
+		t.Fatalf("state must survive without the event log, got %+v", res.State)
+	}
+	res = b.command(t, c.sbo, bout.ID, service.Command{Type: "end_jam"})
+	if res.State.Phase != "lineup" || res.State.Score.Home != 3 {
+		t.Fatalf("clock commands must continue from the state row, got %+v", res.State)
+	}
+	if got := b.count(t, `SELECT COUNT(*) FROM bout_events WHERE bout_id = $1`, bout.ID); got != 2 {
+		t.Fatalf("each command still appends exactly one event, got %d", got)
+	}
+	if got := b.count(t, `SELECT COUNT(*) FROM bout_clock_snapshots WHERE bout_id = $1`, bout.ID); got != 5 {
+		t.Fatalf("the state ring keeps the newest five rows, got %d", got)
+	}
+	if got := b.count(t, `SELECT COUNT(*) FROM bout_clock_snapshots WHERE bout_id = $1 AND snapshot_seq = 7 AND engine_json LIKE '{%'`, bout.ID); got != 1 {
+		t.Fatal("the newest state row must carry the engine state")
+	}
+}
+
+// Story: the SBO undoes a jam start through the API. The clock anchors return verbatim (including started_at_server_ms),
+// the empty jams row the start created is deleted, and the restored state is what the next command hydrates from.
+func TestClockUndoRestoresAnchorsVerbatimAndDeletesTheEmptyJamRow(t *testing.T) {
+	b := newBackend(t)
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	c := o.fullCrew(t, bout)
+	before, err := b.svc.PublicSnapshot(context.Background(), bout.ShortCode)
+	must(t, err)
+	started := b.command(t, c.sbo, bout.ID, service.Command{Type: "start_jam"})
+	if started.State.Jam != 1 || b.count(t, `SELECT COUNT(*) FROM jams WHERE bout_id = $1`, bout.ID) != 1 {
+		t.Fatalf("the jam start must create jam 1 and its row, got %+v", started.State)
+	}
+	undone := b.command(t, c.sbo, bout.ID, service.Command{Type: "clock_undo"})
+	if undone.State.Jam != 0 || undone.State.Phase != before.State.Phase {
+		t.Fatalf("undo must return to the scheduled bout, got %+v", undone.State)
+	}
+	for name, pair := range map[string][2]any{
+		"period":  {before.State.PeriodClock, undone.State.PeriodClock},
+		"lineup":  {before.State.LineupClock, undone.State.LineupClock},
+		"jam":     {before.State.JamClock, undone.State.JamClock},
+		"timeout": {before.State.TimeoutClock, undone.State.TimeoutClock},
+	} {
+		if pair[0] != pair[1] {
+			t.Fatalf("%s clock must be restored verbatim: before %+v, after undo %+v", name, pair[0], pair[1])
+		}
+	}
+	if got := b.count(t, `SELECT COUNT(*) FROM jams WHERE bout_id = $1`, bout.ID); got != 0 {
+		t.Fatalf("the undone jam's empty row must be deleted, got %d", got)
+	}
+	again := b.command(t, c.sbo, bout.ID, service.Command{Type: "start_jam"})
+	if again.State.Jam != 1 || again.State.PeriodClock.StartedAtServerMs < started.State.PeriodClock.StartedAtServerMs {
+		t.Fatalf("the next command must hydrate the undone state, got %+v", again.State)
+	}
+}

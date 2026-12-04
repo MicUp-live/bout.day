@@ -420,7 +420,7 @@ func (s *Service) FinalizeBout(ctx context.Context, sess Session, boutID string)
 		if bout.Status == store.BoutFinal {
 			return ErrBoutFinal
 		}
-		r, err := replayBout(ctx, tx, bout)
+		r, err := loadBout(ctx, tx, bout)
 		if err != nil {
 			return err
 		}

@@ -86,7 +86,7 @@ func (s *Service) PublicSnapshot(ctx context.Context, shortCode string) (PublicS
 		if err != nil {
 			return err
 		}
-		r, err := replayBout(ctx, tx, bout)
+		r, err := loadBout(ctx, tx, bout)
 		if err != nil {
 			return err
 		}
@@ -197,7 +197,7 @@ func (s *Service) NSOSnapshot(ctx context.Context, token, boutID string) (NSOSna
 		if err != nil {
 			return err
 		}
-		r, err := replayBout(ctx, tx, bout)
+		r, err := loadBout(ctx, tx, bout)
 		if err != nil {
 			return err
 		}
@@ -294,7 +294,7 @@ func (s *Service) EventsAfter(ctx context.Context, token, boutID string, afterTs
 				Command: json.RawMessage(e.PayloadJSON),
 			})
 		}
-		r, err := replayBout(ctx, tx, bout)
+		r, err := loadBout(ctx, tx, bout)
 		if err != nil {
 			return err
 		}

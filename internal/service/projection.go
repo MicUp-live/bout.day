@@ -51,9 +51,9 @@ type boxTripDetail struct {
 }
 
 // project evaluates box timers at the last applied instant, so before/after diffs see the same settlement the stored rows did.
-func (r *replayed) project(bout store.Bout) projection {
+func (r *liveBout) project(bout store.Bout) projection {
 	game := r.game
-	atMs := r.lastAtMs
+	atMs := r.atMs
 	team := func(side engine.TeamSide) string {
 		if side == engine.Away {
 			return bout.AwayTeamID

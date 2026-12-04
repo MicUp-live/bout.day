@@ -52,6 +52,6 @@ func TestCheckpointRestoresAnIndistinguishableGame(t *testing.T) {
 		t.Fatalf("the restored game should evolve identically\nlive     %+v\nrestored %+v", live.State(), restored.State())
 	}
 	if _, err := engine.UnmarshalSnapshot(rules, []byte(`{"version":999}`)); err == nil {
-		t.Fatal("an unknown checkpoint version must be refused so replay falls back to the event log")
+		t.Fatal("an unknown checkpoint version must be refused rather than misread")
 	}
 }

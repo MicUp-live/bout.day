@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -43,12 +44,26 @@ func backendPool(t *testing.T) *pgxpool.Pool {
 			sharedPoolErr = err
 			return
 		}
-		sharedPoolErr = dsql.Migrate(context.Background(), sharedPool, dsql.Postgres)
+		sharedPoolErr = dsql.Migrate(context.Background(), sharedPool, dsql.Postgres, localMigrations(t))
 	})
 	if sharedPoolErr != nil {
 		t.Fatalf("local PostgreSQL 16 unavailable (mise run db:up): %v", sharedPoolErr)
 	}
 	return sharedPool
+}
+
+// localMigrations is what mise-tasks/db/migrate hands cmd/migrate on PostgreSQL: the canonical files with ASYNC removed.
+func localMigrations(t *testing.T) fstest.MapFS {
+	t.Helper()
+	files, err := filepath.Glob("../../internal/store/dsql/migrations/*.sql")
+	must(t, err)
+	out := fstest.MapFS{}
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		must(t, err)
+		out[filepath.Base(f)] = &fstest.MapFile{Data: []byte(strings.ReplaceAll(string(raw), " INDEX ASYNC ", " INDEX "))}
+	}
+	return out
 }
 
 var (
@@ -98,7 +113,7 @@ func TestMigrationsAreSingleIdempotentDSQLStatements(t *testing.T) {
 func TestMigrateTracksAppliedVersionsAndKeepsLiveRows(t *testing.T) {
 	pool := backendPool(t)
 	ctx := context.Background()
-	must(t, dsql.Migrate(ctx, pool, dsql.Postgres))
+	must(t, dsql.Migrate(ctx, pool, dsql.Postgres, localMigrations(t)))
 	files, err := filepath.Glob("../../internal/store/dsql/migrations/*.sql")
 	must(t, err)
 	var applied int
@@ -110,7 +125,7 @@ func TestMigrateTracksAppliedVersionsAndKeepsLiveRows(t *testing.T) {
 	bout := "bout-" + randomID()
 	_, err = pool.Exec(ctx, `INSERT INTO idempotency_keys (bout_id, idempotency_key, request_hash, response_json) VALUES ($1, 'sbo:k1', 'h', '{}')`, bout)
 	must(t, err)
-	must(t, dsql.Migrate(ctx, pool, dsql.Postgres))
+	must(t, dsql.Migrate(ctx, pool, dsql.Postgres, localMigrations(t)))
 	var kept int
 	must(t, pool.QueryRow(ctx, `SELECT COUNT(*) FROM idempotency_keys WHERE bout_id = $1`, bout).Scan(&kept))
 	if kept != 1 {
@@ -124,8 +139,24 @@ func TestMigrateTracksAppliedVersionsAndKeepsLiveRows(t *testing.T) {
 	})
 	_, err = pool.Exec(ctx, `UPDATE schema_migrations SET checksum = 'edited' WHERE version = '0001_users'`)
 	must(t, err)
-	if err := dsql.Migrate(ctx, pool, dsql.Postgres); !errors.Is(err, dsql.ErrMigrationChanged) {
+	if err := dsql.Migrate(ctx, pool, dsql.Postgres, localMigrations(t)); !errors.Is(err, dsql.ErrMigrationChanged) {
 		t.Fatalf("an applied migration whose file changed must stop the run, got %v", err)
+	}
+}
+
+// Story: the Go migrator never rewrites SQL. Handed the canonical DSQL files, PostgreSQL refuses the first ASYNC index
+// with a pointer to mise run db:migrate, which is the one place ASYNC is stripped for local databases.
+func TestMigratorLeavesAsyncStrippingToTheMiseTask(t *testing.T) {
+	pool := backendPool(t)
+	ctx := context.Background()
+	canonical := fstest.MapFS{"9999_probe.sql": {Data: []byte("CREATE INDEX ASYNC IF NOT EXISTS idx_probe ON users (created_at)")}}
+	if err := dsql.Migrate(ctx, pool, dsql.Postgres, canonical); !errors.Is(err, dsql.ErrAsyncOnPostgres) {
+		t.Fatalf("an ASYNC index on PostgreSQL must be refused, got %v", err)
+	}
+	task, err := os.ReadFile("../../mise-tasks/db/migrate")
+	must(t, err)
+	if !strings.Contains(string(task), "INDEX ASYNC") {
+		t.Fatal("mise-tasks/db/migrate must strip ASYNC for local PostgreSQL")
 	}
 }
 

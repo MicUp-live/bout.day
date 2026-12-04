@@ -18,7 +18,19 @@ import (
 )
 
 //go:embed migrations/*.sql
-var migrations embed.FS
+var embedded embed.FS
+
+// Migrations is the canonical Aurora DSQL schema, one statement per file. Local PostgreSQL runs a copy with ASYNC
+// stripped, which mise run db:migrate prepares; the migrator itself never rewrites SQL.
+func Migrations() fs.FS {
+	sub, err := fs.Sub(embedded, "migrations")
+	if err != nil {
+		panic(err)
+	}
+	return sub
+}
+
+var ErrAsyncOnPostgres = errors.New("PostgreSQL cannot run CREATE INDEX ASYNC; apply local migrations with mise run db:migrate")
 
 type Dialect int
 
@@ -29,10 +41,10 @@ const (
 
 var ErrMigrationChanged = errors.New("an applied migration file was edited; add a new migration instead")
 
-// Migrate applies each pending migration in its own implicit transaction because Aurora DSQL rejects multi-statement and
-// mixed DDL/DML transactions, then records it in schema_migrations in a second transaction. Every file stays idempotent,
-// so a crash between the two, or a concurrent migrator, only reruns harmless DDL.
-func Migrate(ctx context.Context, pool *pgxpool.Pool, dialect Dialect) error {
+// Migrate applies each pending *.sql file of files in its own implicit transaction because Aurora DSQL rejects
+// multi-statement and mixed DDL/DML transactions, then records it in schema_migrations in a second transaction. Every file
+// stays idempotent, so a crash between the two, or a concurrent migrator, only reruns harmless DDL.
+func Migrate(ctx context.Context, pool *pgxpool.Pool, dialect Dialect, files fs.FS) error {
 	if _, err := pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version TEXT PRIMARY KEY,
 		checksum TEXT NOT NULL,
@@ -40,13 +52,13 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, dialect Dialect) error {
 	)`); err != nil {
 		return fmt.Errorf("schema_migrations: %w", err)
 	}
-	names, err := fs.Glob(migrations, "migrations/*.sql")
+	names, err := fs.Glob(files, "*.sql")
 	if err != nil {
 		return err
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		raw, err := migrations.ReadFile(name)
+		raw, err := fs.ReadFile(files, name)
 		if err != nil {
 			return err
 		}
@@ -64,9 +76,8 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, dialect Dialect) error {
 			return fmt.Errorf("migration %s: %w", version, err)
 		}
 		stmt := string(raw)
-		if dialect == Postgres {
-			// PostgreSQL has no ASYNC index builds; the synchronous form is equivalent on a local database.
-			stmt = strings.ReplaceAll(stmt, " INDEX ASYNC ", " INDEX ")
+		if dialect == Postgres && strings.Contains(stmt, " INDEX ASYNC ") {
+			return fmt.Errorf("migration %s: %w", version, ErrAsyncOnPostgres)
 		}
 		if err := execDDL(ctx, pool, dialect, stmt); err != nil {
 			return fmt.Errorf("migration %s: %w", version, err)

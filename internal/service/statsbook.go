@@ -36,7 +36,7 @@ func (s *Service) StatsbookData(ctx context.Context, boutID string) (StatsbookDa
 		if err != nil {
 			return err
 		}
-		r, err := replayBout(ctx, tx, bout)
+		r, err := loadBout(ctx, tx, bout)
 		if err != nil {
 			return err
 		}

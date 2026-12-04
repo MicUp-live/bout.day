@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Build the SPA and run the scripts/vignettes Playwright stories; writes web/test-results/walkthrough/index.html"
+#MISE depends=["db:migrate"]
 set -euo pipefail
 
 if [ -z "$(find scripts/vignettes -name '*.spec.mjs' -type f 2>/dev/null)" ]; then
