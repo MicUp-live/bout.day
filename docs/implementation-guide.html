@@ -4,9 +4,6 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>JamLine (jamline.app) — Agent Implementation Guide</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 /*
  * Tier 3 Utilitarian · Agent Implementation Blueprint (Dark Terminal Slate)
@@ -378,7 +375,7 @@ ol.sources-list li {
           <li><strong>Zero volunteer accounts:</strong> Only the Head NSO logs in, with a password. NSOs have no user accounts. Another device scans the bout QR to ask to use one of the Head NSO's named roles (e.g., <code>Ben → Penalty Tracker</code>) to help with the event. That ask is a role-request; HNSO approves and locks the device in one tap. The result is a role-limited HNSO session scoped to the role.</li>
           <li><strong>Zero cross-bout or cross-NSO OCC collisions:</strong> Partition every Aurora DSQL table by <code>bout_id</code> and NSO write domain, and enforce fencing via <code>lease_epoch</code>.</li>
           <li><strong>Configurable generic rulesets:</strong> Implement the standard Flat Track Roller Derby root ruleset with data-driven overrides (such as sudden scoring, injury continuation, custom period/jam durations, foul-out limits, and single-period formats) plus a free-text <code>sanctioning_body</code> metadata field.</li>
-          <li><strong>Upstream attribution &amp; contribution:</strong> Credit <a href="https://github.com/rollerderby/scoreboard" target="_blank" rel="noopener noreferrer">CRG ScoreBoard (<code>rollerderby/scoreboard</code>)</a> as the upstream inspiration. Whenever updating overlapping logic—specifically ruleset edge cases, penalty definitions, or StatsBook <code>.xlsx</code> export mappings—document the delta and encourage contributing fixes back upstream via <a href="https://github.com/rollerderby/scoreboard/issues" target="_blank" rel="noopener noreferrer">upstream issues/PRs</a>.</li>
+          <li><strong>Upstream attribution &amp; deltas:</strong> Credit <a href="https://github.com/rollerderby/scoreboard" target="_blank" rel="noopener noreferrer">CRG ScoreBoard (<code>rollerderby/scoreboard</code>)</a> as the upstream reference. Implement against its source and tests at commit <code>48770a1</code>; where CRG diverges from the WFTDA rules, follow the rules and label the delta in the contract test. Confirm a suspected CRG bug in CRG&#39;s own code before calling it upstream behavior.</li>
         </ul>
       </div>
     </div>
@@ -454,12 +451,13 @@ ol.sources-list li {
     <div class="span-8 measure">
       <h2>Apply role-partitioned Aurora DSQL migrations one statement at a time</h2>
       <p>
-        Aurora DSQL requires single-statement DDL execution and asynchronous index creation (<code>CREATE INDEX ASYNC</code> / <code>CREATE UNIQUE INDEX ASYNC</code>). More than one bout can run at the same time, including in different locations. Partition every live table by <code>bout_id</code> and NSO write domain so concurrent bouts, and concurrent NSOs in a bout (SBO, SK1, SK2, PLT1, PLT2, PBT), never contend on the same rows. Wrap all DSQL transactions in a bounded retry helper for <code>SQLSTATE 40001</code>.
+        Aurora DSQL requires one DDL statement per transaction, nullable <code>ADD COLUMN</code> without defaults, and asynchronous index creation (<code>CREATE INDEX ASYNC</code> / <code>CREATE UNIQUE INDEX ASYNC</code>). Each file in <code>internal/store/dsql/migrations/</code> holds one statement; <code>cmd/migrate</code> applies them in order and records each with its checksum in <code>schema_migrations</code>, so reruns skip applied files and an edited applied file stops the run. Never drop and recreate a live table; retire it under a new name instead (0014–0016 replaced <code>bout_idempotency_keys</code> with <code>command_idempotency_keys</code>). More than one bout can run at the same time, including in different locations: commands for one bout serialize on its <code>bouts</code> row (<code>SELECT … FOR UPDATE</code>) so replay, lease checks, and projections see one order, while different bouts never contend. Wrap all DSQL transactions in a bounded retry helper for <code>SQLSTATE 40001</code>. <code>bout_events</code> is the source of truth; <code>bout_clock_snapshots</code> holds an engine checkpoint every 25 events to bound replay, and the other tables are projections rewritten only where a command changed them.
       </p>
     </div>
 
     <div class="span-12">
-<pre class="code-block">-- Core bout record (organization-agnostic ruleset &amp; optional sanctioning label)
+<pre class="code-block">-- Effective schema after every migration. Authoritative source: internal/store/dsql/migrations/.
+-- cmd/migrate also keeps schema_migrations (version, checksum, applied_at). bout_clocks.clock_type: period | jam | lineup | timeout.
 CREATE TABLE IF NOT EXISTS bouts (
   bout_id          TEXT PRIMARY KEY,
   short_code       TEXT NOT NULL,
@@ -467,17 +465,16 @@ CREATE TABLE IF NOT EXISTS bouts (
   sanctioning_body TEXT NOT NULL DEFAULT '',
   ruleset_id       TEXT NOT NULL DEFAULT 'standard-flat-track',
   ruleset_json     TEXT NOT NULL,
-  status           TEXT NOT NULL DEFAULT 'scheduled', -- scheduled | live | final
-  current_period   INT  NOT NULL DEFAULT 0,
-  current_jam      INT  NOT NULL DEFAULT 0,
+  status           TEXT NOT NULL DEFAULT 'scheduled',
+  current_period   INT NOT NULL DEFAULT 0,
+  current_jam      INT NOT NULL DEFAULT 0,
   in_jam           BOOLEAN NOT NULL DEFAULT FALSE,
   in_overtime      BOOLEAN NOT NULL DEFAULT FALSE,
   in_sudden_score  BOOLEAN NOT NULL DEFAULT FALSE,
-  created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  join_pin_hash    TEXT
 );
-CREATE UNIQUE INDEX ASYNC IF NOT EXISTS idx_bouts_short_code ON bouts (short_code);
 
--- Timestamp-anchored clocks (SBO single-writer; clock_type: period|jam|lineup|timeout|intermission)
 CREATE TABLE IF NOT EXISTS bout_clocks (
   bout_id              TEXT NOT NULL,
   clock_type           TEXT NOT NULL,
@@ -489,7 +486,6 @@ CREATE TABLE IF NOT EXISTS bout_clocks (
   PRIMARY KEY (bout_id, clock_type)
 );
 
--- Non-destructive clockUndo ring buffer (retain last 5 pre-transition clock snapshots)
 CREATE TABLE IF NOT EXISTS bout_clock_snapshots (
   bout_id        TEXT NOT NULL,
   snapshot_seq   BIGINT NOT NULL,
@@ -499,36 +495,36 @@ CREATE TABLE IF NOT EXISTS bout_clock_snapshots (
   PRIMARY KEY (bout_id, snapshot_seq)
 );
 
--- Device-bound role locks &amp; HNSO named-role approval queue (auto-populates StatsBook IGRF)
 CREATE TABLE IF NOT EXISTS bout_role_locks (
-  bout_id        TEXT NOT NULL,
-  role           TEXT NOT NULL, -- sbo | jt | sk1 | sk2 | plt1 | plt2 | pbt | hnso
-  device_id      TEXT NOT NULL,
-  official_name  TEXT NOT NULL, -- e.g. 'Ben'
-  status         TEXT NOT NULL, -- pending | locked | revoked
-  lease_epoch    BIGINT NOT NULL DEFAULT 1,
-  updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  bout_id       TEXT NOT NULL,
+  role          TEXT NOT NULL,
+  device_id     TEXT NOT NULL,
+  official_name TEXT NOT NULL,
+  status        TEXT NOT NULL,
+  lease_epoch   BIGINT NOT NULL DEFAULT 1,
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (bout_id, role, device_id)
 );
 
--- Disjoint NSO write tables (SK1/SK2 isolated by team_id; PLT by position; PBT by UUID)
 CREATE TABLE IF NOT EXISTS scoring_trips (
-  bout_id      TEXT NOT NULL,
-  period_no    INT  NOT NULL,
-  jam_no       INT  NOT NULL,
-  team_id      TEXT NOT NULL,
-  trip_no      INT  NOT NULL,
-  points       INT  NOT NULL DEFAULT 0,
-  after_sp     BOOLEAN NOT NULL DEFAULT FALSE,
+  bout_id          TEXT NOT NULL,
+  period_no        INT NOT NULL,
+  jam_no           INT NOT NULL,
+  team_id          TEXT NOT NULL,
+  trip_no          INT NOT NULL,
+  points           INT NOT NULL DEFAULT 0,
+  after_sp         BOOLEAN NOT NULL DEFAULT FALSE,
+  before_star_pass INT,
+  after_star_pass  INT,
   PRIMARY KEY (bout_id, period_no, jam_no, team_id, trip_no)
 );
 
 CREATE TABLE IF NOT EXISTS fieldings (
   bout_id      TEXT NOT NULL,
-  period_no    INT  NOT NULL,
-  jam_no       INT  NOT NULL,
+  period_no    INT NOT NULL,
+  jam_no       INT NOT NULL,
   team_id      TEXT NOT NULL,
-  position     TEXT NOT NULL, -- jammer | pivot | blocker1 | blocker2 | blocker3
+  position     TEXT NOT NULL,
   skater_id    TEXT NOT NULL,
   not_on_track BOOLEAN NOT NULL DEFAULT FALSE,
   PRIMARY KEY (bout_id, period_no, jam_no, team_id, position)
@@ -541,12 +537,28 @@ CREATE TABLE IF NOT EXISTS box_trips (
   skater_id            TEXT NOT NULL,
   is_current           BOOLEAN NOT NULL DEFAULT TRUE,
   clock_running        BOOLEAN NOT NULL DEFAULT FALSE,
-  base_ms              BIGINT  NOT NULL DEFAULT 30000,
-  started_at_server_ms BIGINT  NOT NULL DEFAULT 0,
+  base_ms              BIGINT NOT NULL DEFAULT 30000,
+  started_at_server_ms BIGINT NOT NULL DEFAULT 0,
+  penalties            INT,
+  duration_ms          BIGINT,
+  timing_stopped       BOOLEAN,
+  started_in_period    INT,
+  started_in_jam       INT,
+  started_between_jams BOOLEAN,
+  ended_in_period      INT,
+  ended_in_jam         INT,
+  ended_between_jams   BOOLEAN,
+  role                 TEXT,
+  in_queue             BOOLEAN,
+  standing             BOOLEAN,
+  removed_from_play    BOOLEAN,
+  standing_beside_box  BOOLEAN,
+  shortened_to_ms      BIGINT,
+  substituted_by       TEXT,
+  penalty_codes_json   TEXT,
   PRIMARY KEY (bout_id, box_trip_id)
 );
 
--- Append-only event log (WSS gap catch-up + audit actor_name + StatsBook replay)
 CREATE TABLE IF NOT EXISTS bout_events (
   bout_id      TEXT NOT NULL,
   seq          BIGINT NOT NULL,
@@ -558,25 +570,86 @@ CREATE TABLE IF NOT EXISTS bout_events (
   PRIMARY KEY (bout_id, seq)
 );
 
--- Sponsor assets &amp; bout placements (images served directly via CloudFront + S3)
 CREATE TABLE IF NOT EXISTS sponsors (
-  league_id    TEXT NOT NULL,
-  sponsor_id   TEXT NOT NULL,
-  name         TEXT NOT NULL,
-  tier         TEXT NOT NULL, -- presenting | intermission | banner | ticker
-  asset_key    TEXT NOT NULL, -- S3 key: sponsors/{league_id}/{asset_id}.webp
-  click_url    TEXT,
-  display_ms   INT  NOT NULL DEFAULT 10000,
-  active       BOOLEAN NOT NULL DEFAULT TRUE,
+  league_id  TEXT NOT NULL,
+  sponsor_id TEXT NOT NULL,
+  name       TEXT NOT NULL,
+  tier       TEXT NOT NULL,
+  asset_key  TEXT NOT NULL,
+  click_url  TEXT,
+  display_ms INT NOT NULL DEFAULT 10000,
+  active     BOOLEAN NOT NULL DEFAULT TRUE,
   PRIMARY KEY (league_id, sponsor_id)
 );
 
 CREATE TABLE IF NOT EXISTS bout_sponsors (
-  scope_id     TEXT NOT NULL, -- bout_id
-  sponsor_id   TEXT NOT NULL,
-  sort_order   INT  NOT NULL DEFAULT 0,
+  scope_id   TEXT NOT NULL,
+  sponsor_id TEXT NOT NULL,
+  sort_order INT NOT NULL DEFAULT 0,
   PRIMARY KEY (scope_id, sponsor_id)
-);</pre>
+);
+
+CREATE TABLE IF NOT EXISTS command_idempotency_keys (
+  bout_id         TEXT NOT NULL,
+  actor_role      TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  request_hash    TEXT NOT NULL,
+  seq             BIGINT NOT NULL,
+  response_json   TEXT NOT NULL,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  expires_at      TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (bout_id, actor_role, idempotency_key)
+);
+
+CREATE TABLE IF NOT EXISTS jam_scores (
+  bout_id           TEXT NOT NULL,
+  period_no         INT NOT NULL,
+  jam_no            INT NOT NULL,
+  team_id           TEXT NOT NULL,
+  lead              BOOLEAN NOT NULL DEFAULT FALSE,
+  lost              BOOLEAN NOT NULL DEFAULT FALSE,
+  calloff           BOOLEAN NOT NULL DEFAULT FALSE,
+  injury            BOOLEAN NOT NULL DEFAULT FALSE,
+  no_initial        BOOLEAN NOT NULL DEFAULT FALSE,
+  star_pass_trip    INT NOT NULL DEFAULT 0,
+  first_trip        INT NOT NULL DEFAULT 1,
+  immediate_scoring BOOLEAN NOT NULL DEFAULT FALSE,
+  PRIMARY KEY (bout_id, period_no, jam_no, team_id)
+);
+
+CREATE TABLE IF NOT EXISTS bout_skaters (
+  bout_id         TEXT NOT NULL,
+  team_id         TEXT NOT NULL,
+  skater_id       TEXT NOT NULL,
+  skater_number   TEXT NOT NULL,
+  skater_name     TEXT NOT NULL DEFAULT '',
+  is_captain      BOOLEAN NOT NULL DEFAULT FALSE,
+  is_alternate    BOOLEAN NOT NULL DEFAULT FALSE,
+  fouled_out      BOOLEAN NOT NULL DEFAULT FALSE,
+  expelled        BOOLEAN NOT NULL DEFAULT FALSE,
+  safety_removed  BOOLEAN NOT NULL DEFAULT FALSE,
+  injury_sit_out  INT NOT NULL DEFAULT 0,
+  period_injuries INT NOT NULL DEFAULT 0,
+  removed_period  INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (bout_id, team_id, skater_id)
+);
+
+CREATE TABLE IF NOT EXISTS bout_penalties (
+  bout_id        TEXT NOT NULL,
+  team_id        TEXT NOT NULL,
+  penalty_id     INT NOT NULL,
+  skater_id      TEXT NOT NULL,
+  code           TEXT NOT NULL,
+  period_no      INT NOT NULL,
+  jam_no         INT NOT NULL,
+  role           TEXT NOT NULL,
+  captain_served BOOLEAN NOT NULL DEFAULT FALSE,
+  box_trip_id    TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (bout_id, team_id, penalty_id)
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS idx_bouts_short_code ON bouts (short_code);
+CREATE INDEX ASYNC IF NOT EXISTS idx_command_idempotency_keys_expires_at ON command_idempotency_keys (expires_at);</pre>
     </div>
   </section>
 
@@ -589,6 +662,12 @@ CREATE TABLE IF NOT EXISTS bout_sponsors (
       </p>
       <p>
         On the client, the locked SBO laptop runs a dedicated Web Worker computing elapsed time from <code>performance.now()</code> (never summing <code>setInterval</code> ticks) and emits only state transitions stamped with server-aligned time (calibrated via a 3-sample <code>GET /api/time</code> RTT median). Any second device opening the SBO view renders automatically in read-only <strong>Standby SBO</strong> mode until the logged-in Head NSO clicks <em>Transfer Master Clock</em>.
+      </p>
+      <p>
+        <strong>Clock skew:</strong> The server honors a client <code>at_ms</code> only on clock taps (jams, timeouts, periods, overtime, undo, clock sets) and only within <code>MaxClockSkew</code> (default ±15 s) of server time; anything further is refused with <code>422 clock_skew</code> so the device resyncs via <code>GET /api/time</code>. Every other command is server-stamped. A stamp earlier than the bout&#39;s last committed command is clamped forward to it, so a stale or reordered tap can never wedge a bout.
+      </p>
+      <p>
+        <strong>Role matrix (WFTDA 5.1):</strong> <code>sbo</code> or <code>jt</code> start and end jams and timeouts; only <code>sbo</code> ends periods, sets clocks, and undoes clock transitions; Head Referee rulings (overtime, additional jam, review retained, injury continuation) arrive through <code>sbo</code> or <code>hnso</code>; <code>sbo</code>, <code>jt</code>, or <code>hnso</code> stop a jam for injury; <code>sk1</code>/<code>sk2</code> own Home/Away scoring; <code>plt1</code>/<code>plt2</code> own Home/Away lineups and penalties (<code>hnso</code> may also record penalties and skater injuries); <code>hnso</code> loads rosters and removes skaters from play; <code>pbt</code> owns the box. Team-bound roles are pinned to their side.
       </p>
     </div>
 
@@ -675,7 +754,7 @@ type Broadcaster interface {
           <line x1="450" y1="276" x2="98" y2="276" stroke="#34D399" stroke-width="1.6" marker-end="url(#seq-em)"/>
           <text x="274" y="267" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#CBD5E1">Unlock PLT1 console (auto-logs "Ben" to IGRF)</text>
         </svg>
-        <figcaption>Scoped role tokens expire automatically when <code>bouts.status = 'final'</code> (or after 12 hours). The HNSO password session must not remain on a device once that device is locked to a named NSO role.</figcaption>
+        <figcaption>Scoped role tokens expire automatically when <code>bouts.status = 'final'</code> (or after 12 hours). Every request also needs the bout&#39;s join PIN, so a photographed QR alone cannot queue claims. The HNSO password session must not remain on a device once that device is locked to a named NSO role.</figcaption>
       </figure>
     </div>
   </section>
@@ -707,22 +786,37 @@ type Broadcaster interface {
           <tr>
             <td><code>GET /api/bouts/:code/public-snapshot</code></td>
             <td>Public (2s CF cache)</td>
-            <td>Initial spectator hydration (includes active sponsor manifest); shields Lambda &amp; DSQL from halftime QR spikes</td>
+            <td>Spectator hydration: clocks, score, per-team timeouts, reviews, current jam, box timers, and penalty counts, plus the active sponsor manifest (same-origin <code>/sponsors/</code> assets, http(s) click URLs only)</td>
+          </tr>
+          <tr>
+            <td><code>GET /api/bouts/:id/events?after_seq=</code></td>
+            <td>Role JWT (current lease) or HNSO login</td>
+            <td>NSO gap catch-up: up to 200 events after <code>after_seq</code>, rebuilt from the nearest checkpoint, plus <code>latest_seq</code>; spectators rehydrate from the snapshot instead</td>
+          </tr>
+          <tr>
+            <td><code>GET /api/bouts/:id/role-locks</code></td>
+            <td>Role JWT or HNSO login</td>
+            <td>Catch-up for missed <code>/hnso</code> and <code>/nso</code> fan-out; HNSO sees pending requests and device ids, an NSO sees locked roles and only its own device id</td>
           </tr>
           <tr>
             <td><code>POST /api/bouts/:id/commands</code></td>
             <td>Scoped Role JWT</td>
-            <td>Requires <code>Idempotency-Key</code>; validates <code>device_id</code> + <code>lease_epoch</code>; commits DSQL + 1 AppSync POST</td>
+            <td>Requires <code>Idempotency-Key</code> (scoped per role, 24 h TTL); checks <code>device_id</code> + <code>lease_epoch</code> before returning any cached result; <code>400</code> on missing or invalid arguments, <code>422 clock_skew</code>, <code>410</code> once final; commits DSQL + 1 AppSync POST without <code>actor_role</code></td>
           </tr>
           <tr>
             <td><code>POST /api/bouts/:id/role-requests</code></td>
-            <td>Public (Bout QR Ask)</td>
-            <td>Another device that scanned the bout QR asks to use a named HNSO role; creates a <code>pending</code> row in <code>bout_role_locks</code> with <code>official_name</code> + <code>device_id</code> and alerts HNSO. Does not create an account</td>
+            <td>Public (Bout QR + join PIN)</td>
+            <td>Another device that scanned the bout QR asks to use a named HNSO role with the bout&#39;s <code>join_pin</code>; creates a <code>pending</code> row in <code>bout_role_locks</code> with <code>official_name</code> + <code>device_id</code> and alerts HNSO; at most 8 pending per role (<code>429</code>). Does not create an account</td>
           </tr>
           <tr>
             <td><code>POST /api/bouts/:id/role-locks/approve</code></td>
             <td>HNSO Password Login</td>
-            <td>Atomically locks role, bumps <code>lease_epoch</code>, mints a role-limited HNSO session (scoped JWT), or transfers Master Clock</td>
+            <td>Atomically locks role, bumps <code>lease_epoch</code>, mints a role-limited HNSO session (scoped JWT), or transfers Master Clock. The service takes an <code>HNSOAuthenticator</code>; the password login itself ships with <code>cmd/api</code></td>
+          </tr>
+          <tr>
+            <td><code>POST /api/bouts/:id/finalize</code></td>
+            <td>HNSO Password Login</td>
+            <td>Only after regulation and any overtime end (<code>409 bout_not_over</code>); sets <code>status = final</code> and publishes <code>bout_final</code>; later commands, claims, and approvals get <code>410</code></td>
           </tr>
           <tr>
             <td><code>WSS /bouts/{id}/public</code></td>
@@ -732,12 +826,12 @@ type Broadcaster interface {
           <tr>
             <td><code>POST /api/leagues/:id/sponsors/upload-url</code></td>
             <td>HNSO Password Login</td>
-            <td>Returns short-lived S3 pre-signed <code>PUT</code> URL (<code>&lt;=500 KB</code> banner / <code>&lt;=2 MB</code> slide); media bypasses Lambda</td>
+            <td>Milestone 3, not built: returns short-lived S3 pre-signed <code>PUT</code> URL under <code>sponsors/</code> (<code>&lt;=500 KB</code> banner / <code>&lt;=2 MB</code> slide); media bypasses Lambda</td>
           </tr>
           <tr>
             <td><code>WSS /bouts/{id}/nso</code> &amp; <code>/hnso</code></td>
-            <td>AppSync OnSubscribe</td>
-            <td>Authorizer validates scoped JWT; carries penalty box timers, undo snapshots, and approval queue</td>
+            <td>AppSync OnSubscribe (Milestone 3)</td>
+            <td>Fail closed until the Lambda authorizer validates the scoped JWT; until then devices recover through <code>GET role-locks</code> and <code>GET events</code></td>
           </tr>
         </tbody>
       </table>
@@ -771,12 +865,12 @@ type Broadcaster interface {
           <tr>
             <td><code>infra/apigateway.tf</code></td>
             <td>API Gateway HTTP API v2</td>
-            <td><code>payload_format_version = "2.0"</code>; default stage throttle <code>200 req/s</code>, <code>400</code> burst</td>
+            <td><code>payload_format_version = "2.0"</code>; default stage throttle <code>200 req/s</code>, <code>400</code> burst, tighter per-route limits on <code>role-requests</code>, <code>events</code>, and <code>public-snapshot</code>; CORS limited to the app domain; JSON access logs</td>
           </tr>
           <tr>
             <td><code>infra/lambda.tf</code></td>
             <td>ARM64 Go 1.26 Lambdas</td>
-            <td><code>api</code> Lambda + SQS-triggered <code>statsbook-worker</code> Lambda; least-privilege IAM policies</td>
+            <td><code>api</code> Lambda + SQS-triggered <code>statsbook-worker</code> Lambda; least-privilege IAM; token key, HNSO auth, and origin secret from SSM; <code>SITE_BUCKET</code> with scoped S3; a precondition fails plan when <code>bin/*.zip</code> is missing</td>
           </tr>
           <tr>
             <td><code>infra/dsql.tf</code></td>
@@ -786,7 +880,7 @@ type Broadcaster interface {
           <tr>
             <td><code>infra/appsync_events.tf</code></td>
             <td>AppSync Event API + Namespaces</td>
-            <td><code>/bouts/*</code> namespace; IAM publish from <code>api</code> Lambda; JS <code>OnSubscribe</code> handler gating <code>/nso</code> &amp; <code>/hnso</code></td>
+            <td><code>/bouts/*</code> namespace; IAM publish from <code>api</code> Lambda; public subscribe API keys in expiring slots (<code>appsync_public_keys</code>, <code>appsync_active_key_slot</code>); <code>/nso</code> &amp; <code>/hnso</code> fail closed until the Milestone 3 Lambda authorizer ships</td>
           </tr>
           <tr>
             <td><code>infra/budget.tf</code></td>
@@ -816,7 +910,7 @@ type Broadcaster interface {
     <div class="col-7-12 measure">
       <h2>Zero-install failover covers standard venues; keep cmd/local optional</h2>
       <p>
-        Standard bouts run <strong>100% in the browser on AWS</strong> with zero local software. Primary failover relies on three zero-install layers: browser Service Worker (<code>sw.js</code>) + IndexedDB outbox (<code>idbOutbox.js</code>, namespaced by <code>bout_id</code>) keep clocks ticking and buffer NSO taps across 15–30s Wi-Fi blips; spare laptops/tablets take over dead hardware via HNSO <em>Transfer Master Clock</em> or QR rejoin; and switching the rink router or SBO laptop to a <strong>phone mobile hotspot</strong> survives full venue Wi-Fi outages (a 2-hour bout uses ~1–5 MB of JSON traffic).
+        Standard bouts run <strong>100% in the browser on AWS</strong> with zero local software. Primary failover relies on three zero-install layers: browser Service Worker (<code>sw.js</code>) + IndexedDB outbox (<code>idbOutbox.js</code>, namespaced by <code>bout_id</code>) keep clocks ticking and buffer NSO taps across short Wi-Fi blips (clock taps older than the server&#39;s 15 s skew window are refused with <code>clock_skew</code> on replay and surface to the SBO to re-enter with <code>clock_undo</code> or a clock set; other taps replay server-stamped); spare laptops/tablets take over dead hardware via HNSO <em>Transfer Master Clock</em> or QR rejoin; and switching the rink router or SBO laptop to a <strong>phone mobile hotspot</strong> survives full venue Wi-Fi outages (a 2-hour bout uses ~1–5 MB of JSON traffic).
       </p>
       <p>
         Because the Go core already isolates <code>store.Repository</code> and <code>pubsub.Broadcaster</code> behind interfaces, <code>cmd/local</code> (<code>jamline local</code> with SQLite + an embedded WebSocket hub) can be deferred as an <strong>optional post-v1 parachute</strong> strictly for zero-cell-signal venues—seeded from an exported browser JSON snapshot if needed.
@@ -835,7 +929,7 @@ type Broadcaster interface {
     <div class="span-8 measure">
       <h2>Frontend implementation guide: Modern Web Guidance, Preact signals, and 60 fps local clocks</h2>
       <p>
-        Build <code>web/</code> as a zero-framework-bloat Vite + Preact SPA using <code>@preact/signals</code> for fine-grained reactivity, governed by Chrome's <a href="https://developer.chrome.com/docs/modern-web-guidance" target="_blank" rel="noopener noreferrer">Modern Web Guidance</a> Baseline standards. Before writing frontend code, install the skills directly into the coding agent via <code>npx modern-web-guidance@latest install</code> (or <code>gemini extensions install https://github.com/GoogleChrome/modern-web-guidance --auto-update</code> per the <a href="https://developer.chrome.com/docs/modern-web-guidance/get-started" target="_blank" rel="noopener noreferrer">Get Started guide</a>) so the agent avoids legacy workarounds and uses native browser APIs.
+        Build <code>web/</code> as a zero-framework-bloat Vite + Preact SPA using <code>@preact/signals</code> for fine-grained reactivity, governed by Chrome's <a href="https://developer.chrome.com/docs/modern-web-guidance" target="_blank" rel="noopener noreferrer">Modern Web Guidance</a> Baseline standards. Before writing frontend code, install the skills directly into the coding agent via the version pinned in <code>web/package.json</code> (<code>npx --no-install modern-web-guidance install</code>) (or <code>gemini extensions install https://github.com/GoogleChrome/modern-web-guidance --auto-update</code> per the <a href="https://developer.chrome.com/docs/modern-web-guidance/get-started" target="_blank" rel="noopener noreferrer">Get Started guide</a>) so the agent avoids legacy workarounds and uses native browser APIs.
       </p>
       <ul class="clean-list">
         <li><strong>CSS Architecture (<a href="https://developer.chrome.com/docs/modern-web-guidance/guides/css/css" target="_blank" rel="noopener noreferrer">CSS Guide</a>):</strong> Avoid global CSS resets; isolate components with <code>@scope</code>, <code>:is()</code>/<code>:where()</code>/<code>:not()</code>, native CSS nesting, and <code>currentColor</code>. Use logical properties (<code>padding-block</code>, <code>margin-inline</code>) for text/UI flow and logical container units (<code>cqi</code>/<code>cqb</code>), while keeping physical left/right positioning where Home vs. Away scoreboard sides must not flip.</li>
@@ -989,7 +1083,7 @@ type Broadcaster interface {
       <h3>Sponsor Advertising Placements &amp; Auto-Intermission Takeover</h3>
       <ul class="clean-list">
         <li><strong>Mobile &amp; Tablet Spectators (<code>/b/:code</code>):</strong> Render a non-intrusive rotating sponsor strip below the score card using CloudFront-cached WebP/SVG assets, with clickable <code>click_url</code> links opening in a new tab.</li>
-        <li><strong>Arena Jumbotron (<code>?mode=arena</code>):</strong> Display a compact lower sponsor ticker during active jams, and automatically trigger a fullscreen sponsor slide rotation whenever <code>bout_clocks</code> enters Intermission or Timeout—clearing instantaneously on <code>StartJam</code>.</li>
+        <li><strong>Arena Jumbotron (<code>?mode=arena</code>):</strong> Display a compact lower sponsor ticker during active jams, and automatically trigger a fullscreen sponsor slide rotation whenever the bout is between periods or in a timeout (JamLine has no separate intermission clock)—clearing instantaneously on <code>StartJam</code>.</li>
         <li><strong>OBS Overlay (<code>?mode=overlay&amp;sponsors=1</code>):</strong> Support an optional corner/lower-third sponsor bug in OBS.</li>
         <li><strong>Hard NSO Ad-Free Invariant:</strong> Never render sponsor banners, slides, or trackers on any <code>/b/:code/nso/*</code> console. If using the optional <code>cmd/local</code> offline binary, serve cached sponsor assets directly from local disk alongside the SPA.</li>
       </ul>
@@ -1013,28 +1107,8 @@ type Broadcaster interface {
     </div>
 
     <div class="col-7-12">
-      <h3>Copy-Ready Root <code>AGENTS.md</code></h3>
-<pre class="code-block"># AGENTS.md — JamLine (jamline.app)
-
-## Stack
-Go 1.26 (ARM64 Lambda) | Vite+Preact+Signals | Aurora DSQL (PG16 local) | AppSync Events | OpenTofu
-
-## Hard Rules
-- internal/engine: zero external deps. Anchor clocks only; never tick clocks server-side.
-- Engine/rules/StatsBook: implement against CRG ScoreBoard (https://github.com/rollerderby/scoreboard) source and tests. Port cases into tests/contracts/. Note any delta from CRG in the test or a why-comment; do not treat a test-only shortcut as CRG behavior. Confirm a suspected CRG bug in their code before considering an upstream issue.
-- Comments: ONLY non-obvious "why" (concurrency, fencing, browser quirks). Zero "what" comments.
-- Docs/Prompts: terse imperative bullets only. Zero fluff.
-- No governing-body hardcoding; use ruleset config + bouts.sanctioning_body.
-- NSO routes (/nso/*): strictly ad-free.
-- Frontend: follow Chrome Modern Web Guidance (@scope, cqi, &lt;dialog&gt;, popover, native JS).
-
-## Testing (Pets vs. Cattle)
-- TDD unit tests = cattle: write *_local_test.go / *.local.test.js locally; NEVER commit/push.
-- Contract tests = pets: commit 1:1 user-story specs in tests/contracts/ &amp; chained story-string vignettes in tests/vignettes/.
-- Schema/API/AppSync changes require matching contract test updates in same commit.
-
-## Pre-Commit Gate
-mise run check   # runs test:contracts, infra:validate, web:legacy-scan, web:e2e</pre>
+      <h3>Root <code>AGENTS.md</code> is the only copy</h3>
+      <p>Keep the agent rules in the repository root <code>AGENTS.md</code> and nowhere else; this guide does not duplicate it, so the two cannot drift.</p>
     </div>
   </section>
 
@@ -1043,46 +1117,52 @@ mise run check   # runs test:contracts, infra:validate, web:legacy-scan, web:e2e
     <div class="col-1-6 measure">
       <h2>Enforce local and CI/CD parity with mise file-based tasks</h2>
       <p>
-        Pin every toolchain binary and optional Python/Node virtualenv in a single root <code>.mise.toml</code> using <a href="https://mise.jdx.dev/" target="_blank" rel="noopener noreferrer">jdx's <code>mise</code></a>. Define all build, test, lint, and deploy workflows as standalone executable scripts under <code>mise-tasks/</code> (never inline TOML <code>[tasks]</code> blocks) so local shells and GitHub Actions (via <code>jdx/mise-action</code>) execute the exact same scripts.
+        Pin every toolchain binary in a single root <code>.mise.toml</code> using <a href="https://mise.jdx.dev/" target="_blank" rel="noopener noreferrer">jdx's <code>mise</code></a>. Define all build, test, lint, and deploy workflows as standalone executable scripts under <code>mise-tasks/</code> (never inline TOML <code>[tasks]</code> blocks) so local shells and GitHub Actions (via <code>jdx/mise-action</code>) execute the exact same scripts.
       </p>
       <ul class="clean-list">
-        <li><strong>File-based tasks only:</strong> Use executable scripts in <code>mise-tasks/&lt;group&gt;/&lt;task&gt;</code> with <code>#MISE description="..."</code> and <code>#MISE depends=[...]</code> headers. Separate scripts get full shellcheck/editor support and stay diffable.</li>
-        <li><strong>Identical local &amp; CI entrypoints:</strong> CI workflows must only call <code>mise run &lt;task&gt;</code> (e.g., <code>mise run check</code>, <code>mise run deploy:prod</code>)—never duplicate bash logic inside <code>.github/workflows/*.yml</code>.</li>
-        <li><strong>Isolated virtualenvs &amp; local services:</strong> Manage any Python tooling (e.g., OpenAPI/StatsBook validation scripts) via <code>mise</code>-managed <code>.venv</code> and local PostgreSQL 16 via <code>mise run db:up</code>.</li>
+        <li><strong>File-based tasks only:</strong> Use executable scripts in <code>mise-tasks/&lt;group&gt;/&lt;task&gt;</code> with <code>#MISE description="..."</code> and <code>#MISE depends=[...]</code> headers; <code>lint:shell</code> runs shellcheck on all of them.</li>
+        <li><strong>Identical local &amp; CI entrypoints:</strong> CI workflows only call <code>mise run &lt;task&gt;</code>; never duplicate bash logic inside <code>.github/workflows/*.yml</code>.</li>
+        <li><strong>No false greens:</strong> A gate that cannot run says <code>NOT RUN</code>; skipping database stories needs an explicit <code>JAMLINE_SKIP_DB_TESTS=1</code>. Network-dependent scanners (<code>lint:vuln</code>, <code>lint:iac</code>) are pinned and run in CI, not pre-commit.</li>
+        <li><strong>Local services:</strong> Run PostgreSQL 16 via <code>mise run db:up</code>; set <code>JAMLINE_PG_PORT</code> when 5432 is taken.</li>
       </ul>
     </div>
 
     <div class="col-7-12">
       <h3><code>.mise.toml</code> &amp; <code>mise-tasks/</code> Layout</h3>
-<pre class="code-block amber"># .mise.toml (pins tools &amp; optional .venv only; tasks live in mise-tasks/)
+<pre class="code-block amber"># .mise.toml (pins tools only; tasks live in mise-tasks/)
 [tools]
 go = "1.26"
 node = "22"
-opentofu = "1.9"
-
-[env]
-_.python.venv = { path = ".venv", create = true }
+opentofu = "1.12"
+lefthook = "2.2.4"
+shellcheck = "0.10.0"
+"github:convco/convco" = "0.7.2"
 
 # Executable file-based task tree:
 mise-tasks/
-├── check                # MISE depends=["test:contracts","infra:validate","web:legacy-scan","web:e2e"]
-├── dev                  # Starts local PG16, Go API, and Vite dev server
+├── check                # lint:go, lint:shell, test:contracts, infra:validate, web:legacy-scan, web:e2e, web:vignettes
+├── lint/
+│   ├── go               # gofmt -l + go vet ./...
+│   ├── shell            # shellcheck on every task script
+│   ├── vuln             # pinned govulncheck (network; CI)
+│   └── iac              # pinned trivy config scan of infra/ (network; CI)
 ├── db/
-│   ├── up               # Starts local postgres:16-alpine container
-│   └── migrate          # Runs single-statement DDL migrations
+│   ├── up               # Starts local postgres:16-alpine on ${JAMLINE_PG_PORT:-5432}
+│   └── migrate          # go run ./cmd/migrate (PG via JAMLINE_DATABASE_URL, DSQL via DSQL_ENDPOINT)
 ├── build/
-│   ├── api              # GOOS=linux GOARCH=arm64 go build bootstrap
-│   ├── worker           # Builds StatsBook .xlsx SQS worker
-│   └── web              # Builds Vite + Preact static bundle
+│   ├── api              # Deterministic bin/api.zip (bootstrap at root); fails while cmd/api is empty
+│   ├── worker           # Deterministic bin/worker.zip; fails while cmd/worker is empty
+│   └── web              # npm ci + Vite build; fails while web/package.json is missing
 ├── test/
-│   └── contracts        # Runs go test -race ./tests/contracts/...
+│   └── contracts        # go test -race ./...; DB stories fail without a DB unless JAMLINE_SKIP_DB_TESTS=1
 ├── web/
-│   ├── legacy-scan      # Runs Chrome Modern Web Guidance legacy-scan
-│   ├── vignettes        # Runs tests/vignettes/ Playwright E2E + walkthrough HTML
-│   └── e2e              # Alias / CI gate for full vignette &amp; viewport suite
+│   ├── legacy-scan      # Pinned modern-web-guidance via npx --no-install
+│   ├── e2e              # Playwright viewport + OBS overlay suite
+│   └── vignettes        # tests/vignettes/ stories + walkthrough HTML
 └── infra/
-    ├── validate         # Runs tofu fmt -check &amp;&amp; tofu validate
-    └── deploy           # Builds artifacts + runs tofu apply</pre>
+    ├── validate         # tofu fmt -check + tofu validate for infra/ and infra/domain/
+    └── deploy           # build:* → tofu apply → cmd/migrate + IAM grants → S3 sync → CloudFront invalidation</pre>
+      <p>Web gates print <code>NOT RUN</code> and <code>check</code> says so while <code>web/package.json</code> is absent; they fail if <code>web/src/</code> or <code>tests/vignettes/</code> has files without it. <code>.github/workflows/ci.yml</code> runs <code>db:migrate</code>, <code>check</code>, <code>lint:vuln</code>, and <code>lint:iac</code> against a PostgreSQL 16 service.</p>
     </div>
   </section>
 
@@ -1110,7 +1190,7 @@ mise-tasks/
     <div class="span-8 measure">
       <h2>Execute in four sequential milestones and pass every automated exit gate</h2>
       <p>
-        Do not start frontend work until Phase 1 passes flat-track state-machine contract tests in <code>tests/contracts/</code> ported from <code>rollerderby/scoreboard/tests/</code>. Never commit tests under <code>internal/engine/</code>. Each milestone below defines exact files to build and the automated check that must pass before advancing.
+        Do not start frontend work until Phase 1 passes flat-track state-machine contract tests in <code>tests/contracts/</code> ported from <code>rollerderby/scoreboard/tests/</code> (pinned commit <code>48770a1</code>), keeping only behavior that follows the WFTDA rules. Never commit tests under <code>internal/engine/</code>. Each milestone below defines exact files to build and the automated check that must pass before advancing.
       </p>
     </div>
 
@@ -1127,12 +1207,12 @@ mise-tasks/
           <tr>
             <td>1. Go Domain Engine</td>
             <td><code>internal/engine/{game,clock,jam,team,boxtrip,rules,undo}.go</code> + ported CRG cases in <code>tests/contracts/</code></td>
-            <td><code>mise run test:contracts</code> (<code>go test -race ./internal/... ./tests/contracts/...</code>) passes 100% of ported CRG JUnit cases (overtime, star pass, sudden scoring, injury continuation, box carryover, <code>clockUndo</code>). Committed tests live only in <code>tests/contracts/</code>; <code>internal/engine</code> stays test-free.</td>
+            <td><code>mise run test:contracts</code> (<code>go test -race ./...</code>) passes every ported CRG case that follows the WFTDA rules (overtime, star pass, sudden scoring, injury continuation, box carryover, <code>clockUndo</code>). Where CRG diverges from the rules, the contract test follows the rules and names the CRG delta. Committed tests live only in <code>tests/contracts/</code>; <code>internal/engine</code> stays test-free.</td>
           </tr>
           <tr>
             <td>2. DSQL, API &amp; OpenTofu</td>
             <td><code>internal/store/dsql/migrations/*.sql</code>, <code>internal/service/{commands,rolelocks}.go</code>, <code>infra/*.tf</code></td>
-            <td><code>tofu validate</code> clean; concurrency test with 12 goroutines on 1 bout + 3 simultaneous bouts completes with 0 unrecovered <code>40001</code> errors and rejects stale <code>lease_epoch</code></td>
+            <td><code>tofu validate</code> clean; concurrency test with 12 goroutines on 1 bout + 3 simultaneous bouts completes with 0 unrecovered <code>40001</code> errors and rejects stale <code>lease_epoch</code>; <code>mise run db:migrate</code> (<code>cmd/migrate</code>) reruns as a no-op and keeps live rows</td>
           </tr>
           <tr>
             <td>3. Preact SPA &amp; NSO UI</td>
