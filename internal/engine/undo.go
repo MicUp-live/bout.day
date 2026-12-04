@@ -10,12 +10,13 @@ var ErrNothingToUndo = errors.New("no clock transition is available to undo")
 type Transition string
 
 const (
-	TransitionStartJam      Transition = "start_jam"
-	TransitionEndJam        Transition = "end_jam"
-	TransitionEndPeriod     Transition = "end_period"
-	TransitionStartTimeout  Transition = "start_timeout"
-	TransitionEndTimeout    Transition = "end_timeout"
-	TransitionStartOvertime Transition = "start_overtime"
+	TransitionStartJam           Transition = "start_jam"
+	TransitionEndJam             Transition = "end_jam"
+	TransitionEndPeriod          Transition = "end_period"
+	TransitionStartTimeout       Transition = "start_timeout"
+	TransitionEndTimeout         Transition = "end_timeout"
+	TransitionStartOvertime      Transition = "start_overtime"
+	TransitionStartAdditionalJam Transition = "start_additional_jam"
 )
 
 const clockUndoDepth = 5

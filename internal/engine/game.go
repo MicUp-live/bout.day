@@ -153,13 +153,7 @@ func (g *Game) startJam(serverNowMs int64) error {
 		lateStart = jamGapMs > g.rules.LineupDurationMs
 		state.LineupClock = state.LineupClock.StopAt(serverNowMs)
 	case state.Phase == PhaseAfterTimeout:
-		warningElapsedMs := serverNowMs - g.timeoutEndedAtMs
-		gapAtTimeoutEndMs := g.timeoutEndedAtMs - g.lastJamEndedAtMs
-		if g.rules.LineupDurationMs-gapAtTimeoutEndMs >= g.rules.PostTimeoutStartLimitMs {
-			// If the minimum gap consumes the entire warning window, give officials the window once they can start.
-			warningElapsedMs = jamGapMs - g.rules.LineupDurationMs
-		}
-		lateStart = warningElapsedMs > g.rules.PostTimeoutStartLimitMs
+		lateStart = g.postTimeoutStartLate(serverNowMs)
 		// The period clock stays at zero during overtime and is not restarted after the timeout.
 		if !state.InOvertime {
 			state.PeriodClock = state.PeriodClock.StartAt(serverNowMs)
@@ -170,14 +164,7 @@ func (g *Game) startJam(serverNowMs int64) error {
 	if state.Phase != PhaseScheduled && jamGapMs < requiredGapMs {
 		return ErrLineupInProgress
 	}
-	jamDurationMs := g.rules.JamDurationMs
-	if state.InSuddenScoring && !state.InOvertime {
-		jamDurationMs = g.rules.SuddenScoringJamDurationMs
-	}
-	if state.NextJamTimeMs > 0 {
-		jamDurationMs = state.NextJamTimeMs
-		state.NextJamTimeMs = 0
-	}
+	jamDurationMs := g.nextJamDurationMs(&state)
 	var endedJam *jamScore
 	if continuation {
 		endedJam = g.jamScores[endedJamID]
@@ -188,20 +175,46 @@ func (g *Game) startJam(serverNowMs int64) error {
 		state.InOvertime = state.InOvertime || endedJam.overtime
 		state.InjuryContinuationUpcoming = false
 	}
+	g.commitJam(serverNowMs, state, jamDurationMs, lateStart, endedJam, snapshot)
+	return nil
+}
+
+func (g *Game) postTimeoutStartLate(serverNowMs int64) bool {
+	warningElapsedMs := serverNowMs - g.timeoutEndedAtMs
+	gapAtTimeoutEndMs := g.timeoutEndedAtMs - g.lastJamEndedAtMs
+	if g.rules.LineupDurationMs-gapAtTimeoutEndMs >= g.rules.PostTimeoutStartLimitMs {
+		// If the minimum gap consumes the entire warning window, give officials the window once they can start.
+		warningElapsedMs = serverNowMs - g.lastJamEndedAtMs - g.rules.LineupDurationMs
+	}
+	return warningElapsedMs > g.rules.PostTimeoutStartLimitMs
+}
+
+func (g *Game) nextJamDurationMs(state *GameState) int64 {
+	jamDurationMs := g.rules.JamDurationMs
+	if state.InSuddenScoring && !state.InOvertime {
+		jamDurationMs = g.rules.SuddenScoringJamDurationMs
+	}
+	if state.NextJamTimeMs > 0 {
+		jamDurationMs = state.NextJamTimeMs
+		state.NextJamTimeMs = 0
+	}
+	return jamDurationMs
+}
+
+func (g *Game) commitJam(serverNowMs int64, state GameState, jamDurationMs int64, lateStart bool, continued *jamScore, snapshot undoSnapshot) {
 	state.Jam++
 	state.JamClock = countdown(jamDurationMs).StartAt(serverNowMs)
 	state.JamStartLate = lateStart
 	state.Phase = PhaseJam
 	g.previousJamID = g.currentJamID()
 	g.state = state
-	jam := newJamScore(state.InOvertime || state.InSuddenScoring, state.InOvertime, endedJam)
+	jam := newJamScore(state.InOvertime || state.InSuddenScoring, state.InOvertime, continued)
 	g.jamScores[g.currentJamID()] = jam
 	g.jamOrder = append(g.jamOrder, g.currentJamID())
 	g.periodStatus = periodOpen
 	g.startBoxTimers(serverNowMs)
 	g.lastCommandMs = serverNowMs
 	g.undo.push(snapshot)
-	return nil
 }
 
 func (g *Game) EndJam(serverNowMs int64) error {
