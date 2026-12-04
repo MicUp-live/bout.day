@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+#MISE description="Run the CRG parity stories for the pure-Go engine (no database)"
+set -euo pipefail
+
+# Parity stories share tests/contracts with the database stories, so select them by file.
+files=(
+  additional_jam boxtrip clock clock_correction game injury lead overtime
+  roster_penalty score_correction scoring snapshot sudden_scoring
+  team_timeout timeout trip_correction undo
+)
+names=()
+for f in "${files[@]}"; do
+  mapfile -t found < <(sed -nE 's/^func (Test[A-Za-z0-9_]+)\(t \*testing\.T\).*/\1/p' "tests/contracts/${f}_test.go")
+  if [ "${#found[@]}" -eq 0 ]; then
+    echo "test:engine: no tests found in tests/contracts/${f}_test.go" >&2
+    exit 1
+  fi
+  names+=("${found[@]}")
+done
+pattern="^($(IFS='|'; echo "${names[*]}"))\$"
+echo "test:engine: ${#names[@]} parity stories from ${#files[@]} files"
+JAMLINE_SKIP_DB_TESTS=1 go test -race -count=1 -run "$pattern" ./tests/contracts
