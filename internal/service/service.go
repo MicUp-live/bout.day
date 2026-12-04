@@ -47,7 +47,6 @@ func New(cfg Config) (*Service, error) {
 type BoutSpec struct {
 	ID              string
 	ShortCode       string
-	TournamentID    string
 	LeagueID        string
 	SanctioningBody string
 	RulesetID       string
@@ -71,7 +70,7 @@ func (s *Service) CreateBout(ctx context.Context, spec BoutSpec) error {
 	}
 	return s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		return tx.InsertBout(ctx, store.Bout{
-			ID: spec.ID, ShortCode: spec.ShortCode, TournamentID: spec.TournamentID, LeagueID: spec.LeagueID,
+			ID: spec.ID, ShortCode: spec.ShortCode, LeagueID: spec.LeagueID,
 			SanctioningBody: spec.SanctioningBody, RulesetID: rulesetID, RulesetJSON: string(rules), Status: store.BoutScheduled,
 		})
 	})

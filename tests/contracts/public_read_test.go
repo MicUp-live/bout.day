@@ -21,23 +21,23 @@ func get(t *testing.T, b *backend, path string, out any) *http.Response {
 	return resp
 }
 
-// Story: a fan scans the halftime QR; the phone hydrates from one cacheable public snapshot carrying the live state and the bout's and tournament's active sponsors.
+// Story: a fan scans the halftime QR; the phone hydrates from one cacheable public snapshot carrying the live state and the bout's active sponsors.
 func TestSpectatorHydratesFromPublicSnapshotWithSponsorManifest(t *testing.T) {
 	b := newBackend(t)
 	ctx := context.Background()
-	bout, tournament, code := "bout-"+randomID(), "tour-"+randomID(), "c"+randomID()
+	bout, code := "bout-"+randomID(), "c"+randomID()
 	must(t, b.svc.CreateBout(ctx, service.BoutSpec{
-		ID: bout, ShortCode: code, TournamentID: tournament, LeagueID: "league-snap", SanctioningBody: "Flat Track Open",
+		ID: bout, ShortCode: code, LeagueID: "league-snap", SanctioningBody: "Flat Track Open",
 		Ruleset: engine.StandardFlatTrackRules(),
 	}))
 	_, err := b.pool.Exec(ctx, `INSERT INTO sponsors (league_id, sponsor_id, name, tier, asset_key, click_url, active) VALUES
 		('league-snap', 'sp-bout', 'Bout Bakery', 'banner', 'sponsors/league-snap/bakery.webp', 'https://bakery.example', TRUE),
-		('league-snap', 'sp-tour', 'Tour Tires', 'presenting', 'sponsors/league-snap/tires.webp', NULL, TRUE),
+		('league-snap', 'sp-tires', 'Rink Tires', 'presenting', 'sponsors/league-snap/tires.webp', NULL, TRUE),
 		('league-snap', 'sp-off', 'Old Optics', 'ticker', 'sponsors/league-snap/optics.webp', NULL, FALSE)
 		ON CONFLICT DO NOTHING`)
 	must(t, err)
-	_, err = b.pool.Exec(ctx, `INSERT INTO bout_sponsors (scope_id, sponsor_id, sort_order) VALUES ($1, 'sp-bout', 2), ($2, 'sp-tour', 1), ($1, 'sp-off', 0)`,
-		bout, tournament)
+	_, err = b.pool.Exec(ctx, `INSERT INTO bout_sponsors (scope_id, sponsor_id, sort_order) VALUES ($1, 'sp-bout', 2), ($1, 'sp-tires', 1), ($1, 'sp-off', 0)`,
+		bout)
 	must(t, err)
 	sbo := b.lockRole(t, bout, "sbo", "laptop-alex", "Alex")
 	b.command(t, sbo, bout, service.Command{Type: "start_jam"})
@@ -51,9 +51,9 @@ func TestSpectatorHydratesFromPublicSnapshotWithSponsorManifest(t *testing.T) {
 		snap.SanctioningBody != "Flat Track Open" || snap.ServerNowMs == 0 {
 		t.Fatalf("the snapshot should carry the live jam at seq 1, got %+v", snap)
 	}
-	if len(snap.Sponsors) != 2 || snap.Sponsors[0].SponsorID != "sp-tour" || snap.Sponsors[1].SponsorID != "sp-bout" ||
+	if len(snap.Sponsors) != 2 || snap.Sponsors[0].SponsorID != "sp-tires" || snap.Sponsors[1].SponsorID != "sp-bout" ||
 		snap.Sponsors[1].AssetURL != "/sponsors/league-snap/bakery.webp" || snap.Sponsors[1].ClickURL != "https://bakery.example" {
-		t.Fatalf("the manifest should list active bout and tournament sponsors in sort order, got %+v", snap.Sponsors)
+		t.Fatalf("the manifest should list the bout's active sponsors in sort order and omit the inactive one, got %+v", snap.Sponsors)
 	}
 	if resp := get(t, b, "/api/bouts/no-such-code/public-snapshot", nil); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("an unknown bout code should be 404, got %d", resp.StatusCode)

@@ -1,7 +1,6 @@
 CREATE TABLE IF NOT EXISTS bouts (
   bout_id TEXT PRIMARY KEY,
   short_code TEXT NOT NULL,
-  tournament_id TEXT,
   league_id TEXT NOT NULL,
   sanctioning_body TEXT NOT NULL DEFAULT '',
   ruleset_id TEXT NOT NULL DEFAULT 'standard-flat-track',

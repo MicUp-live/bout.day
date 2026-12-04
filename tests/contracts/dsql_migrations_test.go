@@ -57,7 +57,9 @@ func TestMigrationsAreSingleStatementAndRerunnable(t *testing.T) {
 		raw, err := os.ReadFile(f)
 		must(t, err)
 		sql := strings.TrimSpace(string(raw))
-		if strings.Count(strings.TrimSuffix(sql, ";"), ";") != 0 || !strings.Contains(sql, "IF NOT EXISTS") {
+		// IF NOT EXISTS covers CREATE; IF EXISTS covers DROP COLUMN on already-created databases.
+		idempotent := strings.Contains(sql, "IF NOT EXISTS") || strings.Contains(sql, "IF EXISTS")
+		if strings.Count(strings.TrimSuffix(sql, ";"), ";") != 0 || !idempotent {
 			t.Fatalf("%s must hold exactly one idempotent statement", filepath.Base(f))
 		}
 	}

@@ -87,18 +87,18 @@ func notFound(err error) error {
 	return err
 }
 
-const boutColumns = `bout_id, short_code, COALESCE(tournament_id, ''), league_id, sanctioning_body, ruleset_id, ruleset_json, status`
+const boutColumns = `bout_id, short_code, league_id, sanctioning_body, ruleset_id, ruleset_json, status`
 
 func scanBout(row pgx.Row) (store.Bout, error) {
 	var b store.Bout
-	err := row.Scan(&b.ID, &b.ShortCode, &b.TournamentID, &b.LeagueID, &b.SanctioningBody, &b.RulesetID, &b.RulesetJSON, &b.Status)
+	err := row.Scan(&b.ID, &b.ShortCode, &b.LeagueID, &b.SanctioningBody, &b.RulesetID, &b.RulesetJSON, &b.Status)
 	return b, notFound(err)
 }
 
 func (t txn) InsertBout(ctx context.Context, b store.Bout) error {
-	_, err := t.tx.Exec(ctx, `INSERT INTO bouts (bout_id, short_code, tournament_id, league_id, sanctioning_body, ruleset_id, ruleset_json, status)
-		VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8)`,
-		b.ID, b.ShortCode, b.TournamentID, b.LeagueID, b.SanctioningBody, b.RulesetID, b.RulesetJSON, b.Status)
+	_, err := t.tx.Exec(ctx, `INSERT INTO bouts (bout_id, short_code, league_id, sanctioning_body, ruleset_id, ruleset_json, status)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		b.ID, b.ShortCode, b.LeagueID, b.SanctioningBody, b.RulesetID, b.RulesetJSON, b.Status)
 	return err
 }
 
@@ -225,11 +225,11 @@ func (t txn) UpsertBoxTrip(ctx context.Context, boutID string, b store.BoxTrip) 
 	return err
 }
 
-func (t txn) ActiveSponsors(ctx context.Context, leagueID, boutID, tournamentID string) ([]store.Sponsor, error) {
+func (t txn) ActiveSponsors(ctx context.Context, leagueID, boutID string) ([]store.Sponsor, error) {
 	rows, err := t.tx.Query(ctx, `SELECT s.sponsor_id, s.name, s.tier, s.asset_key, COALESCE(s.click_url, ''), s.display_ms
 		FROM bout_sponsors bs JOIN sponsors s ON s.league_id = $1 AND s.sponsor_id = bs.sponsor_id
-		WHERE bs.scope_id IN ($2, NULLIF($3, '')) AND s.active
-		ORDER BY bs.sort_order, s.sponsor_id`, leagueID, boutID, tournamentID)
+		WHERE bs.scope_id = $2 AND s.active
+		ORDER BY bs.sort_order, s.sponsor_id`, leagueID, boutID)
 	if err != nil {
 		return nil, err
 	}

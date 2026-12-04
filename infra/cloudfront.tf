@@ -118,15 +118,6 @@ resource "aws_cloudfront_distribution" "jamline" {
   }
 
   ordered_cache_behavior {
-    path_pattern           = "/api/tournaments/*/live"
-    target_origin_id       = "api"
-    viewer_protocol_policy = "redirect-to-https"
-    allowed_methods        = ["GET", "HEAD"]
-    cached_methods         = ["GET", "HEAD"]
-    cache_policy_id        = aws_cloudfront_cache_policy.public_2s.id
-  }
-
-  ordered_cache_behavior {
     path_pattern             = "/api/*"
     target_origin_id         = "api"
     viewer_protocol_policy   = "https-only"

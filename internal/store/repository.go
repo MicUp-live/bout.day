@@ -20,7 +20,6 @@ const (
 type Bout struct {
 	ID              string
 	ShortCode       string
-	TournamentID    string
 	LeagueID        string
 	SanctioningBody string
 	RulesetID       string
@@ -122,5 +121,5 @@ type Tx interface {
 	ReplaceScoringTrips(ctx context.Context, boutID string, period, jam int, teamID string, trips []ScoringTrip) error
 	UpsertBoxTrip(ctx context.Context, boutID string, trip BoxTrip) error
 
-	ActiveSponsors(ctx context.Context, leagueID, boutID, tournamentID string) ([]Sponsor, error)
+	ActiveSponsors(ctx context.Context, leagueID, boutID string) ([]Sponsor, error)
 }

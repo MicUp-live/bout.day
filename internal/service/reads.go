@@ -46,7 +46,7 @@ func (s *Service) PublicSnapshot(ctx context.Context, shortCode string) (PublicS
 		if err != nil {
 			return err
 		}
-		sponsors, err := tx.ActiveSponsors(ctx, bout.LeagueID, bout.ID, bout.TournamentID)
+		sponsors, err := tx.ActiveSponsors(ctx, bout.LeagueID, bout.ID)
 		if err != nil {
 			return err
 		}
