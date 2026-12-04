@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 
+	"jamline/internal/engine"
 	"jamline/internal/store"
 )
 
@@ -16,24 +17,27 @@ const (
 	RoleSK2  = "sk2"
 	RolePLT1 = "plt1"
 	RolePLT2 = "plt2"
+	RolePT   = "pt"
 	RolePBT  = "pbt"
 	RoleHNSO = "hnso"
 )
 
 var (
-	ErrInvalidRoleRequest  = errors.New("role request needs a known role, a device id, and an official name")
-	ErrRoleRequestNotFound = errors.New("no role request exists for this device")
+	ErrInvalidRoleRequest  = errors.New("role request needs a station role, a device id, and an official name")
+	ErrRoleRequestNotFound = errors.New("role request does not exist")
+	ErrRoleRequestRevoked  = errors.New("role request was revoked, superseded, or the bout is final")
 	ErrInvalidJoinPIN      = errors.New("join pin does not match the bout")
-	ErrTooManyRoleRequests = errors.New("too many pending requests for this role; ask the Head NSO to approve or wait")
+	ErrTooManyRoleRequests = errors.New("too many pending role requests for this bout; ask the Head NSO to approve or decline some")
 )
 
-// maxPendingPerRole caps unapproved claims so an unauthenticated caller cannot grow the rows ApproveRole locks and scans.
-const maxPendingPerRole = 8
+// maxPendingPerBout caps unapproved claims so an unauthenticated caller holding the QR cannot flood the approval queue.
+const maxPendingPerBout = 25
 
-func validRole(role string) bool {
-	switch role {
-	case RoleSBO, RoleJT, RoleSK1, RoleSK2, RolePLT1, RolePLT2, RolePBT, RoleHNSO:
-		return true
+func leaseRoleValid(role string) bool {
+	for _, r := range LeaseRoles {
+		if r == role {
+			return true
+		}
 	}
 	return false
 }
@@ -45,156 +49,406 @@ type RoleRequest struct {
 	JoinPIN      string `json:"join_pin"`
 }
 
+type RoleRequestCreated struct {
+	RequestID   string `json:"request_id"`
+	ClaimSecret string `json:"claim_secret"`
+}
+
 type RoleRequestedDelta struct {
 	Type         string `json:"type"`
 	BoutID       string `json:"bout_id"`
+	RequestID    string `json:"request_id"`
 	Role         string `json:"role"`
-	DeviceID     string `json:"device_id"`
 	OfficialName string `json:"official_name"`
 }
 
-// RequestRole queues a named claim for HNSO approval; re-requesting from an already locked device leaves its lease untouched.
-func (s *Service) RequestRole(ctx context.Context, boutID string, req RoleRequest) (store.RoleLock, error) {
+// RequestRole queues a named claim for Head NSO approval. Only SHA-256(claim_secret) is stored; the device keeps the
+// secret and polls with it, so nobody else who saw the request id can collect the role token.
+func (s *Service) RequestRole(ctx context.Context, boutID string, req RoleRequest) (RoleRequestCreated, error) {
 	req.OfficialName = strings.TrimSpace(req.OfficialName)
-	if !validRole(req.Role) || req.DeviceID == "" || len(req.DeviceID) > 128 || req.OfficialName == "" || len(req.OfficialName) > 64 {
-		return store.RoleLock{}, ErrInvalidRoleRequest
+	if !leaseRoleValid(req.Role) || req.DeviceID == "" || len(req.DeviceID) > 128 || req.OfficialName == "" || len(req.OfficialName) > 64 ||
+		len(req.JoinPIN) > 64 {
+		return RoleRequestCreated{}, ErrInvalidRoleRequest
 	}
-	var lock store.RoleLock
-	var created bool
+	created := RoleRequestCreated{RequestID: "rq_" + randomHex(10), ClaimSecret: randomHex(24)}
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		created = false
-		bout, err := openBout(ctx, tx, boutID)
+		bout, err := tx.Bout(ctx, boutID)
+		if errors.Is(err, store.ErrNotFound) {
+			return ErrBoutNotFound
+		}
 		if err != nil {
 			return err
 		}
-		if subtle.ConstantTimeCompare([]byte(joinPINHash(boutID, req.JoinPIN)), []byte(bout.JoinPINHash)) != 1 {
+		if bout.Status == store.BoutFinal {
+			return ErrBoutFinal
+		}
+		if subtle.ConstantTimeCompare([]byte(req.JoinPIN), []byte(bout.JoinPIN)) != 1 {
 			return ErrInvalidJoinPIN
 		}
-		locks, err := tx.RoleLocksForUpdate(ctx, boutID, req.Role)
+		pending, err := tx.CountPendingRoleLocks(ctx, boutID)
 		if err != nil {
 			return err
 		}
-		pending, found := 0, false
-		for _, l := range locks {
-			if l.DeviceID == req.DeviceID {
-				lock, found = l, true
-			} else if l.Status == store.RolePending {
-				pending++
-			}
-		}
-		switch {
-		case found && lock.Status == store.RoleLocked:
-			return nil
-		case !found:
-			lock = store.RoleLock{BoutID: boutID, Role: req.Role, DeviceID: req.DeviceID, LeaseEpoch: 1}
-		}
-		if pending >= maxPendingPerRole {
+		if pending >= maxPendingPerBout {
 			return ErrTooManyRoleRequests
 		}
-		lock.OfficialName = req.OfficialName
-		lock.Status = store.RolePending
-		created = true
-		return tx.UpsertRoleLock(ctx, lock)
+		return tx.InsertRoleLock(ctx, store.RoleLock{
+			BoutID: boutID, RequestID: created.RequestID, ClaimSecretHash: sha256Hex(created.ClaimSecret), Role: req.Role,
+			DeviceID: req.DeviceID, OfficialName: req.OfficialName, Status: store.RolePending,
+		})
 	})
 	if err != nil {
-		return store.RoleLock{}, err
+		return RoleRequestCreated{}, err
 	}
-	if created {
-		s.publish(ctx, boutChannel(boutID, "hnso"), RoleRequestedDelta{
-			Type: "role_requested", BoutID: boutID, Role: lock.Role, DeviceID: lock.DeviceID, OfficialName: lock.OfficialName,
-		})
-	}
-	return lock, nil
+	s.publish(ctx, HNSOChannel(boutID), RoleRequestedDelta{
+		Type: "role_requested", BoutID: boutID, RequestID: created.RequestID, Role: req.Role, OfficialName: req.OfficialName,
+	})
+	return created, nil
 }
 
-type Approval struct {
-	Lock             store.RoleLock
-	Token            string
-	ExpiresAt        int64
-	RevokedDeviceIDs []string
+type ClaimStatus struct {
+	Status       string `json:"status"`
+	Role         string `json:"role,omitempty"`
+	OfficialName string `json:"official_name,omitempty"`
+	LeaseEpoch   int64  `json:"lease_epoch,omitempty"`
+	Token        string `json:"token,omitempty"`
+	ExpiresAt    int64  `json:"expires_at,omitempty"`
+}
+
+// PollRoleRequest answers the device's claim poll: pending (202), locked with a freshly minted scoped token (200), or
+// revoked (410). A token is minted only while this request still holds the station's current lease.
+func (s *Service) PollRoleRequest(ctx context.Context, boutID, requestID, claimSecret string) (ClaimStatus, error) {
+	var out ClaimStatus
+	var lock store.RoleLock
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		out = ClaimStatus{}
+		var err error
+		lock, err = tx.RoleLock(ctx, boutID, requestID)
+		if errors.Is(err, store.ErrNotFound) {
+			return ErrRoleRequestNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if subtle.ConstantTimeCompare([]byte(sha256Hex(claimSecret)), []byte(lock.ClaimSecretHash)) != 1 {
+			return ErrRoleRequestNotFound
+		}
+		bout, err := tx.Bout(ctx, boutID)
+		if err != nil {
+			return err
+		}
+		out.Role, out.OfficialName = lock.Role, lock.OfficialName
+		switch {
+		case bout.Status == store.BoutFinal || lock.Status == store.RoleRevoked:
+			out.Status = store.RoleRevoked
+		case lock.Status == store.RolePending:
+			out.Status = store.RolePending
+		default:
+			leases, err := tx.RoleLeases(ctx, boutID)
+			if err != nil {
+				return err
+			}
+			out.Status = store.RoleRevoked
+			for _, l := range leases {
+				if l.Role == lock.Role && l.ActiveDeviceID == lock.DeviceID && l.LeaseEpoch == lock.LeaseEpoch {
+					out.Status, out.LeaseEpoch = store.RoleLocked, lock.LeaseEpoch
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil || out.Status != store.RoleLocked {
+		return out, err
+	}
+	now := s.now()
+	out.ExpiresAt = now.Add(roleTokenTTL).Unix()
+	out.Token, err = s.tokens.mint(Claims{
+		BoutID: boutID, Role: lock.Role, DeviceID: lock.DeviceID, OfficialName: lock.OfficialName, LeaseEpoch: lock.LeaseEpoch,
+		IssuedAt: now.Unix(), ExpiresAt: out.ExpiresAt,
+	})
+	return out, err
 }
 
 type RoleLockedDelta struct {
-	Type             string   `json:"type"`
-	BoutID           string   `json:"bout_id"`
-	Role             string   `json:"role"`
-	DeviceID         string   `json:"device_id"`
-	OfficialName     string   `json:"official_name"`
-	LeaseEpoch       int64    `json:"lease_epoch"`
-	RevokedDeviceIDs []string `json:"revoked_device_ids"`
+	Type         string `json:"type"`
+	BoutID       string `json:"bout_id"`
+	Role         string `json:"role"`
+	OfficialName string `json:"official_name"`
+	LeaseEpoch   int64  `json:"lease_epoch"`
+	DeviceID     string `json:"device_id,omitempty"`
 }
 
-// ApproveRole locks the requesting device and bumps the role's lease_epoch past every earlier lease, which is also how
-// Transfer Master Clock fences the previous SBO laptop: its token still verifies but no longer matches the locked row.
-func (s *Service) ApproveRole(ctx context.Context, boutID, role, deviceID string) (Approval, error) {
-	if !validRole(role) || deviceID == "" {
-		return Approval{}, ErrInvalidRoleRequest
-	}
-	var approval Approval
+type RoleLockView struct {
+	RequestID    string `json:"request_id"`
+	Role         string `json:"role"`
+	DeviceID     string `json:"device_id"`
+	OfficialName string `json:"official_name"`
+	Status       string `json:"status"`
+	LeaseEpoch   int64  `json:"lease_epoch"`
+}
+
+func lockView(l store.RoleLock) RoleLockView {
+	return RoleLockView{RequestID: l.RequestID, Role: l.Role, DeviceID: l.DeviceID, OfficialName: l.OfficialName, Status: l.Status, LeaseEpoch: l.LeaseEpoch}
+}
+
+// ApproveRole locks the request's device onto the station: it takes the bout status row and the station lease FOR UPDATE,
+// revokes whoever held the station, and bumps lease_epoch, which is also how Transfer Master Clock fences the previous
+// SBO laptop: its token still verifies but no longer matches the lease.
+func (s *Service) ApproveRole(ctx context.Context, sess Session, boutID, requestID string) (RoleLockView, error) {
+	var view RoleLockView
+	var revoked []string
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		approval = Approval{}
-		if _, err := openBout(ctx, tx, boutID); err != nil {
-			return err
-		}
-		locks, err := tx.RoleLocksForUpdate(ctx, boutID, role)
+		revoked = nil
+		bout, err := ownedBout(ctx, tx, sess, boutID, true)
 		if err != nil {
 			return err
 		}
-		target := -1
-		var maxEpoch int64
-		for i, l := range locks {
-			maxEpoch = max(maxEpoch, l.LeaseEpoch)
-			if l.DeviceID == deviceID {
-				target = i
-			}
+		if bout.Status == store.BoutFinal {
+			return ErrBoutFinal
 		}
-		if target < 0 {
+		lock, err := tx.RoleLock(ctx, boutID, requestID)
+		if errors.Is(err, store.ErrNotFound) {
 			return ErrRoleRequestNotFound
 		}
-		for i, l := range locks {
-			if i == target || l.Status != store.RoleLocked {
-				continue
-			}
-			l.Status = store.RoleRevoked
-			if err := tx.UpsertRoleLock(ctx, l); err != nil {
-				return err
-			}
-			approval.RevokedDeviceIDs = append(approval.RevokedDeviceIDs, l.DeviceID)
+		if err != nil {
+			return err
 		}
-		approval.Lock = locks[target]
-		approval.Lock.Status = store.RoleLocked
-		approval.Lock.LeaseEpoch = maxEpoch + 1
-		return tx.UpsertRoleLock(ctx, approval.Lock)
+		if lock.Status == store.RoleRevoked {
+			return ErrRoleRequestRevoked
+		}
+		lease, err := tx.RoleLeaseForUpdate(ctx, boutID, lock.Role)
+		if err != nil {
+			return err
+		}
+		locks, err := tx.RoleLocks(ctx, boutID)
+		if err != nil {
+			return err
+		}
+		for _, l := range locks {
+			if l.Role == lock.Role && l.Status == store.RoleLocked && l.RequestID != lock.RequestID {
+				l.Status = store.RoleRevoked
+				if err := tx.UpdateRoleLock(ctx, l); err != nil {
+					return err
+				}
+				revoked = append(revoked, l.DeviceID)
+			}
+		}
+		lease.LeaseEpoch++
+		lease.ActiveDeviceID = lock.DeviceID
+		if err := tx.UpdateRoleLease(ctx, boutID, lease); err != nil {
+			return err
+		}
+		lock.Status, lock.LeaseEpoch = store.RoleLocked, lease.LeaseEpoch
+		view = lockView(lock)
+		return tx.UpdateRoleLock(ctx, lock)
 	})
 	if err != nil {
-		return Approval{}, err
+		return RoleLockView{}, err
 	}
-	now := s.now()
-	approval.ExpiresAt = now.Add(roleTokenTTL).Unix()
-	approval.Token, err = s.tokens.mint(Claims{
-		BoutID: boutID, Role: role, DeviceID: deviceID, OfficialName: approval.Lock.OfficialName,
-		LeaseEpoch: approval.Lock.LeaseEpoch, IssuedAt: now.Unix(), ExpiresAt: approval.ExpiresAt,
-	})
-	if err != nil {
-		return Approval{}, err
-	}
-	s.publish(ctx, boutChannel(boutID, "nso"), RoleLockedDelta{
-		Type: "role_locked", BoutID: boutID, Role: role, DeviceID: deviceID, OfficialName: approval.Lock.OfficialName,
-		LeaseEpoch: approval.Lock.LeaseEpoch, RevokedDeviceIDs: approval.RevokedDeviceIDs,
-	})
-	return approval, nil
+	delta := RoleLockedDelta{Type: "role_locked", BoutID: boutID, Role: view.Role, OfficialName: view.OfficialName, LeaseEpoch: view.LeaseEpoch}
+	s.publish(ctx, NSOChannel(boutID), delta)
+	delta.DeviceID = view.DeviceID
+	s.publish(ctx, HNSOChannel(boutID), delta)
+	return view, nil
 }
 
-func openBout(ctx context.Context, tx store.Tx, boutID string) (store.Bout, error) {
-	bout, err := tx.GetBout(ctx, boutID)
-	if errors.Is(err, store.ErrNotFound) {
-		return store.Bout{}, ErrBoutNotFound
+type RevokeRequest struct {
+	RequestID string `json:"request_id,omitempty"`
+	Role      string `json:"role,omitempty"`
+}
+
+// RevokeRole declines a pending request or frees a station; freeing bumps lease_epoch so the old device is fenced at once.
+func (s *Service) RevokeRole(ctx context.Context, sess Session, boutID string, req RevokeRequest) error {
+	if (req.RequestID == "") == (req.Role == "") || req.Role != "" && !leaseRoleValid(req.Role) {
+		return ErrInvalidRoleRequest
 	}
+	var role string
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		if _, err := ownedBout(ctx, tx, sess, boutID, true); err != nil {
+			return err
+		}
+		locks, err := tx.RoleLocks(ctx, boutID)
+		if err != nil {
+			return err
+		}
+		role = req.Role
+		found := false
+		for _, l := range locks {
+			if l.RequestID == req.RequestID && req.RequestID != "" {
+				found = true
+				if l.Status == store.RolePending {
+					l.Status = store.RoleRevoked
+					return tx.UpdateRoleLock(ctx, l)
+				}
+				role = l.Role
+			}
+		}
+		if req.RequestID != "" && !found {
+			return ErrRoleRequestNotFound
+		}
+		lease, err := tx.RoleLeaseForUpdate(ctx, boutID, role)
+		if err != nil {
+			return err
+		}
+		lease.LeaseEpoch++
+		lease.ActiveDeviceID = ""
+		if err := tx.UpdateRoleLease(ctx, boutID, lease); err != nil {
+			return err
+		}
+		for _, l := range locks {
+			if l.Role == role && l.Status == store.RoleLocked {
+				l.Status = store.RoleRevoked
+				if err := tx.UpdateRoleLock(ctx, l); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err == nil && role != "" {
+		s.publish(ctx, NSOChannel(boutID), map[string]string{"type": "role_revoked", "bout_id": boutID, "role": role})
+	}
+	return err
+}
+
+type StationView struct {
+	Role         string `json:"role"`
+	LeaseEpoch   int64  `json:"lease_epoch"`
+	DeviceID     string `json:"device_id,omitempty"`
+	OfficialName string `json:"official_name,omitempty"`
+}
+
+type RoleLocksView struct {
+	BoutID   string         `json:"bout_id"`
+	Status   string         `json:"status"`
+	JoinPIN  string         `json:"join_pin"`
+	Stations []StationView  `json:"stations"`
+	Requests []RoleLockView `json:"requests"`
+}
+
+func (s *Service) RoleLocks(ctx context.Context, sess Session, boutID string) (RoleLocksView, error) {
+	var v RoleLocksView
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		bout, err := ownedBout(ctx, tx, sess, boutID, false)
+		if err != nil {
+			return err
+		}
+		v = RoleLocksView{BoutID: boutID, Status: bout.Status, JoinPIN: bout.JoinPIN, Stations: []StationView{}, Requests: []RoleLockView{}}
+		leases, err := tx.RoleLeases(ctx, boutID)
+		if err != nil {
+			return err
+		}
+		locks, err := tx.RoleLocks(ctx, boutID)
+		if err != nil {
+			return err
+		}
+		for _, l := range leases {
+			st := StationView{Role: l.Role, LeaseEpoch: l.LeaseEpoch, DeviceID: l.ActiveDeviceID}
+			for _, lk := range locks {
+				if lk.Role == l.Role && lk.Status == store.RoleLocked && lk.DeviceID == l.ActiveDeviceID && lk.LeaseEpoch == l.LeaseEpoch {
+					st.OfficialName = lk.OfficialName
+				}
+			}
+			v.Stations = append(v.Stations, st)
+		}
+		for _, lk := range locks {
+			v.Requests = append(v.Requests, lockView(lk))
+		}
+		return nil
+	})
+	return v, err
+}
+
+type TokenGrant struct {
+	Token     string `json:"token"`
+	Role      string `json:"role"`
+	ExpiresAt int64  `json:"expires_at"`
+}
+
+// HNSOToken mints the logged-in owner's scoped hnso JWT for AllRoles mode and the /hnso channel; it has no lease row
+// because the Head NSO bypasses the single-device lock, and commands made with it lock the bout status row instead.
+func (s *Service) HNSOToken(ctx context.Context, sess Session, boutID string) (TokenGrant, error) {
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		bout, err := ownedBout(ctx, tx, sess, boutID, false)
+		if err == nil && bout.Status == store.BoutFinal {
+			return ErrBoutFinal
+		}
+		return err
+	})
 	if err != nil {
-		return store.Bout{}, err
+		return TokenGrant{}, err
 	}
-	if bout.Status == store.BoutFinal {
-		return store.Bout{}, ErrBoutFinal
+	now := s.now()
+	g := TokenGrant{Role: RoleHNSO, ExpiresAt: now.Add(roleTokenTTL).Unix()}
+	g.Token, err = s.tokens.mint(Claims{
+		BoutID: boutID, Role: RoleHNSO, DeviceID: "hnso:" + sess.UserID, OfficialName: "Head NSO", LeaseEpoch: 1,
+		IssuedAt: now.Unix(), ExpiresAt: g.ExpiresAt,
+	})
+	return g, err
+}
+
+func (s *Service) RotatePIN(ctx context.Context, sess Session, boutID string) (string, error) {
+	pin := newJoinPIN()
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		bout, err := ownedBout(ctx, tx, sess, boutID, true)
+		if err != nil {
+			return err
+		}
+		if bout.Status == store.BoutFinal {
+			return ErrBoutFinal
+		}
+		return tx.SetJoinPIN(ctx, boutID, pin)
+	})
+	return pin, err
+}
+
+type BoutFinalDelta struct {
+	Type   string `json:"type"`
+	BoutID string `json:"bout_id"`
+	Score  Score  `json:"score"`
+}
+
+// FinalizeBout is the Head NSO sign-off: it sets status final and bumps every station's lease_epoch in one transaction,
+// so no NSO command that read the old epoch can commit after it.
+func (s *Service) FinalizeBout(ctx context.Context, sess Session, boutID string) (BoutFinalDelta, error) {
+	var delta BoutFinalDelta
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		bout, err := ownedBout(ctx, tx, sess, boutID, true)
+		if err != nil {
+			return err
+		}
+		if bout.Status == store.BoutFinal {
+			return ErrBoutFinal
+		}
+		r, err := replayBout(ctx, tx, bout)
+		if err != nil {
+			return err
+		}
+		st := r.game.State()
+		if st.Phase != engine.PhaseRegulationEnded {
+			return ErrBoutNotOver
+		}
+		score := r.game.Score()
+		delta = BoutFinalDelta{Type: "bout_final", BoutID: boutID, Score: Score{Home: score.Home, Away: score.Away}}
+		if err := tx.BumpAllRoleLeases(ctx, boutID); err != nil {
+			return err
+		}
+		if s.statsbooks != nil {
+			if err := tx.UpsertStatsbookExport(ctx, store.StatsbookExport{BoutID: boutID, Status: store.ExportQueued}); err != nil {
+				return err
+			}
+		}
+		return tx.UpdateBoutSummary(ctx, boutID, store.BoutSummary{
+			Status: store.BoutFinal, CurrentPeriod: st.Period, CurrentJam: st.Jam, InOvertime: st.InOvertime, InSuddenScore: st.InSuddenScoring,
+		})
+	})
+	if err != nil {
+		return BoutFinalDelta{}, err
 	}
-	return bout, nil
+	s.publish(ctx, PublicChannel(boutID), delta)
+	s.publish(ctx, NSOChannel(boutID), delta)
+	if s.statsbooks != nil {
+		s.enqueueStatsbook(ctx, boutID)
+	}
+	return delta, nil
 }

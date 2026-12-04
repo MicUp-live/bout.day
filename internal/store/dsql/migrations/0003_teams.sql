@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS teams (
+  team_id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  color_hex TEXT NOT NULL DEFAULT '#1E293B'
+)

@@ -2,164 +2,118 @@ package service
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"log/slog"
-	"regexp"
 	"time"
 
-	"jamline/internal/engine"
 	"jamline/internal/pubsub"
 	"jamline/internal/store"
 )
 
 var (
-	ErrBoutNotFound    = errors.New("bout does not exist")
-	ErrBoutFinal       = errors.New("bout is final; role tokens and requests are closed")
-	ErrBoutNotOver     = errors.New("bout cannot be finalized before regulation and any overtime have ended")
-	ErrInvalidConfig   = errors.New("service requires a repository and a broadcaster")
-	ErrInvalidBoutSpec = errors.New("bout requires an id and short code of letters, digits, '-' or '_', a league id, and a join pin of 6 to 64 characters")
+	ErrInvalidConfig = errors.New("service requires a repository, a broadcaster, and a token key")
+	ErrBoutNotFound  = errors.New("bout does not exist")
+	ErrBoutFinal     = errors.New("bout is final; role tokens and requests are closed")
+	ErrBoutNotOver   = errors.New("bout cannot be finalized before regulation and any overtime have ended")
+	ErrNotFound      = errors.New("resource does not exist or is owned by another account")
+	ErrInvalidInput  = errors.New("request fields are missing or invalid")
+	ErrUnavailable   = errors.New("this deployment has no backing service for the request")
 )
 
 const (
-	defaultMaxClockSkew = 15 * time.Second
-	idempotencyTTL      = 24 * time.Hour
+	defaultMaxPastDrift   = 45 * time.Second
+	defaultMaxFutureDrift = 2 * time.Second
+	idempotencyTTL        = 24 * time.Hour
 )
+
+// RealtimeInfo is the public AppSync endpoint and the rotating read-only API key handed to spectators in public-snapshot;
+// nil means realtime is off (local mode) and clients poll.
+type RealtimeInfo struct {
+	HTTPDomain     string `json:"http_domain"`
+	RealtimeDomain string `json:"realtime_domain"`
+	APIKey         string `json:"api_key"`
+}
+
+// PresignedPost is an S3 browser upload: POST the fields plus the file as multipart form data to URL.
+type PresignedPost struct {
+	URL      string            `json:"url"`
+	Fields   map[string]string `json:"fields"`
+	AssetKey string            `json:"asset_key"`
+}
+
+type ObjectStore interface {
+	PresignSponsorUpload(ctx context.Context, key, contentType string, maxBytes int64) (PresignedPost, error)
+	PresignStatsbookDownload(ctx context.Context, key string) (string, error)
+}
+
+type StatsbookQueue interface {
+	EnqueueStatsbook(ctx context.Context, boutID string) error
+}
 
 type Config struct {
 	Repo        store.Repository
 	Broadcaster pubsub.Broadcaster
 	TokenKey    []byte
-	// PreviousTokenKeys still verify tokens minted before a key rotation; only TokenKey signs.
+	// PreviousTokenKeys still verify tokens and sessions minted before a key rotation; only TokenKey signs.
 	PreviousTokenKeys [][]byte
-	// MaxClockSkew bounds how far a command's at_ms may sit from server time; zero means 15 seconds.
-	MaxClockSkew time.Duration
-	Now          func() time.Time
+	// MaxPastDrift and MaxFutureDrift bound client_occurred_at_server_ms; zero means 45 s and 2 s.
+	MaxPastDrift   time.Duration
+	MaxFutureDrift time.Duration
+	Now            func() time.Time
+	Realtime       func(ctx context.Context) (*RealtimeInfo, error)
+	Objects        ObjectStore
+	Statsbooks     StatsbookQueue
+	// DisableRegistration closes POST /api/auth/register once the deployment's Head NSO accounts exist.
+	DisableRegistration bool
 }
 
 type Service struct {
-	repo    store.Repository
-	pub     pubsub.Broadcaster
-	tokens  tokenSigner
-	maxSkew time.Duration
-	now     func() time.Time
+	repo        store.Repository
+	pub         pubsub.Broadcaster
+	tokens      tokenSigner
+	sessionKeys [][]byte
+	maxPast     time.Duration
+	maxFuture   time.Duration
+	now         func() time.Time
+	realtime    func(ctx context.Context) (*RealtimeInfo, error)
+	objects     ObjectStore
+	statsbooks  StatsbookQueue
+	noRegister  bool
 }
 
 func New(cfg Config) (*Service, error) {
-	if cfg.Repo == nil || cfg.Broadcaster == nil || cfg.MaxClockSkew < 0 {
+	if cfg.Repo == nil || cfg.Broadcaster == nil || cfg.MaxPastDrift < 0 || cfg.MaxFutureDrift < 0 {
 		return nil, ErrInvalidConfig
 	}
 	tokens, err := newTokenSigner(cfg.TokenKey, cfg.PreviousTokenKeys...)
 	if err != nil {
 		return nil, err
 	}
-	now := cfg.Now
-	if now == nil {
-		now = time.Now
+	s := &Service{
+		repo: cfg.Repo, pub: cfg.Broadcaster, tokens: tokens, maxPast: cfg.MaxPastDrift, maxFuture: cfg.MaxFutureDrift, now: cfg.Now,
+		realtime: cfg.Realtime, objects: cfg.Objects, statsbooks: cfg.Statsbooks, noRegister: cfg.DisableRegistration,
 	}
-	skew := cfg.MaxClockSkew
-	if skew == 0 {
-		skew = defaultMaxClockSkew
+	// Session cookies get their own derived key so a role JWT can never be replayed as a cookie or the reverse.
+	for _, k := range append([][]byte{cfg.TokenKey}, cfg.PreviousTokenKeys...) {
+		m := hmac.New(sha256.New, k)
+		m.Write([]byte("jamline-session-v1"))
+		s.sessionKeys = append(s.sessionKeys, m.Sum(nil))
 	}
-	return &Service{repo: cfg.Repo, pub: cfg.Broadcaster, tokens: tokens, maxSkew: skew, now: now}, nil
-}
-
-type BoutSpec struct {
-	ID              string
-	ShortCode       string
-	LeagueID        string
-	SanctioningBody string
-	RulesetID       string
-	Ruleset         engine.Ruleset
-	// JoinPIN travels in the bout QR; a device must present it to ask for a role.
-	JoinPIN string
-}
-
-// Bout ids and short codes become AppSync channel segments and URL paths, so they are limited to one safe path segment.
-var boutKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-
-func (s *Service) CreateBout(ctx context.Context, spec BoutSpec) error {
-	if !boutKey.MatchString(spec.ID) || !boutKey.MatchString(spec.ShortCode) || spec.LeagueID == "" || len(spec.LeagueID) > 128 ||
-		len(spec.JoinPIN) < 6 || len(spec.JoinPIN) > 64 {
-		return ErrInvalidBoutSpec
+	if s.now == nil {
+		s.now = time.Now
 	}
-	if _, err := engine.NewGame(spec.Ruleset); err != nil {
-		return err
+	if s.maxPast == 0 {
+		s.maxPast = defaultMaxPastDrift
 	}
-	rules, err := json.Marshal(spec.Ruleset)
-	if err != nil {
-		return err
+	if s.maxFuture == 0 {
+		s.maxFuture = defaultMaxFutureDrift
 	}
-	rulesetID := spec.RulesetID
-	if rulesetID == "" {
-		rulesetID = "standard-flat-track"
-	}
-	return s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		return tx.InsertBout(ctx, store.Bout{
-			ID: spec.ID, ShortCode: spec.ShortCode, LeagueID: spec.LeagueID, SanctioningBody: spec.SanctioningBody,
-			RulesetID: rulesetID, RulesetJSON: string(rules), Status: store.BoutScheduled, JoinPINHash: joinPINHash(spec.ID, spec.JoinPIN),
-		})
-	})
-}
-
-func joinPINHash(boutID, pin string) string {
-	sum := sha256.Sum256([]byte(boutID + "\x00" + pin))
-	return hex.EncodeToString(sum[:])
-}
-
-type BoutFinalDelta struct {
-	Type   string `json:"type"`
-	BoutID string `json:"bout_id"`
-	Seq    int64  `json:"seq"`
-	Score  Score  `json:"score"`
-}
-
-// FinalizeBout is the Head NSO sign-off: it closes the bout to every further command, role request, and approval.
-func (s *Service) FinalizeBout(ctx context.Context, boutID string) (BoutFinalDelta, error) {
-	var delta BoutFinalDelta
-	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		bout, err := tx.LockBout(ctx, boutID)
-		if errors.Is(err, store.ErrNotFound) {
-			return ErrBoutNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if bout.Status == store.BoutFinal {
-			return ErrBoutFinal
-		}
-		r, err := replayBout(ctx, tx, bout, nil)
-		if err != nil {
-			return err
-		}
-		st := r.game.State()
-		if st.Phase != engine.PhaseRegulationEnded {
-			return ErrBoutNotOver
-		}
-		score := r.game.Score()
-		delta = BoutFinalDelta{Type: "bout_final", BoutID: boutID, Seq: r.lastSeq, Score: Score{Home: score.Home, Away: score.Away}}
-		return tx.UpdateBoutSummary(ctx, boutID, store.BoutSummary{
-			Status: store.BoutFinal, CurrentPeriod: st.Period, CurrentJam: st.Jam, InOvertime: st.InOvertime, InSuddenScore: st.InSuddenScoring,
-		})
-	})
-	if err != nil {
-		return BoutFinalDelta{}, err
-	}
-	s.publish(ctx, boutChannel(boutID, "public"), delta)
-	return delta, nil
-}
-
-// PruneIdempotencyKeys deletes up to limit expired command keys; a scheduled worker calls it until it returns fewer than limit.
-func (s *Service) PruneIdempotencyKeys(ctx context.Context, limit int) (int64, error) {
-	var n int64
-	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		var err error
-		n, err = tx.DeleteExpiredIdempotency(ctx, s.now(), limit)
-		return err
-	})
-	return n, err
+	return s, nil
 }
 
 // The commit already happened, so a failed fan-out is logged rather than surfaced; subscribers recover the gap through catch-up reads.
@@ -169,6 +123,42 @@ func (s *Service) publish(ctx context.Context, channel string, delta any) {
 	}
 }
 
-func boutChannel(boutID, audience string) string {
-	return "/bouts/" + boutID + "/" + audience
+// Channels are /{namespace}/{bout_id} across the public, nso, and hnso AppSync namespaces.
+func PublicChannel(boutID string) string { return "/public/" + boutID }
+func NSOChannel(boutID string) string    { return "/nso/" + boutID }
+func HNSOChannel(boutID string) string   { return "/hnso/" + boutID }
+
+func randomHex(n int) string {
+	buf := make([]byte, n)
+	_, _ = rand.Read(buf)
+	return hex.EncodeToString(buf)
+}
+
+// newUUIDv7 keeps event ids time-ordered within a millisecond bucket so (created_at_ms, event_id) replays in arrival order.
+func newUUIDv7(nowMs int64) string {
+	var b [16]byte
+	_, _ = rand.Read(b[6:])
+	var ts [8]byte
+	binary.BigEndian.PutUint64(ts[:], uint64(nowMs))
+	copy(b[:6], ts[2:])
+	b[6] = 0x70 | b[6]&0x0f
+	b[8] = 0x80 | b[8]&0x3f
+	h := hex.EncodeToString(b[:])
+	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+// PruneIdempotencyKeys deletes up to limit expired command keys; a scheduled worker calls it until it returns fewer than limit.
+func (s *Service) PruneIdempotencyKeys(ctx context.Context, limit int) (int64, error) {
+	var n int64
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		n, err = tx.DeleteExpiredIdempotency(ctx, s.now().Add(-idempotencyTTL), limit)
+		return err
+	})
+	return n, err
 }

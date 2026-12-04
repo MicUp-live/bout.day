@@ -1,1 +1,0 @@
-ALTER TABLE box_trips ADD COLUMN IF NOT EXISTS timing_stopped BOOLEAN

@@ -1,110 +1,176 @@
 package contracts
 
 import (
-	"context"
+	"errors"
 	"net/http"
-	"strings"
 	"testing"
+	"time"
 
 	"jamline/internal/service"
 )
 
-// Story: Ben scans the bout QR, claims SK1 by name, the Head NSO approves in one tap, and Ben's phone gets a scoped token that writes as "Ben".
-func TestVolunteerClaimsNamedRoleThroughHNSOApproval(t *testing.T) {
+// Story: Ben scans the bout QR on his phone and asks to be Penalty Lineup Tracker 1. His phone polls with its claim secret
+// and sees 202 while the Head NSO reviews, 200 with a scoped token once approved, and nobody holding only the request id
+// can collect that token.
+func TestNamedRoleClaimFlowsThroughHeadNSOApproval(t *testing.T) {
 	b := newBackend(t)
-	bout := b.newBout(t)
-
-	resp, body := b.post(t, "/api/bouts/"+bout+"/role-requests", nil,
-		map[string]string{"role": "sk1", "device_id": "phone-ben", "official_name": "Ben", "join_pin": joinPIN})
-	if resp.StatusCode != http.StatusAccepted || body["status"] != "pending" {
-		t.Fatalf("role request should queue as pending, got %d %v", resp.StatusCode, body)
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	phone := b.browser(t)
+	var created service.RoleRequestCreated
+	r := phone.post("/api/bouts/"+bout.ID+"/role-requests", service.RoleRequest{Role: "plt1", DeviceID: "ben-phone", OfficialName: "Ben", JoinPIN: bout.JoinPIN})
+	if r.status != http.StatusCreated {
+		t.Fatalf("role request: %d %s", r.status, r.raw)
 	}
-	alerts := b.pub.on("/bouts/" + bout + "/hnso")
-	if len(alerts) != 1 || alerts[0].(service.RoleRequestedDelta).OfficialName != "Ben" {
-		t.Fatalf("the Head NSO should be alerted once with Ben's claim, got %+v", alerts)
+	phone.into(r, &created)
+	if len(b.pub.on(service.HNSOChannel(bout.ID))) != 1 {
+		t.Fatal("the Head NSO console must hear the request on /hnso/{bout_id}")
 	}
-
-	approve := map[string]string{"role": "sk1", "device_id": "phone-ben"}
-	if resp, _ := b.post(t, "/api/bouts/"+bout+"/role-locks/approve", nil, approve); resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("approval without the HNSO login must be refused, got %d", resp.StatusCode)
+	poll := func(secret string) response {
+		return phone.do(http.MethodGet, "/api/bouts/"+bout.ID+"/role-requests/"+created.RequestID, map[string]string{"X-Claim-Secret": secret}, nil)
 	}
-	resp, body = b.post(t, "/api/bouts/"+bout+"/role-locks/approve", map[string]string{hnsoHeader: "logged-in"}, approve)
-	token, _ := body["token"].(string)
-	if resp.StatusCode != http.StatusOK || body["status"] != "locked" || body["official_name"] != "Ben" || token == "" {
-		t.Fatalf("approval should lock Ben's device and mint a scoped token, got %d %v", resp.StatusCode, body)
+	if p := poll(created.ClaimSecret); p.status != http.StatusAccepted || p.body["status"] != "pending" {
+		t.Fatalf("pending poll: %d %s", p.status, p.raw)
 	}
-	if locks := b.pub.on("/bouts/" + bout + "/nso"); len(locks) != 1 {
-		t.Fatalf("the lock should fan out once to NSO devices, got %+v", locks)
+	if p := poll("wrong-secret"); p.status != http.StatusNotFound {
+		t.Fatalf("a wrong claim secret must look like a missing request, got %d", p.status)
 	}
-
-	sbo := b.lockRole(t, bout, "sbo", "laptop-alex", "Alex")
-	jam := b.command(t, sbo, bout, service.Command{Type: "start_jam"})
-	resp, body = b.post(t, "/api/bouts/"+bout+"/commands", bearer(token),
-		service.Command{Type: "set_lead", Period: jam.State.Period, Jam: jam.State.Jam, Value: yes})
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("Ben's scoped token should score for SK1, got %d %v", resp.StatusCode, body)
+	var locks service.RoleLocksView
+	o.into(o.get("/api/bouts/"+bout.ID+"/role-locks"), &locks)
+	if len(locks.Requests) != 1 || locks.Requests[0].OfficialName != "Ben" || locks.JoinPIN != bout.JoinPIN || len(locks.Stations) != 7 {
+		t.Fatalf("role-locks view: %+v", locks)
 	}
-	var actor, role string
-	must(t, b.pool.QueryRow(context.Background(),
-		`SELECT actor_name, actor_role FROM bout_events WHERE bout_id = $1 AND seq = 2`, bout).Scan(&actor, &role))
-	if actor != "Ben" || role != "sk1" {
-		t.Fatalf("the audit log should credit Ben as SK1, got %q %q", actor, role)
+	if a := o.post("/api/bouts/"+bout.ID+"/role-locks/approve", map[string]string{"request_id": created.RequestID}); a.status != http.StatusOK || a.body["lease_epoch"].(float64) != 2 {
+		t.Fatalf("approve: %d %s", a.status, a.raw)
+	}
+	p := poll(created.ClaimSecret)
+	if p.status != http.StatusOK || p.body["token"] == nil || p.body["role"] != "plt1" {
+		t.Fatalf("approved poll: %d %s", p.status, p.raw)
+	}
+	var snap service.NSOSnapshot
+	phone.into(phone.do(http.MethodGet, "/api/bouts/"+bout.ID+"/nso-snapshot", map[string]string{"Authorization": "Bearer " + p.body["token"].(string)}, nil), &snap)
+	if snap.Role != "plt1" || snap.OfficialName != "Ben" || len(snap.Sponsors) != 0 {
+		t.Fatalf("nso snapshot: role=%s name=%s sponsors=%d", snap.Role, snap.OfficialName, len(snap.Sponsors))
 	}
 }
 
-// Story: the SBO laptop dies mid-jam; the Head NSO clicks Transfer Master Clock to a spare laptop, and the old laptop's taps are fenced out.
-func TestTransferMasterClockFencesTheStaleSBOLaptop(t *testing.T) {
+// Story: an unauthenticated caller with the QR floods requests, guesses PINs, or asks for a role that has no station;
+// the wrong PIN and unknown roles are refused and the 26th pending request is capped.
+func TestRoleRequestsNeedTheJoinPINAndPendingClaimsAreCapped(t *testing.T) {
 	b := newBackend(t)
-	bout := b.newBout(t)
-	oldLaptop := b.lockRole(t, bout, "sbo", "laptop-alex", "Alex")
-	b.command(t, oldLaptop, bout, service.Command{Type: "start_jam"})
-
-	_, err := b.svc.RequestRole(context.Background(), bout, service.RoleRequest{Role: "sbo", DeviceID: "laptop-spare", OfficialName: "Alex", JoinPIN: joinPIN})
-	must(t, err)
-	resp, body := b.post(t, "/api/bouts/"+bout+"/role-locks/approve", map[string]string{hnsoHeader: "logged-in"},
-		map[string]string{"role": "sbo", "device_id": "laptop-spare"})
-	if resp.StatusCode != http.StatusOK || body["lease_epoch"].(float64) < 3 {
-		t.Fatalf("transfer should bump lease_epoch past the old lease, got %d %v", resp.StatusCode, body)
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	c := b.browser(t)
+	path := "/api/bouts/" + bout.ID + "/role-requests"
+	if r := c.post(path, service.RoleRequest{Role: "sbo", DeviceID: "d", OfficialName: "Eve", JoinPIN: "000000x"}); r.status != http.StatusForbidden {
+		t.Fatalf("wrong PIN must be 403, got %d", r.status)
 	}
-	spareLaptop, _ := body["token"].(string)
-	if revoked, _ := body["revoked_device_ids"].([]any); len(revoked) != 1 || revoked[0] != "laptop-alex" {
-		t.Fatalf("transfer should revoke the old SBO laptop, got %v", body["revoked_device_ids"])
+	for _, role := range []string{"hnso", "jt", "admin"} {
+		if r := c.post(path, service.RoleRequest{Role: role, DeviceID: "d", OfficialName: "Eve", JoinPIN: bout.JoinPIN}); r.status != http.StatusBadRequest {
+			t.Fatalf("role %s has no claimable station; got %d", role, r.status)
+		}
 	}
-
-	resp, body = b.post(t, "/api/bouts/"+bout+"/commands", bearer(oldLaptop), service.Command{Type: "end_jam"})
-	if resp.StatusCode != http.StatusConflict || body["error"] != "stale_lease" {
-		t.Fatalf("the stale lease_epoch must be rejected, got %d %v", resp.StatusCode, body)
+	for i := range 25 {
+		if r := c.post(path, service.RoleRequest{Role: "sk1", DeviceID: "flood-" + randomID(), OfficialName: "Flood", JoinPIN: bout.JoinPIN}); r.status != http.StatusCreated {
+			t.Fatalf("request %d: %d %s", i, r.status, r.raw)
+		}
 	}
-	if count, _ := b.eventCount(t, bout); count != 1 {
-		t.Fatalf("a fenced tap must not commit, got %d events", count)
+	if r := c.post(path, service.RoleRequest{Role: "sk2", DeviceID: "one-more", OfficialName: "Late", JoinPIN: bout.JoinPIN}); r.status != http.StatusTooManyRequests {
+		t.Fatalf("the 26th pending request must be 429, got %d", r.status)
 	}
-	resp, body = b.post(t, "/api/bouts/"+bout+"/commands", bearer(spareLaptop), service.Command{Type: "end_jam"})
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("the spare laptop should now hold the Master Clock, got %d %v", resp.StatusCode, body)
+	var pin map[string]string
+	o.into(o.post("/api/bouts/"+bout.ID+"/rotate-pin", map[string]string{}), &pin)
+	if pin["join_pin"] == bout.JoinPIN && pin["join_pin"] != "" {
+		t.Skip("rotation drew the same PIN by chance")
+	}
+	var locks service.RoleLocksView
+	o.into(o.get("/api/bouts/"+bout.ID+"/role-locks"), &locks)
+	if err := o.post("/api/bouts/"+bout.ID+"/role-locks/revoke", map[string]string{"request_id": locks.Requests[0].RequestID}); err.status != http.StatusOK {
+		t.Fatalf("decline pending: %d", err.status)
+	}
+	if r := c.post(path, service.RoleRequest{Role: "sk2", DeviceID: "old-pin", OfficialName: "Late", JoinPIN: bout.JoinPIN}); r.status != http.StatusForbidden {
+		t.Fatalf("the rotated-out PIN must stop working, got %d", r.status)
+	}
+	if r := c.post(path, service.RoleRequest{Role: "sk2", DeviceID: "new-pin", OfficialName: "Late", JoinPIN: pin["join_pin"]}); r.status != http.StatusCreated {
+		t.Fatalf("the new PIN must work once a slot frees, got %d %s", r.status, r.raw)
 	}
 }
 
-// Story: a phone that never got HNSO approval, or that tampers with its token, cannot write to any bout.
-func TestUnapprovedOrTamperedTokensCannotCommand(t *testing.T) {
+// Story: the SBO laptop dies mid-bout. The Head NSO approves a spare laptop for SBO (Transfer Master Clock); the old
+// laptop's token still verifies but its lease is stale, its claim poll reports 410, and the spare runs the clock.
+func TestTransferMasterClockFencesTheOldLaptop(t *testing.T) {
 	b := newBackend(t)
-	bout := b.newBout(t)
-	other := b.newBout(t)
-	sbo := b.lockRole(t, bout, "sbo", "laptop-alex", "Alex")
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	old := o.claim(t, bout, "sbo", "laptop-a", "Alex")
+	b.command(t, old, bout.ID, service.Command{Type: "start_jam"})
+	spare := o.claim(t, bout, "sbo", "laptop-b", "Alex")
+	if err := b.commandErr(old, bout.ID, service.Command{Type: "end_jam"}); !errors.Is(err, service.ErrStaleLease) {
+		t.Fatalf("old SBO must be fenced with LEASE_STALE, got %v", err)
+	}
+	r := b.browser(t).do(http.MethodPost, "/api/bouts/"+bout.ID+"/commands", bearer(old), service.Command{Type: "end_jam"})
+	if r.status != http.StatusConflict || r.code() != "LEASE_STALE" {
+		t.Fatalf("HTTP fencing: %d %s", r.status, r.raw)
+	}
+	b.command(t, spare, bout.ID, service.Command{Type: "end_jam"})
+	var locks service.RoleLocksView
+	o.into(o.get("/api/bouts/"+bout.ID+"/role-locks"), &locks)
+	revoked := 0
+	for _, rq := range locks.Requests {
+		if rq.Role == "sbo" && rq.Status == "revoked" {
+			revoked++
+		}
+	}
+	if revoked != 1 {
+		t.Fatalf("the replaced SBO request must be revoked: %+v", locks.Requests)
+	}
+	if err := o.post("/api/bouts/"+bout.ID+"/role-locks/revoke", map[string]string{"role": "sbo"}); err.status != http.StatusOK {
+		t.Fatalf("free station: %d", err.status)
+	}
+	if err := b.commandErr(spare, bout.ID, service.Command{Type: "start_jam"}); !errors.Is(err, service.ErrStaleLease) {
+		t.Fatalf("a freed station must fence its device, got %v", err)
+	}
+}
 
-	_, err := b.svc.RequestRole(context.Background(), bout, service.RoleRequest{Role: "pbt", DeviceID: "phone-pending", OfficialName: "Pat", JoinPIN: joinPIN})
-	must(t, err)
-	if resp, _ := b.post(t, "/api/bouts/"+bout+"/commands", bearer(""), service.Command{Type: "start_jam"}); resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("a pending device has no token and must be refused, got %d", resp.StatusCode)
+// Story: the Head NSO signs the bout off. Finalize refuses while play is unfinished, then sets final and bumps every
+// station's lease_epoch, so NSO tokens stop committing, claim polls report 410, and new requests are closed.
+func TestFinalizeBumpsEveryLeaseAndClosesTheBout(t *testing.T) {
+	clock := newTestClock()
+	b := newBackendWith(t, func(c *service.Config, _ *service.HandlerConfig) { c.Now = clock.Now })
+	o := b.newOwner(t)
+	var bout service.BoutView
+	o.into(o.post("/api/bouts", map[string]any{"home_team_id": o.home.ID, "away_team_id": o.away.ID,
+		"ruleset_overrides": map[string]any{"Periods": 1, "PeriodDurationMs": 60000}}), &bout)
+	c := o.fullCrew(t, bout)
+	if r := o.post("/api/bouts/"+bout.ID+"/finalize", map[string]string{}); r.status != http.StatusConflict {
+		t.Fatalf("finalize before regulation ends must conflict, got %d", r.status)
 	}
-	parts := strings.Split(sbo, ".")
-	tampered := parts[0] + "." + strings.ToUpper(parts[1][:4]) + parts[1][4:] + "." + parts[2]
-	if resp, _ := b.post(t, "/api/bouts/"+bout+"/commands", bearer(tampered), service.Command{Type: "start_jam"}); resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("a tampered token must be refused, got %d", resp.StatusCode)
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "start_jam"})
+	clock.advance(70 * time.Second)
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "end_jam"})
+	epochs := b.count(t, `SELECT COALESCE(SUM(lease_epoch), 0) FROM bout_role_leases WHERE bout_id = $1`, bout.ID)
+	if r := o.post("/api/bouts/"+bout.ID+"/finalize", map[string]string{}); r.status != http.StatusOK {
+		t.Fatalf("finalize: %d %s", r.status, r.raw)
 	}
-	if resp, _ := b.post(t, "/api/bouts/"+other+"/commands", bearer(sbo), service.Command{Type: "start_jam"}); resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("a token is scoped to one bout, got %d", resp.StatusCode)
+	if after := b.count(t, `SELECT COALESCE(SUM(lease_epoch), 0) FROM bout_role_leases WHERE bout_id = $1`, bout.ID); after != epochs+7 {
+		t.Fatalf("finalize must bump all 7 lease epochs: %d -> %d", epochs, after)
 	}
-	if count, _ := b.eventCount(t, bout); count != 0 {
-		t.Fatalf("refused commands must not commit, got %d events", count)
+	for tok, cmd := range map[string]service.Command{
+		c.sbo: {Type: "start_jam"},
+		c.sk1: {Type: "set_lead", Period: 1, Jam: 1, Value: yes},
+		c.pt:  {Type: "record_penalty", Team: "home", Period: 1, Jam: 1, SkaterID: o.skater(o.home, "12"), Code: "B"},
+	} {
+		if err := b.commandErr(tok, bout.ID, cmd); !errors.Is(err, service.ErrBoutFinal) {
+			t.Fatalf("commands after finalize must be BOUT_FINAL, got %v", err)
+		}
+	}
+	if r := b.browser(t).post("/api/bouts/"+bout.ID+"/role-requests", service.RoleRequest{Role: "sk1", DeviceID: "x", OfficialName: "X", JoinPIN: bout.JoinPIN}); r.status != http.StatusGone {
+		t.Fatalf("role requests after finalize must be 410, got %d", r.status)
+	}
+	if r := o.post("/api/bouts/"+bout.ID+"/hnso-token", map[string]string{}); r.status != http.StatusGone {
+		t.Fatalf("hnso token after finalize must be 410, got %d", r.status)
+	}
+	if r := o.post("/api/bouts/"+bout.ID+"/finalize", map[string]string{}); r.status != http.StatusGone {
+		t.Fatalf("second finalize must be 410, got %d", r.status)
 	}
 }

@@ -1,0 +1,22 @@
+CREATE TABLE IF NOT EXISTS bouts (
+  bout_id TEXT PRIMARY KEY,
+  short_code TEXT NOT NULL,
+  join_pin TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  home_team_id TEXT NOT NULL,
+  away_team_id TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  venue TEXT NOT NULL DEFAULT '',
+  event_date DATE,
+  sanctioning_body TEXT NOT NULL DEFAULT '',
+  ruleset_id TEXT NOT NULL DEFAULT 'standard-flat-track',
+  ruleset_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'scheduled',
+  current_period INT NOT NULL DEFAULT 0,
+  current_jam INT NOT NULL DEFAULT 0,
+  in_jam BOOLEAN NOT NULL DEFAULT FALSE,
+  in_overtime BOOLEAN NOT NULL DEFAULT FALSE,
+  in_sudden_score BOOLEAN NOT NULL DEFAULT FALSE,
+  last_snapshot_seq BIGINT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)

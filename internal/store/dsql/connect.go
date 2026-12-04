@@ -12,11 +12,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Aurora DSQL closes connections after one hour, so the pool recycles them first. A Lambda instance serves one request
+// Aurora DSQL closes connections after one hour and IAM tokens are minted per connection, so the pool recycles well before either. A Lambda instance serves one request
 // at a time, so a few connections suffice, and short idle and health-check periods drop sockets that died while the
 // sandbox was frozen instead of handing them to the next request.
 const (
-	maxConnLifetime   = 55 * time.Minute
+	maxConnLifetime   = 45 * time.Minute
 	maxConnIdleTime   = 5 * time.Minute
 	healthCheckPeriod = 30 * time.Second
 	connectTimeout    = 5 * time.Second

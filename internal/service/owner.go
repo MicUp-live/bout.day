@@ -1,0 +1,511 @@
+package service
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"math/big"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"jamline/internal/engine"
+	"jamline/internal/store"
+)
+
+var ErrTooManyOpenBouts = errors.New("this account already has the maximum number of open bouts; finalize one first")
+
+// maxOpenBoutsPerOwner caps scheduled+live bouts per account so one account cannot run up shared hosting spend.
+const maxOpenBoutsPerOwner = 20
+
+// LeaseRoles are the single-device stations pre-seeded for every bout; hnso bypasses the single-device lock and jt shares the SBO station.
+var LeaseRoles = []string{RoleSBO, RoleSK1, RoleSK2, RolePLT1, RolePLT2, RolePT, RolePBT}
+
+var (
+	colorHex  = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
+	eventDate = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	boutKey   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+)
+
+type SkaterInput struct {
+	ID     string `json:"skater_id,omitempty"`
+	Number string `json:"number"`
+	Name   string `json:"name"`
+}
+
+type TeamInput struct {
+	Name     string        `json:"name"`
+	ColorHex string        `json:"color_hex"`
+	Skaters  []SkaterInput `json:"skaters"`
+}
+
+type TeamView struct {
+	ID       string        `json:"team_id"`
+	Name     string        `json:"name"`
+	ColorHex string        `json:"color_hex"`
+	Skaters  []SkaterInput `json:"skaters"`
+}
+
+func cleanText(s string, max int) (string, bool) {
+	s = strings.TrimSpace(s)
+	return s, len(s) <= max
+}
+
+func validSkaters(in []SkaterInput, maxRoster int) ([]store.Skater, bool) {
+	if len(in) > maxRoster {
+		return nil, false
+	}
+	numbers := map[string]bool{}
+	out := make([]store.Skater, 0, len(in))
+	for _, sk := range in {
+		num, ok1 := cleanText(sk.Number, 4)
+		name, ok2 := cleanText(sk.Name, 64)
+		if !ok1 || !ok2 || num == "" || numbers[num] {
+			return nil, false
+		}
+		numbers[num] = true
+		id := sk.ID
+		if id == "" {
+			id = "s_" + randomHex(8)
+		} else if !boutKey.MatchString(id) {
+			return nil, false
+		}
+		out = append(out, store.Skater{ID: id, Number: num, Name: name})
+	}
+	return out, true
+}
+
+func teamView(t store.Team, skaters []store.Skater) TeamView {
+	v := TeamView{ID: t.ID, Name: t.Name, ColorHex: t.ColorHex, Skaters: make([]SkaterInput, len(skaters))}
+	for i, sk := range skaters {
+		v.Skaters[i] = SkaterInput{ID: sk.ID, Number: sk.Number, Name: sk.Name}
+	}
+	return v
+}
+
+func (s *Service) CreateTeam(ctx context.Context, sess Session, in TeamInput) (TeamView, error) {
+	name, ok := cleanText(in.Name, 64)
+	if !ok || name == "" {
+		return TeamView{}, ErrInvalidInput
+	}
+	if in.ColorHex == "" {
+		in.ColorHex = "#1E293B"
+	}
+	if !colorHex.MatchString(in.ColorHex) {
+		return TeamView{}, ErrInvalidInput
+	}
+	skaters, ok := validSkaters(in.Skaters, engine.StandardFlatTrackRules().MaxRosterSize)
+	if !ok {
+		return TeamView{}, ErrInvalidInput
+	}
+	team := store.Team{ID: "t_" + randomHex(8), OwnerID: sess.UserID, Name: name, ColorHex: in.ColorHex}
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		if err := tx.InsertTeam(ctx, team); err != nil {
+			return err
+		}
+		return tx.ReplaceSkaters(ctx, team.ID, skaters)
+	})
+	if err != nil {
+		return TeamView{}, err
+	}
+	return teamView(team, skaters), nil
+}
+
+func ownedTeam(ctx context.Context, tx store.Tx, sess Session, teamID string) (store.Team, error) {
+	t, err := tx.Team(ctx, teamID)
+	if errors.Is(err, store.ErrNotFound) || err == nil && t.OwnerID != sess.UserID {
+		return store.Team{}, ErrNotFound
+	}
+	return t, err
+}
+
+// ReplaceRoster rewrites a team's saved roster; bouts already created keep the roster they were seeded with.
+func (s *Service) ReplaceRoster(ctx context.Context, sess Session, teamID string, in []SkaterInput) (TeamView, error) {
+	skaters, ok := validSkaters(in, engine.StandardFlatTrackRules().MaxRosterSize)
+	if !ok {
+		return TeamView{}, ErrInvalidInput
+	}
+	var view TeamView
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		t, err := ownedTeam(ctx, tx, sess, teamID)
+		if err != nil {
+			return err
+		}
+		view = teamView(t, skaters)
+		return tx.ReplaceSkaters(ctx, teamID, skaters)
+	})
+	return view, err
+}
+
+func (s *Service) Teams(ctx context.Context, sess Session) ([]TeamView, error) {
+	var out []TeamView
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		out = []TeamView{}
+		teams, err := tx.TeamsByOwner(ctx, sess.UserID)
+		if err != nil {
+			return err
+		}
+		for _, t := range teams {
+			skaters, err := tx.Skaters(ctx, t.ID)
+			if err != nil {
+				return err
+			}
+			out = append(out, teamView(t, skaters))
+		}
+		return nil
+	})
+	return out, err
+}
+
+type BoutInput struct {
+	HomeTeamID      string          `json:"home_team_id"`
+	AwayTeamID      string          `json:"away_team_id"`
+	Title           string          `json:"title"`
+	Venue           string          `json:"venue"`
+	EventDate       string          `json:"event_date"`
+	SanctioningBody string          `json:"sanctioning_body"`
+	RulesetID       string          `json:"ruleset_id"`
+	RulesetOverride json.RawMessage `json:"ruleset_overrides,omitempty"`
+	SponsorIDs      []string        `json:"sponsor_ids,omitempty"`
+}
+
+type BoutView struct {
+	ID              string `json:"bout_id"`
+	ShortCode       string `json:"short_code"`
+	JoinPIN         string `json:"join_pin"`
+	HomeTeamID      string `json:"home_team_id"`
+	AwayTeamID      string `json:"away_team_id"`
+	Title           string `json:"title"`
+	Venue           string `json:"venue"`
+	EventDate       string `json:"event_date,omitempty"`
+	SanctioningBody string `json:"sanctioning_body"`
+	RulesetID       string `json:"ruleset_id"`
+	Status          string `json:"status"`
+	CreatedAt       string `json:"created_at"`
+}
+
+func boutView(b store.Bout) BoutView {
+	return BoutView{
+		ID: b.ID, ShortCode: b.ShortCode, JoinPIN: b.JoinPIN, HomeTeamID: b.HomeTeamID, AwayTeamID: b.AwayTeamID, Title: b.Title,
+		Venue: b.Venue, EventDate: b.EventDate, SanctioningBody: b.SanctioningBody, RulesetID: b.RulesetID, Status: b.Status,
+		CreatedAt: b.CreatedAt.UTC().Format(time.RFC3339),
+	}
+}
+
+// Short codes skip 0/O/1/I/L so a code read off an arena screen or a printed QR caption cannot be mistyped.
+const shortCodeAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+
+func newShortCode() string {
+	var b strings.Builder
+	for range 6 {
+		n, _ := rand.Int(rand.Reader, big.NewInt(int64(len(shortCodeAlphabet))))
+		b.WriteByte(shortCodeAlphabet[n.Int64()])
+	}
+	return b.String()
+}
+
+func newJoinPIN() string {
+	n, _ := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	return leftPad(n.String(), 6)
+}
+
+func leftPad(s string, n int) string {
+	return strings.Repeat("0", max(0, n-len(s))) + s
+}
+
+// buildRuleset applies data-driven overrides onto the standard flat-track root ruleset; the engine validates the result.
+func buildRuleset(override json.RawMessage) (engine.Ruleset, error) {
+	rules := engine.StandardFlatTrackRules()
+	if len(override) > 0 && string(override) != "null" {
+		dec := json.NewDecoder(strings.NewReader(string(override)))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&rules); err != nil {
+			return engine.Ruleset{}, ErrInvalidInput
+		}
+	}
+	if _, err := engine.NewGame(rules); err != nil {
+		return engine.Ruleset{}, ErrInvalidInput
+	}
+	return rules, nil
+}
+
+// CreateBout seeds the bout, both bout_teams rows, all seven station leases (no device, epoch 1), and one set_team_roster
+// event per side from the owner's saved rosters, in one transaction.
+func (s *Service) CreateBout(ctx context.Context, sess Session, in BoutInput) (BoutView, error) {
+	title, ok1 := cleanText(in.Title, 120)
+	venue, ok2 := cleanText(in.Venue, 120)
+	body, ok3 := cleanText(in.SanctioningBody, 64)
+	if !ok1 || !ok2 || !ok3 || in.HomeTeamID == "" || in.HomeTeamID == in.AwayTeamID || in.EventDate != "" && !eventDate.MatchString(in.EventDate) ||
+		len(in.SponsorIDs) > 50 {
+		return BoutView{}, ErrInvalidInput
+	}
+	if in.EventDate != "" {
+		if _, err := time.Parse(time.DateOnly, in.EventDate); err != nil {
+			return BoutView{}, ErrInvalidInput
+		}
+	}
+	rules, err := buildRuleset(in.RulesetOverride)
+	if err != nil {
+		return BoutView{}, err
+	}
+	rulesJSON, err := json.Marshal(rules)
+	if err != nil {
+		return BoutView{}, err
+	}
+	rulesetID := in.RulesetID
+	if rulesetID == "" {
+		rulesetID = "standard-flat-track"
+	}
+	if !boutKey.MatchString(rulesetID) {
+		return BoutView{}, ErrInvalidInput
+	}
+	var bout store.Bout
+	err = s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		bout = store.Bout{
+			ID: "b_" + randomHex(10), ShortCode: newShortCode(), JoinPIN: newJoinPIN(), OwnerID: sess.UserID, HomeTeamID: in.HomeTeamID,
+			AwayTeamID: in.AwayTeamID, Title: title, Venue: venue, EventDate: in.EventDate, SanctioningBody: body, RulesetID: rulesetID,
+			RulesetJSON: string(rulesJSON), Status: store.BoutScheduled, CreatedAt: s.now(),
+		}
+		existing, err := tx.BoutsByOwner(ctx, sess.UserID)
+		if err != nil {
+			return err
+		}
+		open := 0
+		for _, b := range existing {
+			if b.Status != store.BoutFinal {
+				open++
+			}
+		}
+		if open >= maxOpenBoutsPerOwner {
+			return ErrTooManyOpenBouts
+		}
+		rosters := map[string][]RosterSkater{}
+		for _, side := range []struct{ id, side string }{{in.HomeTeamID, "home"}, {in.AwayTeamID, "away"}} {
+			if _, err := ownedTeam(ctx, tx, sess, side.id); err != nil {
+				return err
+			}
+			skaters, err := tx.Skaters(ctx, side.id)
+			if err != nil {
+				return err
+			}
+			for _, sk := range skaters {
+				rosters[side.side] = append(rosters[side.side], RosterSkater{ID: sk.ID, Number: sk.Number, Name: sk.Name})
+			}
+			if err := tx.InsertBoutTeam(ctx, bout.ID, store.BoutTeam{
+				TeamID: side.id, Side: side.side, TimeoutsLeft: rules.TeamTimeouts, ReviewsLeft: rules.OfficialReviewsPerPeriod,
+			}); err != nil {
+				return err
+			}
+		}
+		for _, id := range in.SponsorIDs {
+			if _, err := tx.Sponsor(ctx, sess.UserID, id); err != nil {
+				return ErrNotFound
+			}
+		}
+		if err := tx.InsertBout(ctx, bout); err != nil {
+			return err
+		}
+		for _, role := range LeaseRoles {
+			if err := tx.InsertRoleLease(ctx, bout.ID, store.RoleLease{Role: role, LeaseEpoch: 1}); err != nil {
+				return err
+			}
+		}
+		if len(in.SponsorIDs) > 0 {
+			if err := tx.ReplaceBoutSponsors(ctx, bout.ID, sess.UserID, in.SponsorIDs); err != nil {
+				return err
+			}
+		}
+		game, err := engine.NewGame(rules)
+		if err != nil {
+			return err
+		}
+		nowMs := s.now().UnixMilli()
+		for _, side := range []string{"home", "away"} {
+			if len(rosters[side]) == 0 {
+				continue
+			}
+			cmd := Command{Type: "set_team_roster", Team: side, Roster: rosters[side], AtMs: nowMs}
+			if _, err := applyToGame(game, cmd); err != nil {
+				return &RejectedError{Err: err}
+			}
+			payload, _ := json.Marshal(cmd)
+			nowMs++
+			if err := tx.InsertEvent(ctx, store.Event{
+				BoutID: bout.ID, CreatedAtMs: nowMs, EventID: newUUIDv7(nowMs), ActorName: "Head NSO", ActorRole: RoleHNSO,
+				EventType: cmd.Type, PayloadJSON: string(payload),
+			}); err != nil {
+				return err
+			}
+		}
+		seeded := &replayed{game: game, lastAtMs: nowMs}
+		return writeProjection(ctx, tx, bout.ID, projection{}, seeded.project(bout))
+	})
+	if err != nil {
+		return BoutView{}, err
+	}
+	return boutView(bout), nil
+}
+
+func ownedBout(ctx context.Context, tx store.Tx, sess Session, boutID string, lock bool) (store.Bout, error) {
+	var b store.Bout
+	var err error
+	if lock {
+		b, err = tx.LockBoutStatus(ctx, boutID)
+	} else {
+		b, err = tx.Bout(ctx, boutID)
+	}
+	if errors.Is(err, store.ErrNotFound) || err == nil && b.OwnerID != sess.UserID {
+		return store.Bout{}, ErrNotFound
+	}
+	return b, err
+}
+
+func (s *Service) Bouts(ctx context.Context, sess Session) ([]BoutView, error) {
+	var out []BoutView
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		out = []BoutView{}
+		bouts, err := tx.BoutsByOwner(ctx, sess.UserID)
+		for _, b := range bouts {
+			out = append(out, boutView(b))
+		}
+		return err
+	})
+	return out, err
+}
+
+func (s *Service) Bout(ctx context.Context, sess Session, boutID string) (BoutView, error) {
+	var v BoutView
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		b, err := ownedBout(ctx, tx, sess, boutID, false)
+		v = boutView(b)
+		return err
+	})
+	return v, err
+}
+
+func (s *Service) SetBoutSponsors(ctx context.Context, sess Session, boutID string, sponsorIDs []string) error {
+	if len(sponsorIDs) > 50 {
+		return ErrInvalidInput
+	}
+	return s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		if _, err := ownedBout(ctx, tx, sess, boutID, false); err != nil {
+			return err
+		}
+		for _, id := range sponsorIDs {
+			if _, err := tx.Sponsor(ctx, sess.UserID, id); err != nil {
+				return ErrNotFound
+			}
+		}
+		return tx.ReplaceBoutSponsors(ctx, boutID, sess.UserID, slices.Compact(sponsorIDs))
+	})
+}
+
+var sponsorTiers = []string{"presenting", "intermission", "banner", "ticker"}
+
+// Raster only: an uploaded SVG served from the site origin could run script, so the type allowlist excludes it.
+var sponsorTypes = map[string]string{"image/webp": "webp", "image/png": "png", "image/jpeg": "jpg"}
+
+const maxSponsorBytes = 2 << 20
+
+type SponsorInput struct {
+	SponsorID string `json:"sponsor_id,omitempty"`
+	Name      string `json:"name"`
+	Tier      string `json:"tier"`
+	AssetKey  string `json:"asset_key"`
+	ClickURL  string `json:"click_url,omitempty"`
+	DisplayMs int    `json:"display_ms,omitempty"`
+	Active    *bool  `json:"active,omitempty"`
+}
+
+type SponsorView struct {
+	SponsorID string `json:"sponsor_id"`
+	Name      string `json:"name"`
+	Tier      string `json:"tier"`
+	AssetKey  string `json:"asset_key"`
+	AssetURL  string `json:"asset_url"`
+	ClickURL  string `json:"click_url,omitempty"`
+	DisplayMs int    `json:"display_ms"`
+	Active    bool   `json:"active"`
+}
+
+func sponsorView(sp store.Sponsor) SponsorView {
+	return SponsorView{
+		SponsorID: sp.SponsorID, Name: sp.Name, Tier: sp.Tier, AssetKey: sp.AssetKey, AssetURL: "/" + sp.AssetKey,
+		ClickURL: sp.ClickURL, DisplayMs: sp.DisplayMs, Active: sp.Active,
+	}
+}
+
+var sponsorAssetName = regexp.MustCompile(`^[a-f0-9]{8,64}\.(webp|png|jpg)$`)
+
+// validAssetKey accepts exactly sponsors/{owner_id}/{hex}.{ext}, which is also the only shape upload-url ever signs.
+func validAssetKey(ownerID, key string) bool {
+	rest, ok := strings.CutPrefix(key, "sponsors/"+ownerID+"/")
+	return ok && sponsorAssetName.MatchString(rest)
+}
+
+func validClickURL(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	u, err := url.Parse(raw)
+	return err == nil && len(raw) <= 2048 && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" && u.User == nil
+}
+
+func (s *Service) SponsorUploadURL(ctx context.Context, sess Session, contentType string, size int64) (PresignedPost, error) {
+	ext, ok := sponsorTypes[contentType]
+	if !ok || size <= 0 || size > maxSponsorBytes {
+		return PresignedPost{}, ErrInvalidInput
+	}
+	if s.objects == nil {
+		return PresignedPost{}, ErrUnavailable
+	}
+	key := "sponsors/" + sess.UserID + "/" + randomHex(16) + "." + ext
+	return s.objects.PresignSponsorUpload(ctx, key, contentType, size)
+}
+
+func (s *Service) UpsertSponsor(ctx context.Context, sess Session, in SponsorInput) (SponsorView, error) {
+	name, ok := cleanText(in.Name, 80)
+	if !ok || name == "" || !slices.Contains(sponsorTiers, in.Tier) || !validAssetKey(sess.UserID, in.AssetKey) || !validClickURL(in.ClickURL) ||
+		in.DisplayMs < 0 || in.DisplayMs > 120_000 || in.SponsorID != "" && !boutKey.MatchString(in.SponsorID) {
+		return SponsorView{}, ErrInvalidInput
+	}
+	sp := store.Sponsor{
+		OwnerID: sess.UserID, SponsorID: in.SponsorID, Name: name, Tier: in.Tier, AssetKey: in.AssetKey, ClickURL: in.ClickURL,
+		DisplayMs: in.DisplayMs, Active: in.Active == nil || *in.Active,
+	}
+	if sp.SponsorID == "" {
+		sp.SponsorID = "sp_" + randomHex(8)
+	}
+	if sp.DisplayMs == 0 {
+		sp.DisplayMs = 10_000
+	}
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error { return tx.UpsertSponsor(ctx, sp) })
+	return sponsorView(sp), err
+}
+
+func (s *Service) DeleteSponsor(ctx context.Context, sess Session, sponsorID string) error {
+	return s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		if _, err := tx.Sponsor(ctx, sess.UserID, sponsorID); errors.Is(err, store.ErrNotFound) {
+			return ErrNotFound
+		} else if err != nil {
+			return err
+		}
+		return tx.DeleteSponsor(ctx, sess.UserID, sponsorID)
+	})
+}
+
+func (s *Service) Sponsors(ctx context.Context, sess Session) ([]SponsorView, error) {
+	var out []SponsorView
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		out = []SponsorView{}
+		sps, err := tx.SponsorsByOwner(ctx, sess.UserID)
+		for _, sp := range sps {
+			out = append(out, sponsorView(sp))
+		}
+		return err
+	})
+	return out, err
+}

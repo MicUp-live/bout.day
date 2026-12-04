@@ -11,55 +11,84 @@ import (
 	"jamline/internal/store"
 )
 
-type skaterKey struct{ team, skater string }
-
-type penaltyKey struct {
+type jamTeamKey struct {
+	jam  store.JamKey
 	team string
-	id   int
 }
 
 // projection is every relational row the engine state implies. ApplyCommand diffs the state before and after a command,
 // so jam-ending, undo, and box-settling side effects reach every table, and unchanged rows are never rewritten.
 type projection struct {
 	clocks    []store.Clock
-	jams      map[store.JamKey]store.JamScore
-	trips     map[store.JamKey][]store.ScoringTrip
-	fieldings map[store.JamKey][]store.Fielding
+	jams      map[store.JamKey]store.Jam
+	jamTeams  map[jamTeamKey]store.JamTeam
+	trips     map[jamTeamKey][]store.ScoringTrip
+	fieldings map[jamTeamKey][]store.Fielding
 	boxTrips  map[string]store.BoxTrip
-	skaters   map[skaterKey]store.Skater
-	penalties map[penaltyKey]store.Penalty
+	penalties map[string]store.Penalty
+	timeouts  map[string]store.Timeout
 }
 
 func clockRow(kind string, c engine.ClockAnchor) store.Clock {
 	return store.Clock{Type: kind, Running: c.Running, BaseMs: c.BaseMs, StartedAtServerMs: c.StartedAtServerMs, MaxMs: c.MaxMs, CountDown: c.CountDown}
 }
 
-// project evaluates box timers at atMs, the instant the state was committed, so before/after diffs see the same settlement the stored rows did.
-func project(game *engine.Game, atMs int64) projection {
+type boxTripDetail struct {
+	Role               string   `json:"role,omitempty"`
+	Penalties          int      `json:"penalties"`
+	PenaltyCodes       []string `json:"penalty_codes,omitempty"`
+	DurationMs         int64    `json:"duration_ms"`
+	ShortenedToMs      int64    `json:"shortened_to_ms,omitempty"`
+	TimingStopped      bool     `json:"timing_stopped,omitempty"`
+	InQueue            bool     `json:"in_queue,omitempty"`
+	Standing           bool     `json:"standing,omitempty"`
+	RemovedFromPlay    bool     `json:"removed_from_play,omitempty"`
+	StandingBesideBox  bool     `json:"standing_beside_box,omitempty"`
+	SubstitutedBy      string   `json:"substituted_by,omitempty"`
+	StartedBetweenJams bool     `json:"started_between_jams,omitempty"`
+	EndedInPeriod      int      `json:"ended_in_period,omitempty"`
+	EndedBetweenJams   bool     `json:"ended_between_jams,omitempty"`
+}
+
+// project evaluates box timers at the last applied instant, so before/after diffs see the same settlement the stored rows did.
+func (r *replayed) project(bout store.Bout) projection {
+	game := r.game
+	atMs := r.lastAtMs
+	team := func(side engine.TeamSide) string {
+		if side == engine.Away {
+			return bout.AwayTeamID
+		}
+		return bout.HomeTeamID
+	}
 	st := game.State()
 	p := projection{
 		clocks: []store.Clock{
 			clockRow("period", st.PeriodClock), clockRow("jam", st.JamClock), clockRow("lineup", st.LineupClock), clockRow("timeout", st.TimeoutClock),
 		},
-		jams: map[store.JamKey]store.JamScore{}, trips: map[store.JamKey][]store.ScoringTrip{}, fieldings: map[store.JamKey][]store.Fielding{},
-		boxTrips: map[string]store.BoxTrip{}, skaters: map[skaterKey]store.Skater{}, penalties: map[penaltyKey]store.Penalty{},
+		jams: map[store.JamKey]store.Jam{}, jamTeams: map[jamTeamKey]store.JamTeam{}, trips: map[jamTeamKey][]store.ScoringTrip{},
+		fieldings: map[jamTeamKey][]store.Fielding{}, boxTrips: map[string]store.BoxTrip{}, penalties: map[string]store.Penalty{},
+		timeouts: map[string]store.Timeout{},
+	}
+	if st.Phase == engine.PhaseBetweenPeriods {
+		p.clocks = append(p.clocks, clockRow("intermission", st.LineupClock))
 	}
 	for _, jam := range game.JamIDs() {
+		jk := store.JamKey{Period: jam.Period, Jam: jam.Number}
+		row := store.Jam{}
 		for _, side := range []engine.TeamSide{engine.Home, engine.Away} {
-			key := store.JamKey{Period: jam.Period, Jam: jam.Number, TeamID: teamID(side)}
+			key := jamTeamKey{jk, team(side)}
 			if score, ok := game.TeamJamScore(jam, side); ok {
-				p.jams[key] = store.JamScore{
-					Lead: score.Lead, Lost: score.Lost, Calloff: score.Calloff, Injury: score.Injury,
-					NoInitial: !score.ImmediateScoring && len(score.Trips) <= 1, StarPassTrip: score.StarPassTrip,
-					FirstTrip: score.FirstTrip, ImmediateScoring: score.ImmediateScoring,
+				jt := store.JamTeam{
+					Lead: score.Lead, LostLead: score.Lost, StarPass: score.StarPassTrip > 0, CallOff: score.Calloff, Injury: score.Injury,
+					NoInitial: !score.ImmediateScoring && len(score.Trips) <= 1,
 				}
 				trips := make([]store.ScoringTrip, len(score.Trips))
 				for i, t := range score.Trips {
-					trips[i] = store.ScoringTrip{
-						TripNo: i + 1, BeforeStarPass: t.BeforeStarPass, AfterStarPass: t.AfterStarPass,
-						AfterSP: score.StarPassTrip > 0 && i+1 >= score.StarPassTrip,
-					}
+					trips[i] = store.ScoringTrip{TripNo: i + 1, Points: t.BeforeStarPass + t.AfterStarPass, AfterSP: score.StarPassTrip > 0 && i+1 >= score.StarPassTrip}
+					jt.JamPoints += trips[i].Points
 				}
+				row.CallOff = row.CallOff || score.Calloff
+				p.jamTeams[key] = jt
 				p.trips[key] = trips
 			}
 			if jammer, pivot, blockers, ok := game.JamLineup(jam, side); ok {
@@ -73,40 +102,50 @@ func project(game *engine.Game, atMs int64) projection {
 				p.fieldings[key] = fieldings
 			}
 		}
+		p.jams[jk] = row
 	}
+	if cur := (store.JamKey{Period: st.Period, Jam: st.Jam}); st.InjuryContinuationUpcoming {
+		if row, ok := p.jams[cur]; ok {
+			row.InjuryContinuation = true
+			p.jams[cur] = row
+		}
+	}
+	served := map[engine.BoxTripID]bool{}
 	for _, trip := range game.BoxTrips(atMs) {
-		codes, _ := json.Marshal(trip.PenaltyCodes)
+		served[trip.ID] = trip.Ended
+		detail, _ := json.Marshal(boxTripDetail{
+			Role: string(trip.Role), Penalties: trip.Penalties, PenaltyCodes: trip.PenaltyCodes, DurationMs: trip.DurationMs,
+			ShortenedToMs: trip.ShortenedToMs, TimingStopped: trip.TimingStopped, InQueue: trip.InQueue, Standing: trip.Standing,
+			RemovedFromPlay: trip.RemovedFromPlay, StandingBesideBox: trip.StandingBesideBox, SubstitutedBy: trip.SubstitutedBy,
+			StartedBetweenJams: trip.StartedBetweenJams, EndedInPeriod: trip.EndedInJam.Period, EndedBetweenJams: trip.EndedBetweenJams,
+		})
 		row := store.BoxTrip{
-			ID: strconv.Itoa(int(trip.ID)), TeamID: teamID(trip.Team), SkaterID: trip.SkaterID, Role: string(trip.Role),
-			IsCurrent: !trip.Ended, ClockRunning: trip.Served.Running && !trip.TimingStopped, BaseMs: trip.DurationMs - trip.Served.BaseMs,
-			StartedAtServerMs: trip.Served.StartedAtServerMs, Penalties: trip.Penalties, PenaltyCodesJSON: string(codes),
-			DurationMs: trip.DurationMs, ShortenedToMs: trip.ShortenedToMs, TimingStopped: trip.TimingStopped, InQueue: trip.InQueue,
-			Standing: trip.Standing, RemovedFromPlay: trip.RemovedFromPlay, StandingBesideBox: trip.StandingBesideBox,
-			SubstitutedBy: trip.SubstitutedBy, StartedInPeriod: trip.StartedInJam.Period, StartedInJam: trip.StartedInJam.Number,
-			StartedBetweenJams: trip.StartedBetweenJams, EndedInPeriod: trip.EndedInJam.Period, EndedInJam: trip.EndedInJam.Number,
-			EndedBetweenJams: trip.EndedBetweenJams,
+			ID: strconv.Itoa(int(trip.ID)), Period: trip.StartedInJam.Period, StartJam: trip.StartedInJam.Number, EndJam: trip.EndedInJam.Number,
+			TeamID: team(trip.Team), SkaterID: trip.SkaterID, IsCurrent: !trip.Ended, ClockRunning: trip.Served.Running && !trip.TimingStopped,
+			BaseMs: trip.DurationMs - trip.Served.BaseMs, StartedAtServerMs: trip.Served.StartedAtServerMs, DetailJSON: string(detail),
 		}
 		p.boxTrips[row.ID] = row
 	}
 	for _, side := range []engine.TeamSide{engine.Home, engine.Away} {
-		team := teamID(side)
+		removed := map[string]bool{}
 		for _, sk := range game.TeamRoster(side) {
-			p.skaters[skaterKey{team, sk.ID}] = store.Skater{
-				TeamID: team, SkaterID: sk.ID, Number: sk.Number, Name: sk.Name, Captain: sk.Captain, Alternate: sk.Alternate,
-				FouledOut: sk.FouledOut, Expelled: sk.Expelled, SafetyRemoved: sk.SafetyRemoved, InjurySitOut: sk.InjurySitOut,
-				PeriodInjuries: sk.PeriodInjuries, RemovedPeriod: sk.RemovedPeriod,
+			removed[sk.ID] = sk.FouledOut || sk.Expelled
+		}
+		pens := game.SkaterPenalties(side)
+		last := map[string]string{}
+		for _, pen := range pens {
+			last[pen.SkaterID] = strconv.Itoa(int(pen.ID))
+		}
+		for _, pen := range pens {
+			id := strconv.Itoa(int(pen.ID))
+			p.penalties[id] = store.Penalty{
+				ID: id, Period: pen.Jam.Period, Jam: pen.Jam.Number, TeamID: team(side), SkaterID: pen.SkaterID, Code: pen.Code,
+				Served: pen.BoxTripID != 0 && served[pen.BoxTripID], FoExp: removed[pen.SkaterID] && last[pen.SkaterID] == id,
 			}
 		}
-		for _, pen := range game.SkaterPenalties(side) {
-			row := store.Penalty{
-				TeamID: team, PenaltyID: int(pen.ID), SkaterID: pen.SkaterID, Code: pen.Code, Period: pen.Jam.Period, Jam: pen.Jam.Number,
-				Role: string(pen.Role), CaptainServed: pen.CaptainServed,
-			}
-			if pen.BoxTripID != 0 {
-				row.BoxTripID = strconv.Itoa(int(pen.BoxTripID))
-			}
-			p.penalties[penaltyKey{team, row.PenaltyID}] = row
-		}
+	}
+	for _, to := range r.timeouts {
+		p.timeouts[to.ID] = to
 	}
 	return p
 }
@@ -122,81 +161,65 @@ func keys[K comparable, V any](a, b map[K]V) []K {
 	return slices.Collect(maps.Keys(seen))
 }
 
-func writeProjection(ctx context.Context, tx store.Tx, boutID string, before, after projection) error {
-	if !slices.Equal(before.clocks, after.clocks) {
-		if err := tx.UpsertClocks(ctx, boutID, after.clocks); err != nil {
-			return err
-		}
-	}
-	for _, k := range keys(before.jams, after.jams) {
-		old, had := before.jams[k]
-		cur, has := after.jams[k]
+func diff[K comparable, V comparable](a, b map[K]V, del func(K) error, put func(K, V) error) error {
+	for _, k := range keys(a, b) {
+		old, had := a[k]
+		cur, has := b[k]
 		var err error
 		switch {
 		case !has:
-			err = tx.DeleteJamScore(ctx, boutID, k)
+			err = del(k)
 		case !had || old != cur:
-			err = tx.UpsertJamScore(ctx, boutID, k, cur)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	for _, k := range keys(before.trips, after.trips) {
-		if !slices.Equal(before.trips[k], after.trips[k]) {
-			if err := tx.ReplaceScoringTrips(ctx, boutID, k, after.trips[k]); err != nil {
-				return err
-			}
-		}
-	}
-	for _, k := range keys(before.fieldings, after.fieldings) {
-		if !slices.Equal(before.fieldings[k], after.fieldings[k]) {
-			if err := tx.ReplaceFieldings(ctx, boutID, k, after.fieldings[k]); err != nil {
-				return err
-			}
-		}
-	}
-	for _, k := range keys(before.boxTrips, after.boxTrips) {
-		old, had := before.boxTrips[k]
-		cur, has := after.boxTrips[k]
-		var err error
-		switch {
-		case !has:
-			err = tx.DeleteBoxTrip(ctx, boutID, k)
-		case !had || old != cur:
-			err = tx.UpsertBoxTrip(ctx, boutID, cur)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	for _, k := range keys(before.skaters, after.skaters) {
-		old, had := before.skaters[k]
-		cur, has := after.skaters[k]
-		var err error
-		switch {
-		case !has:
-			err = tx.DeleteSkater(ctx, boutID, k.team, k.skater)
-		case !had || old != cur:
-			err = tx.UpsertSkater(ctx, boutID, cur)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	for _, k := range keys(before.penalties, after.penalties) {
-		old, had := before.penalties[k]
-		cur, has := after.penalties[k]
-		var err error
-		switch {
-		case !has:
-			err = tx.DeletePenalty(ctx, boutID, k.team, k.id)
-		case !had || old != cur:
-			err = tx.UpsertPenalty(ctx, boutID, cur)
+			err = put(k, cur)
 		}
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func writeProjection(ctx context.Context, tx store.Tx, boutID string, before, after projection) error {
+	if !slices.Equal(before.clocks, after.clocks) {
+		if err := tx.UpsertClocks(ctx, boutID, after.clocks); err != nil {
+			return err
+		}
+	}
+	if err := diff(before.jams, after.jams,
+		func(k store.JamKey) error { return tx.DeleteJam(ctx, boutID, k) },
+		func(k store.JamKey, v store.Jam) error { return tx.UpsertJam(ctx, boutID, k, v) }); err != nil {
+		return err
+	}
+	if err := diff(before.jamTeams, after.jamTeams,
+		func(k jamTeamKey) error { return tx.DeleteJamTeam(ctx, boutID, k.jam, k.team) },
+		func(k jamTeamKey, v store.JamTeam) error { return tx.UpsertJamTeam(ctx, boutID, k.jam, k.team, v) }); err != nil {
+		return err
+	}
+	for _, k := range keys(before.trips, after.trips) {
+		if !slices.Equal(before.trips[k], after.trips[k]) {
+			if err := tx.ReplaceScoringTrips(ctx, boutID, k.jam, k.team, after.trips[k]); err != nil {
+				return err
+			}
+		}
+	}
+	for _, k := range keys(before.fieldings, after.fieldings) {
+		if !slices.Equal(before.fieldings[k], after.fieldings[k]) {
+			if err := tx.ReplaceFieldings(ctx, boutID, k.jam, k.team, after.fieldings[k]); err != nil {
+				return err
+			}
+		}
+	}
+	if err := diff(before.boxTrips, after.boxTrips,
+		func(k string) error { return tx.DeleteBoxTrip(ctx, boutID, k) },
+		func(_ string, v store.BoxTrip) error { return tx.UpsertBoxTrip(ctx, boutID, v) }); err != nil {
+		return err
+	}
+	if err := diff(before.penalties, after.penalties,
+		func(k string) error { return tx.DeletePenalty(ctx, boutID, k) },
+		func(_ string, v store.Penalty) error { return tx.UpsertPenalty(ctx, boutID, v) }); err != nil {
+		return err
+	}
+	return diff(before.timeouts, after.timeouts,
+		func(k string) error { return tx.DeleteTimeout(ctx, boutID, k) },
+		func(_ string, v store.Timeout) error { return tx.UpsertTimeout(ctx, boutID, v) })
 }

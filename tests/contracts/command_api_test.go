@@ -3,188 +3,228 @@ package contracts
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
 	"jamline/internal/service"
 )
 
-// Story: the SBO taps Start Jam on flaky rink Wi-Fi; the outbox resends with the same Idempotency-Key and the jam starts exactly once.
-func TestCommandRequiresIdempotencyKeyAndReplaysIt(t *testing.T) {
+// Story: every station writes only its own domain: the SBO runs clocks and jams, SK1/SK2 and PLT1/PLT2 are pinned to
+// home/away, PT records penalties, PBT runs the box, and the Head NSO's AllRoles token can act in every domain.
+func TestStationsWriteOnlyTheirOwnDomain(t *testing.T) {
 	b := newBackend(t)
-	bout := b.newBout(t)
-	sbo := b.lockRole(t, bout, "sbo", "laptop-alex", "Alex")
-	path := "/api/bouts/" + bout + "/commands"
-
-	resp, body := b.post(t, path, map[string]string{"Authorization": "Bearer " + sbo}, service.Command{Type: "start_jam"})
-	if resp.StatusCode != http.StatusBadRequest || body["error"] != "idempotency_key_required" {
-		t.Fatalf("a command without Idempotency-Key must be refused, got %d %v", resp.StatusCode, body)
-	}
-
-	headers := bearer(sbo)
-	first, firstBody := b.post(t, path, headers, service.Command{Type: "start_jam"})
-	again, againBody := b.post(t, path, headers, service.Command{Type: "start_jam"})
-	if first.StatusCode != http.StatusOK || again.StatusCode != http.StatusOK || firstBody["seq"] != againBody["seq"] {
-		t.Fatalf("a resent key should return the original result, got %d %v then %d %v", first.StatusCode, firstBody, again.StatusCode, againBody)
-	}
-	if again.Header.Get("Idempotency-Replayed") != "true" {
-		t.Fatal("the replayed response should be marked as a replay")
-	}
-	if count, _ := b.eventCount(t, bout); count != 1 {
-		t.Fatalf("the jam should start once, got %d events", count)
-	}
-	if deltas := b.pub.on("/bouts/" + bout + "/public"); len(deltas) != 1 {
-		t.Fatalf("a replay must not publish again, got %d publishes", len(deltas))
-	}
-
-	resp, body = b.post(t, path, headers, service.Command{Type: "end_jam"})
-	if resp.StatusCode != http.StatusUnprocessableEntity || body["error"] != "idempotency_key_reused" {
-		t.Fatalf("reusing a key for a different command must be refused, got %d %v", resp.StatusCode, body)
-	}
-}
-
-// Story: each NSO station writes only its own domain: SBO the clocks, SK1 Home and SK2 Away scoring, PBT the box.
-func TestEachNSORoleWritesOnlyItsOwnDomain(t *testing.T) {
-	b := newBackend(t)
-	bout := b.newBout(t)
-	sbo := b.lockRole(t, bout, "sbo", "laptop-alex", "Alex")
-	sk1 := b.lockRole(t, bout, "sk1", "phone-ben", "Ben")
-	pbt := b.lockRole(t, bout, "pbt", "tablet-cam", "Cam")
-	jam := b.command(t, sbo, bout, service.Command{Type: "start_jam"})
-	path := "/api/bouts/" + bout + "/commands"
-
-	refusals := []struct {
-		name  string
-		token string
-		cmd   service.Command
-	}{
-		{"SK1 ending the jam", sk1, service.Command{Type: "end_jam"}},
-		{"SK1 scoring for Away", sk1, service.Command{Type: "set_lead", Team: "away", Period: jam.State.Period, Jam: jam.State.Jam, Value: yes}},
-		{"PBT awarding lead", pbt, service.Command{Type: "set_lead", Period: jam.State.Period, Jam: jam.State.Jam, Value: yes}},
-		{"SBO seating a skater", sbo, service.Command{Type: "start_box_trip", Team: "home", SkaterID: "12", Penalties: 1}},
-	}
-	for _, r := range refusals {
-		if resp, body := b.post(t, path, bearer(r.token), r.cmd); resp.StatusCode != http.StatusForbidden {
-			t.Fatalf("%s must be refused, got %d %v", r.name, resp.StatusCode, body)
-		}
-	}
-	resp, body := b.post(t, path, bearer(pbt), service.Command{Type: "start_box_trip", Team: "home", SkaterID: "12", Penalties: 1})
-	if resp.StatusCode != http.StatusOK || body["box_trip_id"] != "1" {
-		t.Fatalf("PBT should seat a skater, got %d %v", resp.StatusCode, body)
-	}
-}
-
-// Story: the SBO taps End Jam before any jam started; the engine refuses it and nothing is stored or broadcast.
-func TestEngineRejectedCommandCommitsNothing(t *testing.T) {
-	b := newBackend(t)
-	bout := b.newBout(t)
-	sbo := b.lockRole(t, bout, "sbo", "laptop-alex", "Alex")
-
-	resp, body := b.post(t, "/api/bouts/"+bout+"/commands", bearer(sbo), service.Command{Type: "end_jam"})
-	if resp.StatusCode != http.StatusUnprocessableEntity || body["error"] != "rejected" {
-		t.Fatalf("an invalid transition must be rejected, got %d %v", resp.StatusCode, body)
-	}
-	if count, _ := b.eventCount(t, bout); count != 0 {
-		t.Fatalf("a rejected command must not commit, got %d events", count)
-	}
-	if deltas := b.pub.on("/bouts/" + bout + "/public"); len(deltas) != 0 {
-		t.Fatalf("a rejected command must not publish, got %d", len(deltas))
-	}
-}
-
-// Story: Start Jam commits the anchored clocks and the live bout summary, then fans out one public delta.
-func TestCommittedCommandPublishesOneDeltaAndPersistsClockAnchors(t *testing.T) {
-	b := newBackend(t)
-	bout := b.newBout(t)
-	sbo := b.lockRole(t, bout, "sbo", "laptop-alex", "Alex")
-	tapMs := time.Now().UnixMilli() - 2_000
-	result := b.command(t, sbo, bout, service.Command{Type: "start_jam", AtMs: tapMs})
-
-	deltas := b.pub.on("/bouts/" + bout + "/public")
-	if len(deltas) != 1 || deltas[0].(service.CommandResult).Seq != result.Seq || result.Seq != 1 {
-		t.Fatalf("one commit should publish one delta carrying its seq, got %+v", deltas)
-	}
-	var running bool
-	var startedAt int64
-	must(t, b.pool.QueryRow(context.Background(),
-		`SELECT running, started_at_server_ms FROM bout_clocks WHERE bout_id = $1 AND clock_type = 'jam'`, bout).Scan(&running, &startedAt))
-	if !running || startedAt != tapMs {
-		t.Fatalf("the jam clock should be anchored at the SBO's server-aligned tap, got running=%v started=%d", running, startedAt)
-	}
-	var status string
-	var inJam bool
-	must(t, b.pool.QueryRow(context.Background(), `SELECT status, in_jam FROM bouts WHERE bout_id = $1`, bout).Scan(&status, &inJam))
-	if status != "live" || !inJam {
-		t.Fatalf("the bout summary should show a live jam, got %q in_jam=%v", status, inJam)
-	}
-}
-
-// Story: an NSO device boots and calibrates its clock offset against GET /api/time before stamping any tap.
-func TestServerTimeEndpointReturnsServerNow(t *testing.T) {
-	b := newBackend(t)
-	before := time.Now().UnixMilli()
-	resp, err := httpClient.Get(b.api.URL + "/api/time")
-	must(t, err)
-	defer resp.Body.Close()
-	var body struct {
-		ServerNowMs int64 `json:"server_now_ms"`
-	}
-	must(t, json.NewDecoder(resp.Body).Decode(&body))
-	if resp.StatusCode != http.StatusOK || body.ServerNowMs < before || body.ServerNowMs > time.Now().UnixMilli() {
-		t.Fatalf("GET /api/time should return the server's current time in ms, got %d %+v", resp.StatusCode, body)
-	}
-}
-
-// Story: on a full crew the Jam Timer runs jams and timeouts, the SBO alone sets clocks, Head Referee rulings come through
-// the SBO or Head NSO, and each Penalty Lineup Tracker writes only its own team's penalties (WFTDA 5.1).
-func TestOfficiatingRolesFollowTheWFTDACrewMatrix(t *testing.T) {
-	b := newBackend(t)
-	bout := b.newBout(t)
-	jt := b.lockRole(t, bout, "jt", "phone-jt", "Jo")
-	sk1 := b.lockRole(t, bout, "sk1", "phone-sk1", "Ben")
-	plt1 := b.lockRole(t, bout, "plt1", "phone-plt1", "Pia")
-	hnso := b.lockRole(t, bout, "hnso", "laptop-hnso", "Hana")
-	jam := b.command(t, jt, bout, service.Command{Type: "start_jam"})
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	c := o.fullCrew(t, bout)
+	jam := b.command(t, c.sbo, bout.ID, service.Command{Type: "start_jam"})
 	p, j := jam.State.Period, jam.State.Jam
-	path := "/api/bouts/" + bout + "/commands"
-	cases := []struct {
-		name   string
-		token  string
-		cmd    service.Command
-		status int
+	home12, away9 := o.skater(o.home, "12"), o.skater(o.away, "9")
+	refused := []struct {
+		name, token string
+		cmd         service.Command
 	}{
-		{"JT setting the period clock", jt, service.Command{Type: "set_period_clock", RemainingMs: ptr(int64(60_000))}, http.StatusForbidden},
-		{"SK1 stopping the jam for injury", sk1, service.Command{Type: "set_injury", Team: "home", Period: p, Jam: j, Value: yes}, http.StatusForbidden},
-		{"PLT1 penalizing an Away skater", plt1, service.Command{Type: "record_penalty", Team: "away", Period: p, Jam: j, SkaterID: "9", Code: "B"}, http.StatusForbidden},
-		{"PLT1 seating a skater", plt1, service.Command{Type: "start_box_trip", Team: "home", SkaterID: "9", Penalties: 1}, http.StatusForbidden},
-		{"Head NSO calling overtime mid-jam", hnso, service.Command{Type: "start_overtime"}, http.StatusUnprocessableEntity},
-		{"JT stopping the jam for injury", jt, service.Command{Type: "set_injury", Team: "home", Period: p, Jam: j, Value: yes}, http.StatusOK},
-		{"JT calling a team timeout", jt, service.Command{Type: "start_team_timeout", Team: "away"}, http.StatusOK},
+		{"sk1 cannot run the jam clock", c.sk1, service.Command{Type: "end_jam"}},
+		{"sk1 cannot score for away", c.sk1, service.Command{Type: "set_lead", Team: "away", Period: p, Jam: j, Value: yes}},
+		{"plt2 cannot set the home lineup", c.plt2, service.Command{Type: "set_jam_lineup", Team: "home", Period: p, Jam: j, Lineup: &service.Lineup{Jammer: home12}}},
+		{"plt1 cannot record penalties", c.plt1, service.Command{Type: "record_penalty", Team: "home", Period: p, Jam: j, SkaterID: home12, Code: "B"}},
+		{"pt cannot seat skaters", c.pt, service.Command{Type: "start_box_trip", Team: "away", SkaterID: away9, Penalties: 1}},
+		{"pbt cannot score", c.pbt, service.Command{Type: "advance_trip", Team: "home", Period: p, Jam: j}},
+		{"sbo cannot load rosters", c.sbo, service.Command{Type: "set_team_roster", Team: "home"}},
 	}
-	for _, c := range cases {
-		if resp, body := b.post(t, path, bearer(c.token), c.cmd); resp.StatusCode != c.status {
-			t.Fatalf("%s: want %d, got %d %v", c.name, c.status, resp.StatusCode, body)
+	for _, tc := range refused {
+		if err := b.commandErr(tc.token, bout.ID, tc.cmd); !errors.Is(err, service.ErrRoleNotPermitted) {
+			t.Fatalf("%s: got %v", tc.name, err)
 		}
+	}
+	b.command(t, c.sk1, bout.ID, service.Command{Type: "set_lead", Period: p, Jam: j, Value: yes})
+	b.command(t, c.plt2, bout.ID, service.Command{Type: "set_jam_lineup", Period: p, Jam: j, Lineup: &service.Lineup{Jammer: away9, Blockers: []string{o.skater(o.away, "3")}}})
+	pen := b.command(t, c.pt, bout.ID, service.Command{Type: "record_penalty", Team: "away", Period: p, Jam: j, SkaterID: away9, Code: "X"})
+	seat := b.command(t, c.pbt, bout.ID, service.Command{Type: "start_box_trip", Team: "away", SkaterID: away9, Penalties: 1})
+	if pen.PenaltyID == "" || seat.BoxTripID == "" {
+		t.Fatalf("created ids missing: penalty=%q box=%q", pen.PenaltyID, seat.BoxTripID)
+	}
+	hnso := o.hnsoToken(t, bout)
+	b.command(t, hnso, bout.ID, service.Command{Type: "advance_trip", Team: "away", Period: p, Jam: j, Trip: 1})
+	b.command(t, hnso, bout.ID, service.Command{Type: "end_jam"})
+	b.command(t, hnso, bout.ID, service.Command{Type: "remove_skater_from_play", Team: "home", SkaterID: o.skater(o.home, "44"), Reason: "expulsion"})
+	if n := b.count(t, `SELECT COUNT(*) FROM bouts WHERE bout_id = $1 AND status = 'live'`, bout.ID); n != 1 {
+		t.Fatal("the first start_jam must move the bout from scheduled to live")
 	}
 }
 
-// Story: a key from last weekend's bout comes around again after its 24-hour window; the nightly prune removes it and the
-// new command applies instead of being refused as a reuse.
-func TestExpiredIdempotencyKeysArePrunedAndReusable(t *testing.T) {
-	clock, b := pinnedClock(t)
-	bout := b.newBout(t)
-	sbo := b.lockRole(t, bout, "sbo", "laptop-alex", "Alex")
+// Story: a scorekeeper's phone retries a tap after a Wi-Fi blip; the same Idempotency-Key replays the original response
+// without a second event, reusing the key for a different command is refused, and keys are scoped per role.
+func TestIdempotencyKeysReplayOnceAndAreScopedByRole(t *testing.T) {
+	b := newBackend(t)
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	c := o.fullCrew(t, bout)
+	jam := b.command(t, c.sbo, bout.ID, service.Command{Type: "start_jam"})
+	p, j := jam.State.Period, jam.State.Jam
 	ctx := context.Background()
-	_, err := b.svc.ApplyCommand(ctx, sbo, bout, "outbox-1", service.Command{Type: "start_jam"})
+	first, err := b.svc.ApplyCommand(ctx, c.sk1, bout.ID, "tap-1", service.Command{Type: "set_lead", Period: p, Jam: j, Value: yes})
 	must(t, err)
-	clock.advance(25 * time.Hour)
-	if pruned, err := b.svc.PruneIdempotencyKeys(ctx, 1_000); err != nil || pruned == 0 {
-		t.Fatalf("the expired key should be pruned, got %d %v", pruned, err)
+	again, err := b.svc.ApplyCommand(ctx, c.sk1, bout.ID, "tap-1", service.Command{Type: "set_lead", Period: p, Jam: j, Value: yes})
+	must(t, err)
+	if !again.Replayed || again.EventID != first.EventID {
+		t.Fatalf("retry must replay event %s, got %+v", first.EventID, again)
 	}
-	sbo = b.lockRole(t, bout, "sbo", "laptop-alex", "Alex")
-	result, err := b.svc.ApplyCommand(ctx, sbo, bout, "outbox-1", service.Command{Type: "end_jam"})
-	if err != nil || result.Replayed || result.Seq != 2 {
-		t.Fatalf("an expired key should be free for a new command, got %+v %v", result, err)
+	if _, err := b.svc.ApplyCommand(ctx, c.sk1, bout.ID, "tap-1", service.Command{Type: "set_lost", Period: p, Jam: j, Value: yes}); !errors.Is(err, service.ErrIdempotencyKeyReused) {
+		t.Fatalf("key reuse must be refused, got %v", err)
+	}
+	if _, err := b.svc.ApplyCommand(ctx, c.sk2, bout.ID, "tap-1", service.Command{Type: "set_lost", Period: p, Jam: j, Value: yes}); err != nil {
+		t.Fatalf("keys are scoped per role: %v", err)
+	}
+	if n := b.count(t, `SELECT COUNT(*) FROM bout_events WHERE bout_id = $1 AND event_type IN ('set_lead', 'set_lost')`, bout.ID); n != 2 {
+		t.Fatalf("want 2 scoring events, got %d", n)
+	}
+	r := b.browser(t).do(http.MethodPost, "/api/bouts/"+bout.ID+"/commands", map[string]string{"Authorization": "Bearer " + c.sk1}, service.Command{Type: "set_lost", Period: p, Jam: j, Value: no})
+	if r.status != http.StatusBadRequest || r.code() != "IDEMPOTENCY_KEY_REQUIRED" {
+		t.Fatalf("missing Idempotency-Key: %d %s", r.status, r.raw)
+	}
+}
+
+// Story: the SBO laptop's worker stamps transitions with client_occurred_at_server_ms. Stamps up to 45 s in the past or
+// 2 s in the future are honored; anything outside is DRIFT_EXCEEDED so the client resyncs /api/time.
+func TestClientStampsAreBoundedByDriftWindow(t *testing.T) {
+	clock := newTestClock()
+	b := newBackendWith(t, func(c *service.Config, _ *service.HandlerConfig) { c.Now = clock.Now })
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	sbo := o.claim(t, bout, "sbo", "laptop", "Alex")
+	now := clock.Now().UnixMilli()
+	for _, at := range []int64{now - 46_000, now + 2_500} {
+		r := b.browser(t).do(http.MethodPost, "/api/bouts/"+bout.ID+"/commands", bearer(sbo), map[string]any{"type": "start_jam", "client_occurred_at_server_ms": at})
+		if r.status != http.StatusUnprocessableEntity || r.code() != "DRIFT_EXCEEDED" {
+			t.Fatalf("stamp %+d ms: %d %s", at-now, r.status, r.raw)
+		}
+	}
+	jam := b.command(t, sbo, bout.ID, service.Command{Type: "start_jam", ClientAtMs: now - 44_000})
+	if jam.AtMs != now-44_000 || jam.State.JamClock.StartedAtServerMs != now-44_000 {
+		t.Fatalf("an in-window stamp must anchor the clock: at=%d started=%d", jam.AtMs, jam.State.JamClock.StartedAtServerMs)
+	}
+}
+
+// Story: the SBO worker sees the jam clock hit zero and commits the expiry with its (period, jam) precondition; a stale
+// replay from the outbox after the jam already ended is PRECONDITION_FAILED and dropped, not a rule error.
+func TestCommitClockExpiryNeedsMatchingPreconditions(t *testing.T) {
+	clock := newTestClock()
+	b := newBackendWith(t, func(c *service.Config, _ *service.HandlerConfig) { c.Now = clock.Now })
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	sbo := o.claim(t, bout, "sbo", "laptop", "Alex")
+	jam := b.command(t, sbo, bout.ID, service.Command{Type: "start_jam"})
+	if err := b.commandErr(sbo, bout.ID, service.Command{Type: "commit_clock_expiry", ExpectedPeriod: 1, ExpectedJam: 1}); !errors.Is(err, service.ErrPreconditionFailed) {
+		t.Fatalf("an expiry before the jam clock ran out must be PRECONDITION_FAILED, got %v", err)
+	}
+	clock.advance(121 * time.Second)
+	ended := b.command(t, sbo, bout.ID, service.Command{Type: "commit_clock_expiry", ExpectedPeriod: 1, ExpectedJam: 1})
+	if ended.State.Phase != "lineup" || ended.State.JamClock.ComputeDisplayMs(ended.AtMs) != 0 {
+		t.Fatalf("expiry must end the jam at 0:00, got phase %s", ended.State.Phase)
+	}
+	if got := ended.State.LineupClock.StartedAtServerMs; got != jam.State.JamClock.StartedAtServerMs+jam.State.JamClock.BaseMs {
+		t.Fatalf("lineup must start at the jam clock's expiry instant, got %d", got)
+	}
+	r := b.browser(t).do(http.MethodPost, "/api/bouts/"+bout.ID+"/commands", bearer(sbo), service.Command{Type: "commit_clock_expiry", ExpectedPeriod: 1, ExpectedJam: 1})
+	if r.status != http.StatusOK {
+		t.Fatalf("an expiry replayed in lineup for the same jam is a harmless no-op, got %d %s", r.status, r.raw)
+	}
+	r = b.browser(t).do(http.MethodPost, "/api/bouts/"+bout.ID+"/commands", bearer(sbo), service.Command{Type: "commit_clock_expiry", ExpectedPeriod: 1, ExpectedJam: 7})
+	if r.status != http.StatusConflict || r.code() != "PRECONDITION_FAILED" {
+		t.Fatalf("stale expiry: %d %s", r.status, r.raw)
+	}
+}
+
+// Story: an NSO tablet reconnects after a dropout and asks for events since its last seen timestamp; it gets every event
+// from after_ts - 5000 onward with event ids to dedupe plus the authoritative state, and spectators got exactly one
+// public delta per command with no NSO-internal fields.
+func TestNSOCatchUpAndPublicFanOut(t *testing.T) {
+	b := newBackend(t)
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	c := o.fullCrew(t, bout)
+	jam := b.command(t, c.sbo, bout.ID, service.Command{Type: "start_jam"})
+	b.command(t, c.sk1, bout.ID, service.Command{Type: "set_lead", Period: 1, Jam: 1, Value: yes})
+	b.command(t, c.pbt, bout.ID, service.Command{Type: "start_box_trip", Team: "away", SkaterID: o.skater(o.away, "3"), Penalties: 1})
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "end_jam"})
+
+	public := b.pub.on(service.PublicChannel(bout.ID))
+	if len(public) != 4 {
+		t.Fatalf("want 4 public deltas, got %d", len(public))
+	}
+	raw, _ := json.Marshal(public)
+	var deltas []map[string]any
+	must(t, json.Unmarshal(raw, &deltas))
+	for _, d := range deltas {
+		if _, leaked := d["actor_role"]; leaked {
+			t.Fatalf("public delta leaked actor_role: %v", d)
+		}
+	}
+	dev := b.browser(t)
+	if r := dev.get("/api/bouts/" + bout.ID + "/events?after_ts=0"); r.status != http.StatusUnauthorized {
+		t.Fatalf("catch-up needs a scoped token, got %d", r.status)
+	}
+	var page service.EventPage
+	dev.into(dev.do(http.MethodGet, "/api/bouts/"+bout.ID+"/events?after_ts="+strconv.FormatInt(jam.CreatedAtMs+60_000, 10),
+		map[string]string{"Authorization": "Bearer " + c.sk2}, nil), &page)
+	if len(page.Events) != 0 {
+		t.Fatalf("nothing happened after after_ts, got %d events", len(page.Events))
+	}
+	dev.into(dev.do(http.MethodGet, "/api/bouts/"+bout.ID+"/events?after_ts="+strconv.FormatInt(jam.CreatedAtMs+4_000, 10),
+		map[string]string{"Authorization": "Bearer " + c.sk2}, nil), &page)
+	if len(page.Events) < 4 || page.Events[len(page.Events)-1].Type != "end_jam" || page.State.Phase != "lineup" || page.LastEventTs < jam.CreatedAtMs {
+		t.Fatalf("catch-up within the 5 s overlap must return the jam's events: %d events, phase %s", len(page.Events), page.State.Phase)
+	}
+	seen := map[string]bool{}
+	for _, e := range page.Events {
+		if seen[e.EventID] || e.EventID == "" {
+			t.Fatalf("event ids must be unique and present: %+v", e)
+		}
+		seen[e.EventID] = true
+	}
+}
+
+// Story: a full jam's officiating lands in the relational live-state tables the StatsBook and dashboards read: jams,
+// jam_teams, scoring_trips, fieldings, penalties, box_trips, timeouts, bout_clocks, and a clockUndo audit ring kept to 5 rows.
+func TestCommandsReconcileRelationalLiveState(t *testing.T) {
+	b := newBackend(t)
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	c := o.fullCrew(t, bout)
+	home12, away9 := o.skater(o.home, "12"), o.skater(o.away, "9")
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "start_jam"})
+	b.command(t, c.plt1, bout.ID, service.Command{Type: "set_jam_lineup", Period: 1, Jam: 1, Lineup: &service.Lineup{Jammer: home12, Blockers: []string{o.skater(o.home, "7")}}})
+	b.command(t, c.sk1, bout.ID, service.Command{Type: "set_lead", Period: 1, Jam: 1, Value: yes})
+	b.command(t, c.sk1, bout.ID, service.Command{Type: "advance_trip", Period: 1, Jam: 1, Trip: 1})
+	b.command(t, c.sk1, bout.ID, service.Command{Type: "set_trip_score", Period: 1, Jam: 1, Trip: 2, Points: service.TripPoints{BeforeStarPass: 4}})
+	b.command(t, c.pt, bout.ID, service.Command{Type: "record_penalty", Team: "away", Period: 1, Jam: 1, SkaterID: away9, Code: "C"})
+	b.command(t, c.pbt, bout.ID, service.Command{Type: "start_box_trip", Team: "away", SkaterID: away9, Penalties: 1})
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "end_jam"})
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "start_team_timeout", Team: "away"})
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "end_timeout"})
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "start_official_timeout"})
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "clock_undo"})
+
+	checks := map[string]int{
+		`SELECT COUNT(*) FROM jams WHERE bout_id = $1`:                                                                                  1,
+		`SELECT COUNT(*) FROM jam_teams WHERE bout_id = $1 AND lead AND jam_points = 4`:                                                 1,
+		`SELECT COUNT(*) FROM scoring_trips WHERE bout_id = $1 AND points = 4 AND trip_no = 2`:                                          1,
+		`SELECT COUNT(*) FROM fieldings WHERE bout_id = $1 AND position = 'jammer'`:                                                     1,
+		`SELECT COUNT(*) FROM penalties WHERE bout_id = $1 AND code = 'C'`:                                                              1,
+		`SELECT COUNT(*) FROM box_trips WHERE bout_id = $1`:                                                                             1,
+		`SELECT COUNT(*) FROM timeouts WHERE bout_id = $1 AND owner_type = 'team_away'`:                                                 1,
+		`SELECT COUNT(*) FROM timeouts WHERE bout_id = $1 AND owner_type = 'official'`:                                                  0,
+		`SELECT COUNT(*) FROM bout_clocks WHERE bout_id = $1`:                                                                           4,
+		`SELECT COUNT(*) FROM bout_clock_snapshots WHERE bout_id = $1`:                                                                  5,
+		`SELECT COUNT(*) FROM bout_teams WHERE bout_id = $1 AND side = 'away' AND timeouts_left = 2`:                                    1,
+		`SELECT COUNT(*) FROM jam_teams jt JOIN bouts b ON b.bout_id = jt.bout_id AND jt.team_id = b.home_team_id WHERE b.bout_id = $1`: 1,
+	}
+	for q, want := range checks {
+		if got := b.count(t, q, bout.ID); got != want {
+			t.Fatalf("%s = %d, want %d", q, got, want)
+		}
 	}
 }

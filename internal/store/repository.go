@@ -16,17 +16,47 @@ const (
 	RolePending = "pending"
 	RoleLocked  = "locked"
 	RoleRevoked = "revoked"
+
+	ExportQueued = "queued"
+	ExportReady  = "ready"
+	ExportFailed = "failed"
 )
+
+type User struct {
+	ID           string
+	Email        string
+	PasswordHash string
+}
+
+type Team struct {
+	ID       string
+	OwnerID  string
+	Name     string
+	ColorHex string
+}
+
+type Skater struct {
+	ID     string
+	TeamID string
+	Number string
+	Name   string
+}
 
 type Bout struct {
 	ID              string
 	ShortCode       string
-	LeagueID        string
+	JoinPIN         string
+	OwnerID         string
+	HomeTeamID      string
+	AwayTeamID      string
+	Title           string
+	Venue           string
+	EventDate       string // YYYY-MM-DD or ""
 	SanctioningBody string
 	RulesetID       string
 	RulesetJSON     string
 	Status          string
-	JoinPINHash     string
+	CreatedAt       time.Time
 }
 
 type BoutSummary struct {
@@ -38,18 +68,37 @@ type BoutSummary struct {
 	InSuddenScore bool
 }
 
+type BoutTeam struct {
+	TeamID       string
+	Side         string
+	TimeoutsLeft int
+	ReviewsLeft  int
+}
+
+// RoleLease is the per-station fencing row: every command locks it FOR UPDATE, and every approval, revoke, or finalize
+// bumps LeaseEpoch so tokens minted for an earlier epoch stop committing.
+type RoleLease struct {
+	Role           string
+	ActiveDeviceID string
+	LeaseEpoch     int64
+}
+
 type RoleLock struct {
-	BoutID       string
-	Role         string
-	DeviceID     string
-	OfficialName string
-	Status       string
-	LeaseEpoch   int64
+	BoutID          string
+	RequestID       string
+	ClaimSecretHash string
+	Role            string
+	DeviceID        string
+	OfficialName    string
+	Status          string
+	LeaseEpoch      int64
+	UpdatedAt       time.Time
 }
 
 type Event struct {
 	BoutID      string
-	Seq         int64
+	CreatedAtMs int64
+	EventID     string
 	ActorName   string
 	ActorRole   string
 	EventType   string
@@ -57,19 +106,10 @@ type Event struct {
 }
 
 type IdempotencyRecord struct {
-	ActorRole    string
 	Key          string
 	RequestHash  string
-	Seq          int64
 	ResponseJSON string
-	ExpiresAt    time.Time
-}
-
-// Snapshot is an engine checkpoint taken right after event Seq applied, so replay resumes from it instead of seq 1.
-type Snapshot struct {
-	Seq        int64
-	ClocksJSON string
-	EngineJSON string
+	CreatedAt    time.Time
 }
 
 type Clock struct {
@@ -81,96 +121,94 @@ type Clock struct {
 	CountDown         bool
 }
 
+type ClockSnapshot struct {
+	Seq          int64
+	ClocksJSON   string
+	JamStateJSON string
+}
+
 type JamKey struct {
 	Period int
 	Jam    int
-	TeamID string
 }
 
-type JamScore struct {
-	Lead             bool
-	Lost             bool
-	Calloff          bool
-	Injury           bool
-	NoInitial        bool
-	StarPassTrip     int
-	FirstTrip        int
-	ImmediateScoring bool
+type Jam struct {
+	CallOff            bool
+	InjuryContinuation bool
+}
+
+type JamTeam struct {
+	Lead      bool
+	LostLead  bool
+	StarPass  bool
+	CallOff   bool
+	Injury    bool
+	NoInitial bool
+	JamPoints int
 }
 
 type ScoringTrip struct {
-	TripNo         int
-	BeforeStarPass int
-	AfterStarPass  int
-	AfterSP        bool
-}
-
-type BoxTrip struct {
-	ID                 string
-	TeamID             string
-	SkaterID           string
-	Role               string
-	IsCurrent          bool
-	ClockRunning       bool
-	BaseMs             int64
-	StartedAtServerMs  int64
-	Penalties          int
-	PenaltyCodesJSON   string
-	DurationMs         int64
-	ShortenedToMs      int64
-	TimingStopped      bool
-	InQueue            bool
-	Standing           bool
-	RemovedFromPlay    bool
-	StandingBesideBox  bool
-	SubstitutedBy      string
-	StartedInPeriod    int
-	StartedInJam       int
-	StartedBetweenJams bool
-	EndedInPeriod      int
-	EndedInJam         int
-	EndedBetweenJams   bool
-}
-
-type Skater struct {
-	TeamID         string
-	SkaterID       string
-	Number         string
-	Name           string
-	Captain        bool
-	Alternate      bool
-	FouledOut      bool
-	Expelled       bool
-	SafetyRemoved  bool
-	InjurySitOut   int
-	PeriodInjuries int
-	RemovedPeriod  int
-}
-
-type Penalty struct {
-	TeamID        string
-	PenaltyID     int
-	SkaterID      string
-	Code          string
-	Period        int
-	Jam           int
-	Role          string
-	CaptainServed bool
-	BoxTripID     string
+	TripNo  int
+	Points  int
+	AfterSP bool
 }
 
 type Fielding struct {
-	Position string
+	Position   string
+	SkaterID   string
+	NotOnTrack bool
+}
+
+type Penalty struct {
+	ID       string
+	Period   int
+	Jam      int
+	TeamID   string
 	SkaterID string
+	Code     string
+	Served   bool
+	FoExp    bool
+}
+
+type Timeout struct {
+	ID             string
+	Period         int
+	Jam            int
+	OwnerType      string
+	IsReview       bool
+	ReviewRetained bool
+}
+
+type BoxTrip struct {
+	ID                string
+	Period            int
+	StartJam          int
+	EndJam            int // 0 while the trip is still open
+	TeamID            string
+	SkaterID          string
+	IsCurrent         bool
+	ClockRunning      bool
+	BaseMs            int64
+	StartedAtServerMs int64
+	DetailJSON        string
 }
 
 type Sponsor struct {
+	OwnerID   string
 	SponsorID string
 	Name      string
 	Tier      string
 	AssetKey  string
 	ClickURL  string
 	DisplayMs int
+	Active    bool
+}
+
+type StatsbookExport struct {
+	BoutID    string
+	Status    string
+	S3Key     string
+	UpdatedAt time.Time
 }
 
 // Repository runs fn in one transaction and re-runs it from the start when the commit loses an optimistic-concurrency race, so fn must be free of side effects outside tx.
@@ -179,42 +217,74 @@ type Repository interface {
 }
 
 type Tx interface {
-	InsertBout(ctx context.Context, bout Bout) error
-	GetBout(ctx context.Context, boutID string) (Bout, error)
-	GetBoutByShortCode(ctx context.Context, shortCode string) (Bout, error)
-	LockBout(ctx context.Context, boutID string) (Bout, error)
-	UpdateBoutSummary(ctx context.Context, boutID string, summary BoutSummary) error
+	InsertUser(ctx context.Context, u User) error
+	UserByEmail(ctx context.Context, email string) (User, error)
+	UserByID(ctx context.Context, id string) (User, error)
 
-	RoleLock(ctx context.Context, boutID, role, deviceID string) (RoleLock, error)
+	InsertTeam(ctx context.Context, t Team) error
+	Team(ctx context.Context, teamID string) (Team, error)
+	TeamsByOwner(ctx context.Context, ownerID string) ([]Team, error)
+	ReplaceSkaters(ctx context.Context, teamID string, skaters []Skater) error
+	Skaters(ctx context.Context, teamID string) ([]Skater, error)
+
+	InsertBout(ctx context.Context, b Bout) error
+	Bout(ctx context.Context, boutID string) (Bout, error)
+	BoutByShortCode(ctx context.Context, shortCode string) (Bout, error)
+	BoutsByOwner(ctx context.Context, ownerID string) ([]Bout, error)
+	// LockBoutStatus reads the bout FOR UPDATE; only HNSO actions and status transitions take it, never routine NSO commands.
+	LockBoutStatus(ctx context.Context, boutID string) (Bout, error)
+	UpdateBoutSummary(ctx context.Context, boutID string, s BoutSummary) error
+	SetJoinPIN(ctx context.Context, boutID, pin string) error
+	InsertBoutTeam(ctx context.Context, boutID string, t BoutTeam) error
+	UpdateBoutTeam(ctx context.Context, boutID string, t BoutTeam) error
+	BoutTeams(ctx context.Context, boutID string) ([]BoutTeam, error)
+
+	InsertRoleLease(ctx context.Context, boutID string, l RoleLease) error
+	RoleLeaseForUpdate(ctx context.Context, boutID, role string) (RoleLease, error)
+	RoleLeases(ctx context.Context, boutID string) ([]RoleLease, error)
+	UpdateRoleLease(ctx context.Context, boutID string, l RoleLease) error
+	BumpAllRoleLeases(ctx context.Context, boutID string) error
+
+	InsertRoleLock(ctx context.Context, l RoleLock) error
+	UpdateRoleLock(ctx context.Context, l RoleLock) error
+	RoleLock(ctx context.Context, boutID, requestID string) (RoleLock, error)
 	RoleLocks(ctx context.Context, boutID string) ([]RoleLock, error)
-	RoleLockForUpdate(ctx context.Context, boutID, role, deviceID string) (RoleLock, error)
-	RoleLocksForUpdate(ctx context.Context, boutID, role string) ([]RoleLock, error)
-	UpsertRoleLock(ctx context.Context, lock RoleLock) error
+	CountPendingRoleLocks(ctx context.Context, boutID string) (int, error)
 
-	// Events returns the bout's events with fromSeq <= seq <= toSeq in seq order.
-	Events(ctx context.Context, boutID string, fromSeq, toSeq int64) ([]Event, error)
-	LatestSeq(ctx context.Context, boutID string) (int64, error)
-	InsertEvent(ctx context.Context, event Event) error
+	InsertEvent(ctx context.Context, e Event) error
+	// Events returns every event of the bout in (created_at_ms, event_id) order.
+	Events(ctx context.Context, boutID string) ([]Event, error)
+	EventsSince(ctx context.Context, boutID string, sinceMs int64, limit int) ([]Event, error)
+	LatestEventMs(ctx context.Context, boutID string) (int64, error)
 
-	// LatestSnapshot returns the newest checkpoint whose Seq is at most maxSeq.
-	LatestSnapshot(ctx context.Context, boutID string, maxSeq int64) (Snapshot, bool, error)
-	InsertSnapshot(ctx context.Context, boutID string, snapshot Snapshot) error
-
-	Idempotency(ctx context.Context, boutID, actorRole, key string) (IdempotencyRecord, bool, error)
-	UpsertIdempotency(ctx context.Context, boutID string, record IdempotencyRecord) error
+	Idempotency(ctx context.Context, boutID, key string) (IdempotencyRecord, bool, error)
+	InsertIdempotency(ctx context.Context, boutID string, rec IdempotencyRecord) error
 	DeleteExpiredIdempotency(ctx context.Context, before time.Time, limit int) (int64, error)
 
 	UpsertClocks(ctx context.Context, boutID string, clocks []Clock) error
-	UpsertJamScore(ctx context.Context, boutID string, key JamKey, score JamScore) error
-	DeleteJamScore(ctx context.Context, boutID string, key JamKey) error
-	ReplaceScoringTrips(ctx context.Context, boutID string, key JamKey, trips []ScoringTrip) error
-	ReplaceFieldings(ctx context.Context, boutID string, key JamKey, fieldings []Fielding) error
-	UpsertBoxTrip(ctx context.Context, boutID string, trip BoxTrip) error
+	InsertClockSnapshot(ctx context.Context, boutID string, s ClockSnapshot) error
+	LatestClockSnapshotSeq(ctx context.Context, boutID string) (int64, error)
+	PruneClockSnapshots(ctx context.Context, boutID string, keepAfterSeq int64) error
+	UpsertJam(ctx context.Context, boutID string, k JamKey, j Jam) error
+	DeleteJam(ctx context.Context, boutID string, k JamKey) error
+	UpsertJamTeam(ctx context.Context, boutID string, k JamKey, teamID string, jt JamTeam) error
+	DeleteJamTeam(ctx context.Context, boutID string, k JamKey, teamID string) error
+	ReplaceScoringTrips(ctx context.Context, boutID string, k JamKey, teamID string, trips []ScoringTrip) error
+	ReplaceFieldings(ctx context.Context, boutID string, k JamKey, teamID string, fieldings []Fielding) error
+	UpsertPenalty(ctx context.Context, boutID string, p Penalty) error
+	DeletePenalty(ctx context.Context, boutID, penaltyID string) error
+	UpsertTimeout(ctx context.Context, boutID string, t Timeout) error
+	DeleteTimeout(ctx context.Context, boutID, timeoutID string) error
+	UpsertBoxTrip(ctx context.Context, boutID string, b BoxTrip) error
 	DeleteBoxTrip(ctx context.Context, boutID, boxTripID string) error
-	UpsertSkater(ctx context.Context, boutID string, skater Skater) error
-	DeleteSkater(ctx context.Context, boutID, teamID, skaterID string) error
-	UpsertPenalty(ctx context.Context, boutID string, penalty Penalty) error
-	DeletePenalty(ctx context.Context, boutID, teamID string, penaltyID int) error
 
-	ActiveSponsors(ctx context.Context, leagueID, boutID string) ([]Sponsor, error)
+	UpsertSponsor(ctx context.Context, s Sponsor) error
+	Sponsor(ctx context.Context, ownerID, sponsorID string) (Sponsor, error)
+	DeleteSponsor(ctx context.Context, ownerID, sponsorID string) error
+	SponsorsByOwner(ctx context.Context, ownerID string) ([]Sponsor, error)
+	ReplaceBoutSponsors(ctx context.Context, boutID, ownerID string, sponsorIDs []string) error
+	BoutSponsors(ctx context.Context, boutID string) ([]Sponsor, error)
+
+	UpsertStatsbookExport(ctx context.Context, e StatsbookExport) error
+	StatsbookExport(ctx context.Context, boutID string) (StatsbookExport, error)
 }

@@ -1,0 +1,14 @@
+CREATE TABLE IF NOT EXISTS jam_teams (
+  bout_id TEXT NOT NULL,
+  period_no INT NOT NULL,
+  jam_no INT NOT NULL,
+  team_id TEXT NOT NULL,
+  lead BOOLEAN NOT NULL DEFAULT FALSE,
+  lost_lead BOOLEAN NOT NULL DEFAULT FALSE,
+  star_pass BOOLEAN NOT NULL DEFAULT FALSE,
+  call_off BOOLEAN NOT NULL DEFAULT FALSE,
+  injury BOOLEAN NOT NULL DEFAULT FALSE,
+  no_initial BOOLEAN NOT NULL DEFAULT FALSE,
+  jam_points INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (bout_id, period_no, jam_no, team_id)
+)

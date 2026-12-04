@@ -1,1 +1,0 @@
-ALTER TABLE bouts ADD COLUMN IF NOT EXISTS join_pin_hash TEXT

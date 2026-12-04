@@ -49,7 +49,7 @@ func TestCommitFanOutIsOneSignedAppSyncEventsPost(t *testing.T) {
 	pub := pubsub.NewAppSyncEvents(srv.URL+"/event", "us-east-2", staticCreds, srv.Client())
 
 	delta := map[string]any{"bout_id": "b1", "seq": 7}
-	must(t, pub.Publish(context.Background(), "/bouts/b1/public", delta))
+	must(t, pub.Publish(context.Background(), "/public/b1", delta))
 	if len(got) != 1 {
 		t.Fatalf("one publish should be one POST, got %d", len(got))
 	}
@@ -58,7 +58,7 @@ func TestCommitFanOutIsOneSignedAppSyncEventsPost(t *testing.T) {
 		Events  []string `json:"events"`
 	}
 	must(t, json.Unmarshal(got[0].body, &req))
-	if req.Channel != "/bouts/b1/public" || len(req.Events) != 1 || req.Events[0] != `{"bout_id":"b1","seq":7}` {
+	if req.Channel != "/public/b1" || len(req.Events) != 1 || req.Events[0] != `{"bout_id":"b1","seq":7}` {
 		t.Fatalf("the body should carry the channel and one JSON-encoded event, got %s", got[0].body)
 	}
 
@@ -83,7 +83,7 @@ func TestCommitFanOutIsOneSignedAppSyncEventsPost(t *testing.T) {
 
 	reply = `{"failed":[{"identifier":"x","index":0,"code":400,"errorMessage":"channel not allowed"},` +
 		`{"identifier":"y","index":1,"code":413,"errorMessage":"too large"}],"successful":[]}`
-	err = pub.Publish(context.Background(), "/bouts/b1/nso", delta)
+	err = pub.Publish(context.Background(), "/nso/b1", delta)
 	if err == nil || !strings.Contains(err.Error(), "channel not allowed") || !strings.Contains(err.Error(), "event 1: code 413: too large") {
 		t.Fatalf("every rejected event should surface with its code, got %v", err)
 	}
@@ -91,7 +91,7 @@ func TestCommitFanOutIsOneSignedAppSyncEventsPost(t *testing.T) {
 	pinned := time.Date(2026, 3, 14, 15, 9, 26, 0, time.UTC)
 	reply = `{"failed":[],"successful":[]}`
 	must(t, pubsub.NewAppSyncEvents(srv.URL+"/event", "us-east-2", staticCreds, srv.Client()).
-		WithClock(func() time.Time { return pinned }).Publish(context.Background(), "/bouts/b1/public", delta))
+		WithClock(func() time.Time { return pinned }).Publish(context.Background(), "/public/b1", delta))
 	if date := got[len(got)-1].header.Get("X-Amz-Date"); date != "20260314T150926Z" {
 		t.Fatalf("the signer should use the injected clock, got %q", date)
 	}

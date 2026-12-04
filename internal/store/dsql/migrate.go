@@ -68,7 +68,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, dialect Dialect) error {
 			// PostgreSQL has no ASYNC index builds; the synchronous form is equivalent on a local database.
 			stmt = strings.ReplaceAll(stmt, " INDEX ASYNC ", " INDEX ")
 		}
-		if _, err := pool.Exec(ctx, stmt); err != nil {
+		if err := execDDL(ctx, pool, dialect, stmt); err != nil {
 			return fmt.Errorf("migration %s: %w", version, err)
 		}
 		if _, err := pool.Exec(ctx, `INSERT INTO schema_migrations (version, checksum) VALUES ($1, $2) ON CONFLICT (version) DO NOTHING`,
@@ -77,6 +77,25 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, dialect Dialect) error {
 		}
 	}
 	return nil
+}
+
+// execDDL waits for DSQL's asynchronous index builds so a later migration or the first request never sees a half-built
+// unique index. CREATE INDEX ASYNC returns the job id; IF NOT EXISTS on an existing index returns no row and needs no wait.
+func execDDL(ctx context.Context, pool *pgxpool.Pool, dialect Dialect, stmt string) error {
+	if dialect != AuroraDSQL || !strings.Contains(stmt, " INDEX ASYNC ") {
+		_, err := pool.Exec(ctx, stmt)
+		return err
+	}
+	var jobID string
+	err := pool.QueryRow(ctx, stmt).Scan(&jobID)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && jobID == "" {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = pool.Exec(ctx, `CALL sys.wait_for_job($1)`, jobID)
+	return err
 }
 
 var dbRoleName = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)

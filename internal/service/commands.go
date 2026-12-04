@@ -2,26 +2,24 @@ package service
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strconv"
-	"time"
 
 	"jamline/internal/engine"
 	"jamline/internal/store"
 )
 
 var (
-	ErrStaleLease             = errors.New("device does not hold the current lease for this role")
+	ErrStaleLease             = errors.New("device does not hold the current lease for this station")
 	ErrRoleNotPermitted       = errors.New("role is not permitted to issue this command")
 	ErrUnknownCommand         = errors.New("unknown command type")
 	ErrIdempotencyKeyRequired = errors.New("idempotency key is required and must be at most 200 characters")
 	ErrIdempotencyKeyReused   = errors.New("idempotency key was already used for a different command")
 	ErrInvalidCommand         = errors.New("command arguments are missing or invalid")
-	ErrClockSkew              = errors.New("at_ms is too far from server time; resync with GET /api/time")
+	ErrDriftExceeded          = errors.New("client_occurred_at_server_ms is outside the allowed drift; resync with GET /api/time")
+	ErrPreconditionFailed     = errors.New("command precondition no longer holds")
 )
 
 // RejectedError carries an engine rule rejection; nothing is committed or published.
@@ -51,11 +49,14 @@ type Lineup struct {
 	Blockers []string `json:"blockers,omitempty"`
 }
 
-// Value and RemainingMs are pointers so an omitted argument is refused instead of meaning false or 0:00; replay of
-// events stored before that change reads an absent value as the false or zero it was encoded from.
+// Value and RemainingMs are pointers so an omitted argument is refused instead of meaning false or 0:00. AtMs is the
+// server-side instant recorded in the event log; clients send client_occurred_at_server_ms instead.
 type Command struct {
 	Type              string         `json:"type"`
+	ClientAtMs        int64          `json:"client_occurred_at_server_ms,omitempty"`
 	AtMs              int64          `json:"at_ms,omitempty"`
+	ExpectedPeriod    int            `json:"expected_period,omitempty"`
+	ExpectedJam       int            `json:"expected_jam,omitempty"`
 	Team              string         `json:"team,omitempty"`
 	Period            int            `json:"period,omitempty"`
 	Jam               int            `json:"jam,omitempty"`
@@ -83,73 +84,103 @@ const (
 	argJam
 	argBoxTrip
 	argSkater
+	argExpected
+)
+
+// domain names the station whose bout_role_leases row a command fences on; the SK and PLT domains resolve per team.
+type domain int
+
+const (
+	domainNone domain = iota // hnso-only commands: fenced on the bout status row instead
+	domainClock
+	domainScore
+	domainLineup
+	domainPenalty
+	domainBox
 )
 
 type permission struct {
-	roles []string
-	// clientTime honors the officiating device's calibrated at_ms, within MaxClockSkew, for taps whose instant is the record.
+	domain domain
+	// clientTime honors the SBO's calibrated client_occurred_at_server_ms, within the drift bounds, for taps whose instant is the record.
 	clientTime bool
 	args       arg
 }
 
-var (
-	clockRoles   = []string{RoleSBO}
-	timerRoles   = []string{RoleSBO, RoleJT}
-	rulingRoles  = []string{RoleSBO, RoleHNSO}
-	stopperRoles = []string{RoleSBO, RoleJT, RoleHNSO}
-	scorerRoles  = []string{RoleSK1, RoleSK2}
-	trackerRoles = []string{RolePLT1, RolePLT2}
-	boxRoles     = []string{RolePBT}
-)
-
-// Roles follow WFTDA 5.1/5.1.2: the Jam Timer runs jams and timeouts, Head Referee rulings arrive through the SBO or Head NSO,
-// Scorekeepers own their team's scoresheet, Penalty Lineup Trackers own their team's lineups and penalties, and the Penalty Box Timer owns the box.
+// Every command belongs to exactly one station: the SBO owns clocks and jam flow (the Jam Timer reads or shares the SBO
+// station), SK1/SK2 own their team's scoresheet, PLT1/PLT2 their team's lineups and skater injuries, PT records
+// penalties, PBT runs the box, and the Head NSO may act in any domain.
 var permissions = map[string]permission{
-	"start_jam":                        {roles: timerRoles, clientTime: true},
-	"end_jam":                          {roles: timerRoles, clientTime: true},
-	"end_period":                       {roles: clockRoles, clientTime: true},
-	"start_overtime":                   {roles: rulingRoles, clientTime: true},
-	"start_additional_jam":             {roles: rulingRoles, clientTime: true},
-	"clock_undo":                       {roles: clockRoles, clientTime: true},
-	"start_official_timeout":           {roles: timerRoles, clientTime: true},
-	"start_team_timeout":               {roles: timerRoles, clientTime: true, args: argTeam},
-	"start_official_review":            {roles: timerRoles, clientTime: true, args: argTeam},
-	"use_official_review_as_timeout":   {roles: timerRoles, clientTime: true, args: argTeam},
-	"set_official_review_retained":     {roles: rulingRoles, clientTime: true, args: argTeam | argValue},
-	"end_timeout":                      {roles: timerRoles, clientTime: true},
-	"set_period_clock":                 {roles: clockRoles, clientTime: true, args: argRemaining},
-	"set_next_jam_clock":               {roles: clockRoles, clientTime: true, args: argRemaining},
-	"set_injury_continuation_upcoming": {roles: rulingRoles, clientTime: true, args: argValue},
-	"set_injury":                       {roles: stopperRoles, args: argTeam | argJam | argValue},
+	"start_jam":                        {domain: domainClock, clientTime: true},
+	"end_jam":                          {domain: domainClock, clientTime: true},
+	"end_period":                       {domain: domainClock, clientTime: true},
+	"commit_clock_expiry":              {domain: domainClock, clientTime: true, args: argExpected},
+	"start_overtime":                   {domain: domainClock, clientTime: true},
+	"start_additional_jam":             {domain: domainClock, clientTime: true},
+	"clock_undo":                       {domain: domainClock, clientTime: true},
+	"start_official_timeout":           {domain: domainClock, clientTime: true},
+	"start_team_timeout":               {domain: domainClock, clientTime: true, args: argTeam},
+	"start_official_review":            {domain: domainClock, clientTime: true, args: argTeam},
+	"use_official_review_as_timeout":   {domain: domainClock, clientTime: true, args: argTeam},
+	"set_official_review_retained":     {domain: domainClock, clientTime: true, args: argTeam | argValue},
+	"end_timeout":                      {domain: domainClock, clientTime: true},
+	"set_period_clock":                 {domain: domainClock, clientTime: true, args: argRemaining},
+	"set_next_jam_clock":               {domain: domainClock, clientTime: true, args: argRemaining},
+	"set_injury_continuation_upcoming": {domain: domainClock, clientTime: true, args: argValue},
+	"set_injury":                       {domain: domainClock, args: argTeam | argJam | argValue},
 
-	"set_lead":              {roles: scorerRoles, args: argTeam | argJam | argValue},
-	"set_lost":              {roles: scorerRoles, args: argTeam | argJam | argValue},
-	"advance_trip":          {roles: scorerRoles, args: argTeam | argJam},
-	"record_star_pass":      {roles: scorerRoles, args: argTeam | argJam},
-	"clear_star_pass":       {roles: scorerRoles, args: argTeam | argJam},
-	"remove_scoring_trip":   {roles: scorerRoles, args: argTeam | argJam},
-	"set_trip_score":        {roles: scorerRoles, args: argTeam | argJam},
-	"correct_trip_score":    {roles: scorerRoles, args: argTeam | argJam},
-	"set_calloff":           {roles: scorerRoles, args: argTeam | argJam | argValue},
-	"set_scoresheet_injury": {roles: scorerRoles, args: argTeam | argJam | argValue},
+	"set_lead":              {domain: domainScore, args: argTeam | argJam | argValue},
+	"set_lost":              {domain: domainScore, args: argTeam | argJam | argValue},
+	"advance_trip":          {domain: domainScore, args: argTeam | argJam},
+	"record_star_pass":      {domain: domainScore, args: argTeam | argJam},
+	"clear_star_pass":       {domain: domainScore, args: argTeam | argJam},
+	"remove_scoring_trip":   {domain: domainScore, args: argTeam | argJam},
+	"set_trip_score":        {domain: domainScore, args: argTeam | argJam},
+	"correct_trip_score":    {domain: domainScore, args: argTeam | argJam},
+	"set_calloff":           {domain: domainScore, args: argTeam | argJam | argValue},
+	"set_scoresheet_injury": {domain: domainScore, args: argTeam | argJam | argValue},
 
-	"set_jam_lineup":          {roles: trackerRoles, args: argTeam | argJam},
-	"record_penalty":          {roles: append(slices.Clone(trackerRoles), RoleHNSO), args: argTeam | argJam | argSkater},
-	"record_skater_injury":    {roles: append(slices.Clone(trackerRoles), RoleSBO, RoleHNSO), args: argTeam | argJam | argSkater | argValue},
-	"set_team_roster":         {roles: []string{RoleHNSO}, args: argTeam},
-	"remove_skater_from_play": {roles: []string{RoleHNSO}, args: argTeam | argSkater},
+	"set_jam_lineup":       {domain: domainLineup, args: argTeam | argJam},
+	"record_skater_injury": {domain: domainLineup, args: argTeam | argJam | argSkater | argValue},
 
-	"start_box_trip":              {roles: boxRoles, args: argTeam},
-	"add_box_trip_penalty":        {roles: boxRoles, args: argBoxTrip},
-	"remove_box_trip_penalty":     {roles: boxRoles, args: argBoxTrip},
-	"set_box_trip_timing_stopped": {roles: boxRoles, args: argBoxTrip | argValue},
-	"set_box_trip_standing":       {roles: boxRoles, args: argBoxTrip | argValue},
-	"substitute_box_trip":         {roles: boxRoles, args: argBoxTrip | argSkater},
-	"end_box_trip":                {roles: boxRoles, args: argBoxTrip},
+	"record_penalty": {domain: domainPenalty, args: argTeam | argJam | argSkater},
+
+	"start_box_trip":              {domain: domainBox, args: argTeam},
+	"add_box_trip_penalty":        {domain: domainBox, args: argBoxTrip},
+	"remove_box_trip_penalty":     {domain: domainBox, args: argBoxTrip},
+	"set_box_trip_timing_stopped": {domain: domainBox, args: argBoxTrip | argValue},
+	"set_box_trip_standing":       {domain: domainBox, args: argBoxTrip | argValue},
+	"substitute_box_trip":         {domain: domainBox, args: argBoxTrip | argSkater},
+	"end_box_trip":                {domain: domainBox, args: argBoxTrip},
+
+	"set_team_roster":         {domain: domainNone, args: argTeam},
+	"remove_skater_from_play": {domain: domainNone, args: argTeam | argSkater},
 }
 
 // Team-bound roles are pinned to one side so two scorekeepers or trackers can never write each other's sheet.
 var pinnedTeam = map[string]string{RoleSK1: "home", RoleSK2: "away", RolePLT1: "home", RolePLT2: "away"}
+
+// leaseRole is the station row a command in domain d for team fences on.
+func leaseRole(d domain, team string) string {
+	switch d {
+	case domainClock:
+		return RoleSBO
+	case domainScore:
+		if team == "away" {
+			return RoleSK2
+		}
+		return RoleSK1
+	case domainLineup:
+		if team == "away" {
+			return RolePLT2
+		}
+		return RolePLT1
+	case domainPenalty:
+		return RolePT
+	case domainBox:
+		return RolePBT
+	}
+	return ""
+}
 
 func teamID(side engine.TeamSide) string {
 	if side == engine.Away {
@@ -177,6 +208,9 @@ func validArgs(p permission, cmd *Command) bool {
 	if p.args&argJam != 0 && (cmd.Period <= 0 || cmd.Jam <= 0) {
 		return false
 	}
+	if p.args&argExpected != 0 && (cmd.ExpectedPeriod <= 0 || cmd.ExpectedJam < 0) {
+		return false
+	}
 	if p.args&argBoxTrip != 0 {
 		if n, err := strconv.Atoi(cmd.BoxTripID); err != nil || n <= 0 {
 			return false
@@ -185,7 +219,7 @@ func validArgs(p permission, cmd *Command) bool {
 	if p.args&argSkater != 0 && cmd.SkaterID == "" {
 		return false
 	}
-	if cmd.AtMs < 0 || cmd.Trip < 0 || cmd.Penalties < 0 || len(cmd.SkaterID) > maxIDLen || len(cmd.RequesterSkaterID) > maxIDLen ||
+	if cmd.ClientAtMs < 0 || cmd.Trip < 0 || cmd.Penalties < 0 || len(cmd.SkaterID) > maxIDLen || len(cmd.RequesterSkaterID) > maxIDLen ||
 		len(cmd.Code) > 8 || len(cmd.Reason) > 32 || len(cmd.Roster) > 64 {
 		return false
 	}
@@ -195,36 +229,39 @@ func validArgs(p permission, cmd *Command) bool {
 	return true
 }
 
-// authorize resolves the command's permission for the caller's role and pins team-bound roles to their side.
-func authorize(role string, cmd *Command) (permission, error) {
+// authorize resolves the command's permission for the caller's role, pins team-bound roles to their side, and returns
+// the lease row the command fences on.
+func authorize(role string, cmd *Command) (permission, string, error) {
 	p, ok := permissions[cmd.Type]
 	if !ok {
-		return permission{}, ErrUnknownCommand
-	}
-	if !slices.Contains(p.roles, role) {
-		return permission{}, ErrRoleNotPermitted
+		return permission{}, "", ErrUnknownCommand
 	}
 	if team, pinned := pinnedTeam[role]; pinned {
 		if cmd.Team != "" && cmd.Team != team {
-			return permission{}, ErrRoleNotPermitted
+			return permission{}, "", ErrRoleNotPermitted
 		}
 		cmd.Team = team
 	}
 	if p.args&argTeam != 0 {
 		if _, ok := parseTeam(cmd.Team); !ok {
-			return permission{}, ErrInvalidCommand
+			return permission{}, "", ErrInvalidCommand
 		}
 	}
-	if !validArgs(p, cmd) {
-		return permission{}, ErrInvalidCommand
+	lease := leaseRole(p.domain, cmd.Team)
+	if role != RoleHNSO && (lease == "" || lease != role) {
+		return permission{}, "", ErrRoleNotPermitted
 	}
-	return p, nil
+	if !validArgs(p, cmd) {
+		return permission{}, "", ErrInvalidCommand
+	}
+	return p, lease, nil
 }
 
 type CommandResult struct {
-	BoutID string `json:"bout_id"`
-	Seq    int64  `json:"seq"`
-	Type   string `json:"type"`
+	BoutID      string `json:"bout_id"`
+	EventID     string `json:"event_id"`
+	CreatedAtMs int64  `json:"created_at_ms"`
+	Type        string `json:"type"`
 	// ActorRole is NSO-internal; public fan-out and spectator reads omit it.
 	ActorRole string   `json:"actor_role,omitempty"`
 	AtMs      int64    `json:"at_ms"`
@@ -239,43 +276,50 @@ func (r CommandResult) public() CommandResult {
 	return r
 }
 
-// ApplyCommand verifies the scoped token, then in one transaction: serializes on the bout row, fences on the locked role
-// row's device_id + lease_epoch, honors the role-scoped Idempotency-Key, resumes the engine from its latest checkpoint,
-// applies the command at a bounded, monotonic timestamp, appends one event, and reconciles every projection the command
-// touched. Exactly one fan-out publish follows a fresh commit; a replayed key publishes nothing.
+// ApplyCommand verifies the scoped token, then in one transaction: fences on the station's bout_role_leases row FOR UPDATE
+// (DSQL validates write-write conflicts only, so the locking read is what turns a concurrent approve, revoke, or finalize
+// into a 40001 instead of a write-skew commit), honors the role-scoped Idempotency-Key, replays the event log, applies the
+// command at a bounded, monotonic instant, appends one event, and reconciles every projection row the command touched.
+// Routine NSO commands never lock the bout row; the Head NSO locks it so a concurrent finalize always conflicts.
 func (s *Service) ApplyCommand(ctx context.Context, token, boutID, idempotencyKey string, cmd Command) (CommandResult, error) {
-	claims, err := s.tokens.verify(token, s.now(), s.maxSkew)
+	claims, err := s.tokens.verify(token, s.now(), s.maxFuture)
 	if err != nil || claims.BoutID != boutID {
 		return CommandResult{}, ErrInvalidToken
 	}
 	if idempotencyKey == "" || len(idempotencyKey) > 200 {
 		return CommandResult{}, ErrIdempotencyKeyRequired
 	}
-	perm, err := authorize(claims.Role, &cmd)
+	cmd.AtMs = 0
+	perm, lease, err := authorize(claims.Role, &cmd)
 	if err != nil {
 		return CommandResult{}, err
 	}
 	if !perm.clientTime {
-		cmd.AtMs = 0
+		cmd.ClientAtMs = 0
 	}
-	if cmd.AtMs > 0 {
-		if skew := time.Duration(cmd.AtMs-s.now().UnixMilli()) * time.Millisecond; skew > s.maxSkew || -skew > s.maxSkew {
-			return CommandResult{}, ErrClockSkew
+	if cmd.ClientAtMs > 0 {
+		nowMs := s.now().UnixMilli()
+		if cmd.ClientAtMs < nowMs-s.maxPast.Milliseconds() || cmd.ClientAtMs > nowMs+s.maxFuture.Milliseconds() {
+			return CommandResult{}, ErrDriftExceeded
 		}
 	}
 	raw, err := json.Marshal(cmd)
 	if err != nil {
 		return CommandResult{}, err
 	}
-	sum := sha256.Sum256(append([]byte(claims.Role+"\x00"), raw...))
-	requestHash := hex.EncodeToString(sum[:])
+	requestHash := sha256Hex(claims.Role + "\x00" + string(raw))
+	scopedKey := claims.Role + ":" + idempotencyKey
 
 	var result CommandResult
 	err = s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		result = CommandResult{}
-		// Every command locks and rewrites the bout row so same-bout writers allocate dense event seqs by serializing here
-		// (DSQL OCC or PostgreSQL repeatable read aborts the loser with 40001) instead of failing on a duplicate seq key.
-		bout, err := tx.LockBout(ctx, boutID)
+		var bout store.Bout
+		var err error
+		if claims.Role == RoleHNSO {
+			bout, err = tx.LockBoutStatus(ctx, boutID)
+		} else {
+			bout, err = tx.Bout(ctx, boutID)
+		}
 		if errors.Is(err, store.ErrNotFound) {
 			return ErrBoutNotFound
 		}
@@ -286,23 +330,23 @@ func (s *Service) ApplyCommand(ctx context.Context, token, boutID, idempotencyKe
 			return ErrBoutFinal
 		}
 		// The lease check precedes the idempotency lookup so a fenced device cannot read back cached responses.
-		// FOR UPDATE puts the lease row in this transaction's conflict set, so an approval that bumps lease_epoch
-		// concurrently forces a retry that then sees the new epoch and rejects this device.
-		lock, err := tx.RoleLockForUpdate(ctx, boutID, claims.Role, claims.DeviceID)
-		if errors.Is(err, store.ErrNotFound) {
-			return ErrStaleLease
-		}
-		if err != nil {
-			return err
-		}
-		if lock.Status != store.RoleLocked || lock.LeaseEpoch != claims.LeaseEpoch {
-			return ErrStaleLease
+		if lease != "" {
+			row, err := tx.RoleLeaseForUpdate(ctx, boutID, lease)
+			if errors.Is(err, store.ErrNotFound) {
+				return ErrStaleLease
+			}
+			if err != nil {
+				return err
+			}
+			if claims.Role != RoleHNSO && (row.ActiveDeviceID != claims.DeviceID || row.LeaseEpoch != claims.LeaseEpoch) {
+				return ErrStaleLease
+			}
 		}
 		now := s.now()
-		if rec, found, err := tx.Idempotency(ctx, boutID, claims.Role, idempotencyKey); err != nil {
+		if rec, found, err := tx.Idempotency(ctx, boutID, scopedKey); err != nil {
 			return err
-		} else if found && now.Before(rec.ExpiresAt) {
-			if rec.RequestHash != requestHash {
+		} else if found && now.Sub(rec.CreatedAt) < idempotencyTTL {
+			if subtle.ConstantTimeCompare([]byte(rec.RequestHash), []byte(requestHash)) != 1 {
 				return ErrIdempotencyKeyReused
 			}
 			if err := json.Unmarshal([]byte(rec.ResponseJSON), &result); err != nil {
@@ -312,64 +356,96 @@ func (s *Service) ApplyCommand(ctx context.Context, token, boutID, idempotencyKe
 			return nil
 		}
 
-		r, err := replayBout(ctx, tx, bout, nil)
+		r, err := replayBout(ctx, tx, bout)
 		if err != nil {
 			return err
 		}
-		var before projection
-		if r.lastSeq > 0 {
-			before = project(r.game, r.lastAtMs)
-		}
+		before := r.project(bout)
 		applied := cmd
+		applied.ClientAtMs = 0
+		applied.AtMs = cmd.ClientAtMs
 		if applied.AtMs == 0 {
 			applied.AtMs = now.UnixMilli()
 		}
 		// Commit order is the record: a tap stamped before the last accepted transition lands at that transition instead of
 		// being refused, so a slow or slightly skewed station can never wedge the bout.
 		applied.AtMs = max(applied.AtMs, r.game.LastCommandMs())
-		ids, err := applyToGame(r.game, applied)
+		// Strictly after the newest committed event, so a station's back-to-back taps replay in the order they were made
+		// even within one millisecond; only truly concurrent commits from disjoint domains can share a created_at_ms.
+		latestMs, err := tx.LatestEventMs(ctx, boutID)
 		if err != nil {
+			return err
+		}
+		createdAtMs := max(now.UnixMilli(), latestMs+1)
+		eventID := newUUIDv7(createdAtMs)
+		ids, err := r.apply(store.Event{EventID: eventID, CreatedAtMs: createdAtMs}, applied)
+		if err != nil {
+			if errors.Is(err, ErrPreconditionFailed) || errors.Is(err, ErrInvalidCommand) || errors.Is(err, ErrUnknownCommand) {
+				return err
+			}
 			return &RejectedError{Err: err}
 		}
-		seq := r.lastSeq + 1
 		payload, err := json.Marshal(applied)
 		if err != nil {
 			return err
 		}
 		if err := tx.InsertEvent(ctx, store.Event{
-			BoutID: boutID, Seq: seq, ActorName: claims.OfficialName, ActorRole: claims.Role, EventType: applied.Type, PayloadJSON: string(payload),
+			BoutID: boutID, CreatedAtMs: createdAtMs, EventID: eventID, ActorName: claims.OfficialName, ActorRole: claims.Role,
+			EventType: applied.Type, PayloadJSON: string(payload),
 		}); err != nil {
 			return err
 		}
-		after := project(r.game, applied.AtMs)
+		after := r.project(bout)
 		if err := writeProjection(ctx, tx, boutID, before, after); err != nil {
 			return err
 		}
-		if err := updateSummary(ctx, tx, bout, r.game); err != nil {
-			return err
-		}
-		if seq%snapshotEvery == 0 {
-			if err := saveSnapshot(ctx, tx, boutID, seq, r.game, after); err != nil {
+		// Only clock-domain and Head NSO writes touch the bouts header, so scorekeepers and trackers never conflict on it.
+		if perm.domain == domainClock || claims.Role == RoleHNSO {
+			if err := updateSummary(ctx, tx, bout, r.game); err != nil {
+				return err
+			}
+			if err := s.snapshotClocks(ctx, tx, boutID, r.game, after); err != nil {
 				return err
 			}
 		}
-		result = commandResult(boutID, seq, claims.Role, applied, ids, r.game)
+		result = commandResult(boutID, eventID, createdAtMs, claims.Role, applied, ids, r.game)
 		response, err := json.Marshal(result)
 		if err != nil {
 			return err
 		}
-		return tx.UpsertIdempotency(ctx, boutID, store.IdempotencyRecord{
-			ActorRole: claims.Role, Key: idempotencyKey, RequestHash: requestHash, Seq: seq, ResponseJSON: string(response),
-			ExpiresAt: now.Add(idempotencyTTL),
-		})
+		return tx.InsertIdempotency(ctx, boutID, store.IdempotencyRecord{Key: scopedKey, RequestHash: requestHash, ResponseJSON: string(response)})
 	})
 	if err != nil {
 		return CommandResult{}, err
 	}
 	if !result.Replayed {
-		s.publish(ctx, boutChannel(boutID, "public"), result.public())
+		s.publish(ctx, PublicChannel(boutID), result.public())
 	}
 	return result, nil
+}
+
+// clockSnapshotsKept is the clockUndo audit ring depth; older rows are pruned in the same transaction.
+const clockSnapshotsKept = 5
+
+func (s *Service) snapshotClocks(ctx context.Context, tx store.Tx, boutID string, game *engine.Game, p projection) error {
+	seq, err := tx.LatestClockSnapshotSeq(ctx, boutID)
+	if err != nil {
+		return err
+	}
+	clocks, err := json.Marshal(p.clocks)
+	if err != nil {
+		return err
+	}
+	st := game.State()
+	jamState, err := json.Marshal(map[string]any{"phase": st.Phase, "period": st.Period, "jam": st.Jam, "undoable": game.UndoableTransitions()})
+	if err != nil {
+		return err
+	}
+	seq++
+	if err := tx.InsertClockSnapshot(ctx, boutID, store.ClockSnapshot{Seq: seq, ClocksJSON: string(clocks), JamStateJSON: string(jamState)}); err != nil {
+		return err
+	}
+	return tx.PruneClockSnapshots(ctx, boutID, seq-clockSnapshotsKept)
 }
 
 func updateSummary(ctx context.Context, tx store.Tx, bout store.Bout, game *engine.Game) error {
@@ -378,14 +454,26 @@ func updateSummary(ctx context.Context, tx store.Tx, bout store.Bout, game *engi
 	if status == store.BoutScheduled && st.Phase != engine.PhaseScheduled {
 		status = store.BoutLive
 	}
-	return tx.UpdateBoutSummary(ctx, bout.ID, store.BoutSummary{
+	if err := tx.UpdateBoutSummary(ctx, bout.ID, store.BoutSummary{
 		Status: status, CurrentPeriod: st.Period, CurrentJam: st.Jam, InJam: st.Phase == engine.PhaseJam,
 		InOvertime: st.InOvertime, InSuddenScore: st.InSuddenScoring,
-	})
+	}); err != nil {
+		return err
+	}
+	for i, id := range []string{bout.HomeTeamID, bout.AwayTeamID} {
+		t := st.Teams[i]
+		if err := tx.UpdateBoutTeam(ctx, bout.ID, store.BoutTeam{TeamID: id, TimeoutsLeft: t.TimeoutsLeft, ReviewsLeft: t.ReviewsLeft}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func commandResult(boutID string, seq int64, role string, cmd Command, ids createdIDs, game *engine.Game) CommandResult {
-	result := CommandResult{BoutID: boutID, Seq: seq, Type: cmd.Type, ActorRole: role, AtMs: cmd.AtMs, State: snapshot(game, cmd.AtMs)}
+func commandResult(boutID, eventID string, createdAtMs int64, role string, cmd Command, ids createdIDs, game *engine.Game) CommandResult {
+	result := CommandResult{
+		BoutID: boutID, EventID: eventID, CreatedAtMs: createdAtMs, Type: cmd.Type, ActorRole: role, AtMs: cmd.AtMs,
+		State: snapshot(game, cmd.AtMs),
+	}
 	if ids.boxTrip != 0 {
 		result.BoxTripID = strconv.Itoa(int(ids.boxTrip))
 	}
@@ -423,6 +511,8 @@ func applyToGame(g *engine.Game, cmd Command) (createdIDs, error) {
 	var err error
 
 	switch cmd.Type {
+	case "commit_clock_expiry":
+		err = commitClockExpiry(g, cmd)
 	case "start_jam":
 		err = g.StartJam(at)
 	case "end_jam":
@@ -522,4 +612,26 @@ func applyToGame(g *engine.Game, cmd Command) (createdIDs, error) {
 		return ids, ErrUnknownCommand
 	}
 	return ids, err
+}
+
+// commitClockExpiry records the SBO worker's observation that the jam clock ran out. The (expected_period, expected_jam)
+// precondition drops a stale expiry from an outbox that replays after the jam already ended; period expiry needs no
+// event because the engine realizes it lazily.
+func commitClockExpiry(g *engine.Game, cmd Command) error {
+	st := g.State()
+	if st.Period != cmd.ExpectedPeriod || st.Jam != cmd.ExpectedJam {
+		return ErrPreconditionFailed
+	}
+	if st.Phase != engine.PhaseJam {
+		return nil
+	}
+	jc := st.JamClock
+	if !jc.Running || !jc.CountDown {
+		return ErrPreconditionFailed
+	}
+	expiryMs := jc.StartedAtServerMs + jc.BaseMs
+	if expiryMs > cmd.AtMs {
+		return ErrPreconditionFailed
+	}
+	return g.EndJam(max(expiryMs, g.LastCommandMs()))
 }

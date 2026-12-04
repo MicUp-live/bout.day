@@ -108,24 +108,66 @@ func TestMigrateTracksAppliedVersionsAndKeepsLiveRows(t *testing.T) {
 	}
 
 	bout := "bout-" + randomID()
-	_, err = pool.Exec(ctx, `INSERT INTO command_idempotency_keys (bout_id, actor_role, idempotency_key, request_hash, seq, response_json, expires_at)
-		VALUES ($1, 'sbo', 'k1', 'h', 1, '{}', NOW() + INTERVAL '1 day')`, bout)
+	_, err = pool.Exec(ctx, `INSERT INTO idempotency_keys (bout_id, idempotency_key, request_hash, response_json) VALUES ($1, 'sbo:k1', 'h', '{}')`, bout)
 	must(t, err)
 	must(t, dsql.Migrate(ctx, pool, dsql.Postgres))
 	var kept int
-	must(t, pool.QueryRow(ctx, `SELECT COUNT(*) FROM command_idempotency_keys WHERE bout_id = $1`, bout).Scan(&kept))
+	must(t, pool.QueryRow(ctx, `SELECT COUNT(*) FROM idempotency_keys WHERE bout_id = $1`, bout).Scan(&kept))
 	if kept != 1 {
 		t.Fatalf("rerunning migrations must keep live idempotency keys, got %d rows", kept)
 	}
 
 	var checksum string
-	must(t, pool.QueryRow(ctx, `SELECT checksum FROM schema_migrations WHERE version = '0001_bouts'`).Scan(&checksum))
+	must(t, pool.QueryRow(ctx, `SELECT checksum FROM schema_migrations WHERE version = '0001_users'`).Scan(&checksum))
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `UPDATE schema_migrations SET checksum = $1 WHERE version = '0001_bouts'`, checksum)
+		_, _ = pool.Exec(context.Background(), `UPDATE schema_migrations SET checksum = $1 WHERE version = '0001_users'`, checksum)
 	})
-	_, err = pool.Exec(ctx, `UPDATE schema_migrations SET checksum = 'edited' WHERE version = '0001_bouts'`)
+	_, err = pool.Exec(ctx, `UPDATE schema_migrations SET checksum = 'edited' WHERE version = '0001_users'`)
 	must(t, err)
 	if err := dsql.Migrate(ctx, pool, dsql.Postgres); !errors.Is(err, dsql.ErrMigrationChanged) {
 		t.Fatalf("an applied migration whose file changed must stop the run, got %v", err)
+	}
+}
+
+// Story: the schema is the guide's owner-scoped, bout-partitioned DDL: no league tables, every live table keyed by bout_id,
+// and the event log keyed by (bout_id, created_at_ms, event_id) so writers never contend on a sequence counter.
+func TestSchemaMatchesTheOwnerScopedBoutPartitionedDDL(t *testing.T) {
+	pool := backendPool(t)
+	ctx := context.Background()
+	want := []string{"users", "teams", "skaters", "bouts", "bout_teams", "jams", "jam_teams", "bout_clocks", "bout_clock_snapshots",
+		"bout_role_leases", "bout_role_locks", "scoring_trips", "fieldings", "penalties", "timeouts", "box_trips", "idempotency_keys",
+		"bout_events", "sponsors", "bout_sponsors", "statsbook_exports"}
+	for _, table := range want {
+		var n int
+		must(t, pool.QueryRow(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = $1`, table).Scan(&n))
+		if n != 1 {
+			t.Fatalf("table %s is missing", table)
+		}
+	}
+	for _, gone := range []string{"leagues", "league_admins", "webauthn_credentials", "admins"} {
+		var n int
+		must(t, pool.QueryRow(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = $1`, gone).Scan(&n))
+		if n != 0 {
+			t.Fatalf("table %s must not exist; JamLine has no leagues or admin accounts", gone)
+		}
+	}
+	rows, err := pool.Query(ctx, `SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+		WHERE i.indrelid = 'bout_events'::regclass AND i.indisprimary ORDER BY array_position(i.indkey, a.attnum)`)
+	must(t, err)
+	var pk []string
+	for rows.Next() {
+		var col string
+		must(t, rows.Scan(&col))
+		pk = append(pk, col)
+	}
+	if strings.Join(pk, ",") != "bout_id,created_at_ms,event_id" {
+		t.Fatalf("bout_events primary key = %v, want (bout_id, created_at_ms, event_id)", pk)
+	}
+	for _, table := range []string{"bouts", "teams", "sponsors"} {
+		var n int
+		must(t, pool.QueryRow(ctx, `SELECT COUNT(*) FROM information_schema.columns WHERE table_name = $1 AND column_name = 'owner_id'`, table).Scan(&n))
+		if n != 1 {
+			t.Fatalf("%s must be owner-scoped by owner_id", table)
+		}
 	}
 }

@@ -129,3 +129,5 @@ func teamState(game *engine.Game, st engine.GameState, side engine.TeamSide) Tea
 	}
 	return ts
 }
+
+func itoa(n int) string { return strconv.Itoa(n) }
