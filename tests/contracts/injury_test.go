@@ -2,6 +2,7 @@ package contracts
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"jamline/internal/engine"
@@ -13,7 +14,7 @@ func injuryRules() engine.Ruleset {
 	return rules
 }
 
-// Ported from CRG ScoreBoard GameImplTests.testStartJam_injuryContiunuation. CRG advances the trip when lead is set; JamLine scorekeepers advance trips explicitly.
+// Ported from CRG ScoreBoard GameImplTests.testStartJam_injuryContiunuation. CRG calls the timeout during the jam; WFTDA 1.3 allows timeouts only between jams, so officials end the jam first. CRG advances the trip when lead is set; JamLine scorekeepers advance trips explicitly.
 func TestScoreboardOperatorStartsAnInjuryContinuationJam(t *testing.T) {
 	game := newGame(t, injuryRules())
 	next := playJams(t, game, 6, 1_000)
@@ -104,5 +105,22 @@ func TestScoreboardOperatorContinuesAnInjuredOvertimeJam(t *testing.T) {
 	home, _ := game.TeamJamScore(engine.JamID{Period: 2, Number: 3}, engine.Home)
 	if !state.InOvertime || state.Period != 2 || state.JamClock.MaxMs != 100_000 || !home.ImmediateScoring || home.FirstTrip != 2 {
 		t.Fatalf("unexpected overtime continuation: %+v %+v", state, home)
+	}
+}
+
+func TestScoreboardOperatorWaitsOutTheGapBeforeAContinuationAfterThePeriodExpires(t *testing.T) {
+	rules := injuryRules()
+	rules.PeriodDurationMs = 60_000
+	game := newGame(t, rules)
+	must(t, game.StartJam(1_000))
+	must(t, game.EndJam(55_000))
+	must(t, game.SetInjuryContinuationUpcoming(56_000, true))
+	lineup, undo := game.State(), game.UndoableTransitions()
+	if err := game.StartJam(70_000); !errors.Is(err, engine.ErrLineupInProgress) || game.State() != lineup || !slices.Equal(game.UndoableTransitions(), undo) {
+		t.Fatalf("a start refused for the minimum gap must not close the period, got %v and %+v", err, game.State())
+	}
+	must(t, game.StartJam(85_000))
+	if state := game.State(); state.Phase != engine.PhaseJam || state.Period != 1 || state.Jam != 2 || state.PeriodClock.BaseMs != 0 || state.JamClock.MaxMs != 66_000 {
+		t.Fatalf("the continuation should still start in the expired period, got %+v", state)
 	}
 }

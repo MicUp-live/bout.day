@@ -109,6 +109,16 @@ func (g *Game) StartJam(serverNowMs int64) error {
 	if serverNowMs < g.lastCommandMs {
 		return ErrStaleTransition
 	}
+	before := *g
+	if err := g.startJam(serverNowMs); err != nil {
+		// A continuation can realize the period's expiry before its own checks fail; a refused start must leave no trace.
+		*g = before
+		return err
+	}
+	return nil
+}
+
+func (g *Game) startJam(serverNowMs int64) error {
 	snapshot := g.captureUndo(TransitionStartJam)
 	continuation := g.state.InjuryContinuationUpcoming
 	if continuation && g.state.Phase == PhaseLineup && !g.state.InOvertime && g.state.PeriodClock.ComputeDisplayMs(serverNowMs) == 0 {
