@@ -10,13 +10,14 @@ var ErrNothingToUndo = errors.New("no clock transition is available to undo")
 type Transition string
 
 const (
-	TransitionStartJam           Transition = "start_jam"
-	TransitionEndJam             Transition = "end_jam"
-	TransitionEndPeriod          Transition = "end_period"
-	TransitionStartTimeout       Transition = "start_timeout"
-	TransitionEndTimeout         Transition = "end_timeout"
-	TransitionStartOvertime      Transition = "start_overtime"
-	TransitionStartAdditionalJam Transition = "start_additional_jam"
+	TransitionStartJam             Transition = "start_jam"
+	TransitionEndJam               Transition = "end_jam"
+	TransitionEndPeriod            Transition = "end_period"
+	TransitionStartTimeout         Transition = "start_timeout"
+	TransitionEndTimeout           Transition = "end_timeout"
+	TransitionStartOvertime        Transition = "start_overtime"
+	TransitionStartAdditionalJam   Transition = "start_additional_jam"
+	TransitionRetainOfficialReview Transition = "retain_official_review"
 )
 
 const clockUndoDepth = 5
@@ -27,6 +28,7 @@ type undoSnapshot struct {
 	lastJamEndedAtMs    int64
 	timeoutEndedAtMs    int64
 	shortPeriodAtJamEnd bool
+	periodEndDeclined   bool
 	periodStatus        periodStatus
 	lineupElapsedMs     int64
 	previousJamID       JamID
@@ -64,6 +66,7 @@ func (g *Game) captureUndo(transition Transition) undoSnapshot {
 		lastJamEndedAtMs:    g.lastJamEndedAtMs,
 		timeoutEndedAtMs:    g.timeoutEndedAtMs,
 		shortPeriodAtJamEnd: g.shortPeriodAtJamEnd,
+		periodEndDeclined:   g.periodEndDeclined,
 		periodStatus:        g.periodStatus,
 		lineupElapsedMs:     g.lineupElapsedMs,
 		previousJamID:       g.previousJamID,
@@ -95,6 +98,7 @@ func (g *Game) ClockUndo(serverNowMs int64) error {
 	g.lastJamEndedAtMs = snapshot.lastJamEndedAtMs
 	g.timeoutEndedAtMs = snapshot.timeoutEndedAtMs
 	g.shortPeriodAtJamEnd = snapshot.shortPeriodAtJamEnd
+	g.periodEndDeclined = snapshot.periodEndDeclined
 	g.periodStatus = snapshot.periodStatus
 	g.lineupElapsedMs = snapshot.lineupElapsedMs
 	g.previousJamID = snapshot.previousJamID

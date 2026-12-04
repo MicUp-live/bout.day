@@ -17,9 +17,12 @@ type Ruleset struct {
 	SuddenScoringJamDurationMs       int64
 	InjuryContinuation               bool
 	PenaltyDurationMs                int64
+	TeamTimeouts                     int
+	OfficialReviewsPerPeriod         int
+	TeamTimeoutDurationMs            int64
 }
 
-// Defaults for the override fields mirror CRG ScoreBoard rules/Rule.java.
+// Defaults for the override fields mirror CRG ScoreBoard rules/Rule.java, except TeamTimeoutDurationMs: CRG has no team timeout duration, so it is WFTDA 1.3.1.
 func StandardFlatTrackRules() Ruleset {
 	return Ruleset{
 		Periods:                          2,
@@ -36,5 +39,8 @@ func StandardFlatTrackRules() Ruleset {
 		SuddenScoringMaxTrailingPoints:   25,
 		SuddenScoringJamDurationMs:       60_000,
 		PenaltyDurationMs:                30_000,
+		TeamTimeouts:                     3,
+		OfficialReviewsPerPeriod:         1,
+		TeamTimeoutDurationMs:            60_000,
 	}
 }

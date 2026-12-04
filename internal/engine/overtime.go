@@ -13,6 +13,7 @@ func (g *Game) StartOvertime(serverNowMs int64) error {
 		g.closePeriodAtExpiry()
 	case PhaseOfficialTimeout:
 		g.state.TimeoutClock = g.state.TimeoutClock.StopAt(serverNowMs)
+		g.state.TimeoutKind, g.state.TimeoutTeam = TimeoutNone, 0
 	case PhaseRegulationEnded:
 	default:
 		return ErrInvalidTransition

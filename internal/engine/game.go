@@ -42,6 +42,31 @@ type GameState struct {
 	InOvertime                 bool
 	InSuddenScoring            bool
 	InjuryContinuationUpcoming bool
+	// TimeoutKind and TimeoutTeam describe the timeout running in PhaseOfficialTimeout; TimeoutTeam is zero for an official timeout.
+	TimeoutKind TimeoutKind
+	TimeoutTeam TeamSide
+	// Indexed by TeamSide-Home.
+	Teams [2]TeamTimeouts
+}
+
+type TimeoutKind string
+
+const (
+	TimeoutNone            TimeoutKind = ""
+	TimeoutOfficial        TimeoutKind = "official"
+	TimeoutTeam            TimeoutKind = "team"
+	TimeoutOfficialReview  TimeoutKind = "official_review"
+	TimeoutReviewAsTimeout TimeoutKind = "review_as_timeout"
+)
+
+// TeamTimeouts is a team's remaining timeouts for the game and reviews for the period (WFTDA 1.3.1, 1.3.2).
+type TeamTimeouts struct {
+	TimeoutsLeft int
+	ReviewsLeft  int
+	// ReviewRetained is set once the team has retained a review this period; the period allows only one.
+	ReviewRetained bool
+	// ReviewRetainable is set from the start of a review that was not used as a timeout until the next jam starts.
+	ReviewRetainable bool
 }
 
 type Game struct {
@@ -51,14 +76,16 @@ type Game struct {
 	lastJamEndedAtMs    int64
 	timeoutEndedAtMs    int64
 	shortPeriodAtJamEnd bool
-	periodStatus        periodStatus
-	lineupElapsedMs     int64
-	jamScores           map[JamID]*jamScore
-	jamOrder            []JamID
-	teamPoints          [2]int
-	previousJamID       JamID
-	boxTrips            []BoxTrip
-	undo                clockUndo
+	// periodEndDeclined is set when a team timeout or review starts after the last jam, so EndPeriod cannot close a period the teams already chose to continue (WFTDA 1.3, 1.3.3).
+	periodEndDeclined bool
+	periodStatus      periodStatus
+	lineupElapsedMs   int64
+	jamScores         map[JamID]*jamScore
+	jamOrder          []JamID
+	teamPoints        [2]int
+	previousJamID     JamID
+	boxTrips          []BoxTrip
+	undo              clockUndo
 }
 
 func NewGame(rules Ruleset) (*Game, error) {
@@ -66,7 +93,8 @@ func NewGame(rules Ruleset) (*Game, error) {
 		rules.PostTimeoutStartLimitMs <= 0 || rules.ShortPeriodThresholdMs <= 0 {
 		return nil, ErrInvalidRuleset
 	}
-	if rules.OvertimeLineupDurationMs < 0 || rules.SuddenScoringJamDurationMs < 0 || rules.PenaltyDurationMs < 0 ||
+	if rules.TeamTimeouts < 0 || rules.OfficialReviewsPerPeriod < 0 || rules.TeamTimeoutDurationMs < 0 ||
+		rules.OvertimeLineupDurationMs < 0 || rules.SuddenScoringJamDurationMs < 0 || rules.PenaltyDurationMs < 0 ||
 		rules.SuddenScoringMinPointsDifference < 0 || rules.SuddenScoringMaxTrailingPoints < 0 {
 		return nil, ErrInvalidRuleset
 	}
@@ -89,6 +117,15 @@ func NewGame(rules Ruleset) (*Game, error) {
 	if rules.PenaltyDurationMs == 0 {
 		rules.PenaltyDurationMs = defaults.PenaltyDurationMs
 	}
+	if rules.TeamTimeouts == 0 {
+		rules.TeamTimeouts = defaults.TeamTimeouts
+	}
+	if rules.OfficialReviewsPerPeriod == 0 {
+		rules.OfficialReviewsPerPeriod = defaults.OfficialReviewsPerPeriod
+	}
+	if rules.TeamTimeoutDurationMs == 0 {
+		rules.TeamTimeoutDurationMs = defaults.TeamTimeoutDurationMs
+	}
 	return &Game{
 		rules:     rules,
 		jamScores: make(map[JamID]*jamScore),
@@ -97,6 +134,10 @@ func NewGame(rules Ruleset) (*Game, error) {
 			PeriodClock: countdown(rules.PeriodDurationMs),
 			JamClock:    countdown(rules.JamDurationMs),
 			LineupClock: ClockAnchor{MaxMs: rules.LineupDurationMs},
+			Teams: [2]TeamTimeouts{
+				{TimeoutsLeft: rules.TeamTimeouts, ReviewsLeft: rules.OfficialReviewsPerPeriod},
+				{TimeoutsLeft: rules.TeamTimeouts, ReviewsLeft: rules.OfficialReviewsPerPeriod},
+			},
 		},
 	}, nil
 }
@@ -202,6 +243,14 @@ func (g *Game) nextJamDurationMs(state *GameState) int64 {
 }
 
 func (g *Game) commitJam(serverNowMs int64, state GameState, jamDurationMs int64, lateStart bool, continued *jamScore, snapshot undoSnapshot) {
+	for i := range state.Teams {
+		state.Teams[i].ReviewRetainable = false
+		if state.Period != g.state.Period {
+			// Reviews belong to the period, so the new period's first jam is where they reset; a review in the 30 seconds after the final jam still counts against the period that ended.
+			state.Teams[i].ReviewsLeft = g.rules.OfficialReviewsPerPeriod
+			state.Teams[i].ReviewRetained = false
+		}
+	}
 	state.Jam++
 	state.JamClock = countdown(jamDurationMs).StartAt(serverNowMs)
 	state.JamStartLate = lateStart
@@ -249,6 +298,7 @@ func (g *Game) endJam(serverNowMs int64) {
 	g.state.InOvertime = false
 	periodRemainingMs := g.state.PeriodClock.ComputeDisplayMs(jamEndMs)
 	g.shortPeriodAtJamEnd = periodRemainingMs < g.rules.ShortPeriodThresholdMs
+	g.periodEndDeclined = false
 	g.lineupElapsedMs = 0
 	if periodRemainingMs == 0 {
 		g.closePeriod(jamEndMs, periodExpired)
@@ -275,7 +325,8 @@ func (g *Game) EndPeriod(serverNowMs int64) error {
 		}
 		g.closePeriodAtExpiry()
 	case PhaseAfterTimeout:
-		if g.state.InOvertime || !g.shortPeriodAtJamEnd {
+		// WFTDA 1.3.3 lets officials end the period only after an official timeout the teams declined; a team timeout or review means the next jam starts instead (WFTDA 1.3).
+		if g.state.InOvertime || !g.shortPeriodAtJamEnd || g.periodEndDeclined {
 			return ErrInvalidTransition
 		}
 		g.closePeriod(serverNowMs, periodEndedByOfficials)
