@@ -16,7 +16,7 @@ func (g *Game) StartOfficialTimeout(serverNowMs int64) error {
 		} else {
 			g.stopPlayClocks(serverNowMs)
 		}
-	case PhaseAfterTimeout, PhaseBetweenPeriods, PhaseRegulationEnded:
+	case PhaseScheduled, PhaseAfterTimeout, PhaseBetweenPeriods, PhaseRegulationEnded:
 	default:
 		return ErrInvalidTransition
 	}
@@ -36,6 +36,13 @@ func (g *Game) EndOfficialTimeout(serverNowMs int64) error {
 	}
 	snapshot := g.captureUndo(TransitionEndTimeout)
 	g.state.TimeoutClock = g.state.TimeoutClock.StopAt(serverNowMs)
+	if g.state.Period == 0 {
+		// No jam or lineup has happened yet, so there is no period to close and no post-timeout start window (WFTDA 1.3, glossary Lineup Time).
+		g.state.Phase = PhaseScheduled
+		g.lastCommandMs = serverNowMs
+		g.undo.push(snapshot)
+		return nil
+	}
 	// WFTDA 1.5.1 treats overtime as an extension of the last period, so a timeout during the overtime lineup must not close the period or clear InOvertime.
 	if !g.state.InOvertime {
 		status := g.periodStatus

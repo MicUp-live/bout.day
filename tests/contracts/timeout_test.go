@@ -93,3 +93,51 @@ func TestOfficialsCallATimeoutBetweenPeriods(t *testing.T) {
 }
 
 // CRG GameImplTests.testTimeoutBeforeFirstJam and testTimeout_AfterGame (the initial all-clocks-stopped state, not the end of the game) allow an official timeout before the first jam. WFTDA 1.3 is silent about it; the owner allowed it, and ending it returns to before the first jam, with no post-timeout start window because no jam or lineup has happened.
+func TestOfficialsCallATimeoutBeforeTheFirstJam(t *testing.T) {
+	game := newGame(t, engine.StandardFlatTrackRules())
+	scheduled := game.State()
+	if err := game.EndOfficialTimeout(500); !errors.Is(err, engine.ErrInvalidTransition) || game.State() != scheduled {
+		t.Fatalf("there is no timeout to end yet, got %v and %+v", err, game.State())
+	}
+	must(t, game.StartOfficialTimeout(1_000))
+	timeout := game.State()
+	if timeout.Phase != engine.PhaseOfficialTimeout || timeout.Period != 0 || timeout.Jam != 0 || timeout.PeriodClock != scheduled.PeriodClock ||
+		!timeout.TimeoutClock.Running || timeout.TimeoutClock.StartedAtServerMs != 1_000 {
+		t.Fatalf("unexpected timeout before the first jam: %+v", timeout)
+	}
+	undo := game.UndoableTransitions()
+	if err := game.StartJam(2_000); !errors.Is(err, engine.ErrInvalidTransition) || game.State() != timeout || !slices.Equal(game.UndoableTransitions(), undo) {
+		t.Fatalf("a jam cannot start during the timeout, got %v and %+v", err, game.State())
+	}
+	if err := game.StartOfficialTimeout(3_000); !errors.Is(err, engine.ErrInvalidTransition) || game.State() != timeout {
+		t.Fatalf("a timeout cannot start during a timeout, got %v and %+v", err, game.State())
+	}
+	must(t, game.EndOfficialTimeout(11_000))
+	waiting := game.State()
+	if waiting.Phase != engine.PhaseScheduled || waiting.Period != 0 || waiting.Jam != 0 || waiting.PeriodClock != scheduled.PeriodClock ||
+		waiting.TimeoutClock.Running || waiting.TimeoutClock.BaseMs != 10_000 {
+		t.Fatalf("ending the timeout should return to before the first jam, got %+v", waiting)
+	}
+	if got := game.UndoableTransitions()[0]; got != engine.TransitionEndTimeout {
+		t.Fatalf("undo label = %v", got)
+	}
+	must(t, game.ClockUndo(12_000))
+	if state := game.State(); state != timeout {
+		t.Fatalf("undoing the end should restore the running timeout, got %+v", state)
+	}
+	must(t, game.EndOfficialTimeout(13_000))
+	must(t, game.StartJam(13_000))
+	if state := game.State(); state.Phase != engine.PhaseJam || state.Period != 1 || state.Jam != 1 || state.JamStartLate ||
+		state.PeriodClock.ComputeDisplayMs(13_000) != 1_800_000 || !state.PeriodClock.Running {
+		t.Fatalf("the first jam should open period one right after the timeout, got %+v", state)
+	}
+	must(t, game.ClockUndo(14_000))
+	must(t, game.ClockUndo(14_000))
+	if state := game.State(); state != timeout {
+		t.Fatalf("undoing the jam start and the end should restore the running timeout, got %+v", state)
+	}
+	must(t, game.ClockUndo(15_000))
+	if state := game.State(); state != scheduled {
+		t.Fatalf("undoing the start should restore the scheduled bout, got %+v", state)
+	}
+}
