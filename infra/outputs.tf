@@ -29,7 +29,7 @@ output "cloudfront_domain_name" {
 }
 
 output "site_bucket" {
-  description = "Private S3 bucket for the SPA bundle, sponsor media, and StatsBook exports"
+  description = "Private S3 bucket for the SPA bundle and sponsor media"
   value       = aws_s3_bucket.site.bucket
 }
 
@@ -43,18 +43,13 @@ output "dsql_endpoint" {
   value       = local.dsql_endpoint
 }
 
-output "dsql_user" {
-  description = "Aurora DSQL application database role name"
-  value       = var.dsql_user
-}
-
 output "api_lambda_role_arn" {
-  description = "IAM role ARN for the api Lambda (used for Aurora DSQL AWS IAM GRANT)"
+  description = "IAM role ARN for the api Lambda"
   value       = aws_iam_role.api.arn
 }
 
 output "worker_lambda_role_arn" {
-  description = "IAM role ARN for the statsbook worker Lambda (used for Aurora DSQL AWS IAM GRANT)"
+  description = "IAM role ARN for the StatsBook worker Lambda"
   value       = aws_iam_role.worker.arn
 }
 
@@ -66,4 +61,9 @@ output "appsync_events_dns" {
 output "appsync_public_api_key" {
   description = "Public subscribe-only API key embedded in the SPA"
   value       = nonsensitive(aws_appsync_api_key.public_subscribe[var.appsync_active_key_slot].key)
+}
+
+output "statsbook_bucket" {
+  description = "Private S3 bucket for StatsBook exports (7-day lifecycle, never behind CloudFront)"
+  value       = aws_s3_bucket.statsbooks.bucket
 }

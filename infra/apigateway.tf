@@ -34,6 +34,21 @@ resource "aws_apigatewayv2_route" "role_requests" {
   target    = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
 
+resource "aws_apigatewayv2_route" "role_request_poll" {
+  api_id    = aws_apigatewayv2_api.jamline.id
+  route_key = "GET /api/bouts/{id}/role-requests/{rid}"
+  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+}
+
+# Password endpoints get the same 5 req/s ceiling as role requests to blunt credential stuffing.
+resource "aws_apigatewayv2_route" "auth" {
+  for_each = toset(["POST /api/auth/login", "POST /api/auth/register"])
+
+  api_id    = aws_apigatewayv2_api.jamline.id
+  route_key = each.value
+  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+}
+
 resource "aws_apigatewayv2_route" "events" {
   api_id    = aws_apigatewayv2_api.jamline.id
   route_key = "GET /api/bouts/{id}/events"
@@ -52,7 +67,7 @@ resource "aws_cloudwatch_log_group" "apigateway" {
 }
 
 # Budget trade-off (ENG-I13): AWS WAFv2 ($5/mo base + $1/rule/mo) exceeds the $5/mo budget cap.
-# Compensating controls: per-route throttles below, Lambda reserved concurrency, CloudFront 2s cache, and X-Origin-Verify.
+# Compensating controls: per-route throttles below, CloudFront 2s cache, and X-Origin-Verify.
 resource "aws_apigatewayv2_stage" "default" {
   api_id      = aws_apigatewayv2_api.jamline.id
   name        = "$default"
@@ -82,6 +97,21 @@ resource "aws_apigatewayv2_stage" "default" {
     route_key              = aws_apigatewayv2_route.role_requests.route_key
     throttling_rate_limit  = 5
     throttling_burst_limit = 10
+  }
+
+  route_settings {
+    route_key              = aws_apigatewayv2_route.role_request_poll.route_key
+    throttling_rate_limit  = 30
+    throttling_burst_limit = 60
+  }
+
+  dynamic "route_settings" {
+    for_each = aws_apigatewayv2_route.auth
+    content {
+      route_key              = route_settings.value.route_key
+      throttling_rate_limit  = 5
+      throttling_burst_limit = 10
+    }
   }
 
   route_settings {

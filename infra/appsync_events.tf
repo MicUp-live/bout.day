@@ -26,6 +26,8 @@ resource "aws_iam_role_policy" "appsync_logs" {
   policy = data.aws_iam_policy_document.appsync_logs.json
 }
 
+# Spectators connect with the public API key; NSO and Head NSO clients connect with their role token, which the
+# appsync-auth Lambda verifies on every connect and subscribe (ttl 0 so a revoked or cross-bout token is never cached).
 resource "aws_appsync_api" "jamline" {
   name = "${local.name_prefix}-events"
 
@@ -36,9 +38,19 @@ resource "aws_appsync_api" "jamline" {
     auth_provider {
       auth_type = "AWS_IAM"
     }
+    auth_provider {
+      auth_type = "AWS_LAMBDA"
+      lambda_authorizer_config {
+        authorizer_uri                   = aws_lambda_function.appsync_auth.arn
+        authorizer_result_ttl_in_seconds = 0
+      }
+    }
 
     connection_auth_mode {
       auth_type = "API_KEY"
+    }
+    connection_auth_mode {
+      auth_type = "AWS_LAMBDA"
     }
     default_publish_auth_mode {
       auth_type = "AWS_IAM"
@@ -52,6 +64,8 @@ resource "aws_appsync_api" "jamline" {
       log_level                = "ERROR"
     }
   }
+
+  depends_on = [aws_lambda_permission.appsync_auth]
 }
 
 resource "aws_cloudwatch_log_group" "appsync" {
@@ -84,27 +98,39 @@ resource "aws_ssm_parameter" "appsync_public_key" {
   }
 }
 
-resource "aws_appsync_channel_namespace" "bouts" {
+locals {
+  # Channels are /{namespace}/{bout_id}. Only the api Lambda publishes (IAM); subscribe modes decide who reads.
+  appsync_namespaces = {
+    public = ["API_KEY", "AWS_LAMBDA"]
+    nso    = ["AWS_LAMBDA"]
+    hnso   = ["AWS_LAMBDA"]
+  }
+}
+
+resource "aws_appsync_channel_namespace" "bout" {
+  for_each = local.appsync_namespaces
+
   api_id = aws_appsync_api.jamline.api_id
-  name   = "bouts"
+  name   = each.key
 
   publish_auth_mode {
     auth_type = "AWS_IAM"
   }
-  subscribe_auth_mode {
-    auth_type = "API_KEY"
+  dynamic "subscribe_auth_mode" {
+    for_each = each.value
+    content {
+      auth_type = subscribe_auth_mode.value
+    }
   }
 
-  # M3/M4 authorizer boundary: /bouts/{id}/nso and /bouts/{id}/hnso stay fail-closed until the Milestone 3-4
-  # Lambda authorizer binary exists; once wired, add AWS_LAMBDA auth_provider/subscribe_auth_mode and verify
-  # ctx.identity.resolverContext claims (bout_id + role) in onSubscribe. Meanwhile rolelocks.go publishes via
-  # AWS_IAM and NSO/HNSO clients catch up via authenticated HTTP GET /api/bouts/{id}/events and role-locks.
+  # The authorizer already binds the channel to the token's bout and role; this refuses wildcard and nested channels
+  # for API-key spectators too, so /public/* cannot be used to watch every bout at once.
   code_handlers = <<-JS
     import { util } from '@aws-appsync/utils';
 
     export function onSubscribe(ctx) {
       const segments = ctx.info.channel.segments;
-      if (segments.length !== 3 || segments[0] !== 'bouts' || !segments[1] || segments[2] !== 'public') {
+      if (segments.length !== 2 || segments[0] !== '${each.key}' || !/^b_[0-9a-f]{20}$/.test(segments[1])) {
         util.unauthorized();
       }
     }

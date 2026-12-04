@@ -64,17 +64,6 @@ variable "alert_email" {
   }
 }
 
-variable "dsql_user" {
-  description = "Least-privilege Aurora DSQL database role mapped to Lambda IAM roles via AWS IAM GRANT"
-  type        = string
-  default     = "jamline_app"
-
-  validation {
-    condition     = var.dsql_user != "admin" && can(regex("^[a-z_][a-z0-9_]*$", var.dsql_user))
-    error_message = "dsql_user must be a non-admin lowercase SQL identifier."
-  }
-}
-
 variable "origin_verify_secret" {
   description = "Shared secret passed by CloudFront in X-Origin-Verify and verified by the API Lambda"
   type        = string
@@ -116,24 +105,8 @@ variable "appsync_active_key_slot" {
   }
 }
 
-variable "api_reserved_concurrency" {
-  description = "Reserved concurrent executions for the API Lambda (-1 for unreserved)"
-  type        = number
-  default     = 10
-
-  validation {
-    condition     = var.api_reserved_concurrency == -1 || var.api_reserved_concurrency >= 1
-    error_message = "api_reserved_concurrency must be -1 or >= 1."
-  }
-}
-
-variable "worker_reserved_concurrency" {
-  description = "Reserved concurrent executions for the StatsBook worker Lambda (-1 for unreserved)"
-  type        = number
-  default     = 2
-
-  validation {
-    condition     = var.worker_reserved_concurrency == -1 || var.worker_reserved_concurrency >= 1
-    error_message = "worker_reserved_concurrency must be -1 or >= 1."
-  }
+variable "disable_registration" {
+  description = "Close POST /api/auth/register once the deployment's Head NSO accounts exist"
+  type        = bool
+  default     = false
 }

@@ -5,7 +5,7 @@ aws_region               = "us-east-2"
 budget_limit_usd         = "5.0"
 account_budget_limit_usd = "15.0"
 alert_email              = "you@example.com"
-dsql_user                = "jamline_app"
+disable_registration     = false
 
 # Generate >=32 random chars (e.g., openssl rand -hex 24) before running tofu apply.
 origin_verify_secret = "REPLACE_WITH_AT_LEAST_32_RANDOM_CHARACTERS"

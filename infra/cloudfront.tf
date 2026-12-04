@@ -294,31 +294,3 @@ resource "aws_cloudfront_distribution" "jamline" {
     minimum_protocol_version = "TLSv1.2_2021"
   }
 }
-
-resource "aws_route53_record" "apex" {
-  for_each = toset(["A", "AAAA"])
-
-  zone_id = data.aws_route53_zone.jamline.zone_id
-  name    = local.app_domain
-  type    = each.value
-
-  alias {
-    name                   = aws_cloudfront_distribution.jamline.domain_name
-    zone_id                = aws_cloudfront_distribution.jamline.hosted_zone_id
-    evaluate_target_health = false
-  }
-}
-
-resource "aws_route53_record" "www" {
-  for_each = var.environment == "prod" ? toset(["A", "AAAA"]) : toset([])
-
-  zone_id = data.aws_route53_zone.jamline.zone_id
-  name    = local.www_domain
-  type    = each.value
-
-  alias {
-    name                   = aws_cloudfront_distribution.jamline.domain_name
-    zone_id                = aws_cloudfront_distribution.jamline.hosted_zone_id
-    evaluate_target_health = false
-  }
-}

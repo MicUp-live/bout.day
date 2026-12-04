@@ -67,3 +67,17 @@ resource "aws_cloudwatch_metric_alarm" "apigateway_5xx" {
   }
   alarm_actions = [aws_sns_topic.alerts.arn]
 }
+
+resource "aws_cloudwatch_metric_alarm" "appsync_auth_lambda_errors" {
+  alarm_name          = "${local.name_prefix}-appsync-auth-lambda-errors"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 1
+  metric_name         = "Errors"
+  namespace           = "AWS/Lambda"
+  period              = 300
+  statistic           = "Sum"
+  threshold           = 0
+  treat_missing_data  = "notBreaching"
+  dimensions          = { FunctionName = aws_lambda_function.appsync_auth.function_name }
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+}

@@ -1,20 +1,8 @@
 # Standard SecureString parameters cost $0/mo (vs. $0.40/secret/mo in Secrets Manager).
-# Rotate token_key (>=32 random bytes) and hnso_auth out-of-band before deploying cmd/api.
+# Rotate token_key (>=32 random bytes) out-of-band before deploying; the Lambdas refuse to start on the placeholder.
 resource "aws_ssm_parameter" "token_key" {
   name        = "/${var.environment}/jamline/token-key"
-  description = "HS256 signing key for JamLine scoped NSO role JWTs (set out-of-band)"
-  type        = "SecureString"
-  tier        = "Standard"
-  value       = "PLACEHOLDER_ROTATE_VIA_SSM_BEFORE_DEPLOY"
-
-  lifecycle {
-    ignore_changes = [value]
-  }
-}
-
-resource "aws_ssm_parameter" "hnso_auth" {
-  name        = "/${var.environment}/jamline/hnso-auth"
-  description = "HNSO authenticator credential material (set out-of-band)"
+  description = "HMAC key for JamLine role tokens and Head NSO session cookies (set out-of-band)"
   type        = "SecureString"
   tier        = "Standard"
   value       = "PLACEHOLDER_ROTATE_VIA_SSM_BEFORE_DEPLOY"
