@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+#MISE description="Start local PG16, migrate, run the Go API on :8080 and the Vite dev server on :5173 until Ctrl-C"
+#MISE depends=["db:up", "db:migrate"]
+set -euo pipefail
+
+export JAMLINE_DATABASE_URL="${JAMLINE_DATABASE_URL:-postgres://jamline:jamline@127.0.0.1:${JAMLINE_PG_PORT:-5432}/jamline}"
+export JAMLINE_LISTEN="${JAMLINE_LISTEN:-127.0.0.1:8080}"
+export JAMLINE_TOKEN_KEY="${JAMLINE_TOKEN_KEY:-dev-only-token-key-not-a-secret-0123456789}"
+
+bin_dir="$(mktemp -d)"
+api_pid=""
+web_pid=""
+# Build first and exec the binary: killing a `go run` parent would orphan the server it spawned.
+cleanup() {
+  trap - EXIT INT TERM
+  for pid in $api_pid $web_pid; do kill "$pid" 2>/dev/null || true; done
+  for pid in $api_pid $web_pid; do wait "$pid" 2>/dev/null || true; done
+  rm -rf "$bin_dir"
+}
+trap cleanup EXIT INT TERM
+
+go build -o "$bin_dir/api" ./cmd/api
+"$bin_dir/api" &
+api_pid=$!
+
+[ -d web/node_modules ] || (cd web && npm ci)
+# Vite proxies /api to the Go API, so the browser stays same-origin on :5173.
+(cd web && exec npx --no-install vite --host 127.0.0.1 --port 5173 --strictPort) &
+web_pid=$!
+
+# Either process exiting ends the session; a Vite page without its API is a silent half-failure.
+wait -n
