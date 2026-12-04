@@ -1,7 +1,7 @@
 resource "aws_acm_certificate" "jamline" {
   provider                  = aws.us_east_1
   domain_name               = local.app_domain
-  subject_alternative_names = var.environment == "prod" ? [local.www_domain] : []
+  subject_alternative_names = local.enable_www ? [local.www_domain] : []
   validation_method         = "DNS"
 
   lifecycle {

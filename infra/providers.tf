@@ -1,8 +1,10 @@
 locals {
   name_prefix     = "jamline-${var.environment}"
-  app_domain      = var.environment == "prod" ? var.domain_name : "${var.environment}.${var.domain_name}"
-  www_domain      = "www.${var.domain_name}"
-  allowed_origins = compact(["https://${local.app_domain}", var.environment == "prod" ? "https://${local.www_domain}" : ""])
+  base_domain     = var.subdomain != "" ? "${var.subdomain}.${var.hosted_zone_name}" : var.hosted_zone_name
+  app_domain      = var.environment == "prod" ? local.base_domain : "${var.environment}.${local.base_domain}"
+  enable_www      = var.environment == "prod" && var.subdomain == ""
+  www_domain      = "www.${local.base_domain}"
+  allowed_origins = compact(["https://${local.app_domain}", local.enable_www ? "https://${local.www_domain}" : ""])
 }
 
 provider "aws" {

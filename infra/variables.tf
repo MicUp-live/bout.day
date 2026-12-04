@@ -1,11 +1,22 @@
-variable "domain_name" {
-  description = "Primary hosted zone domain name for JamLine"
+variable "hosted_zone_name" {
+  description = "Existing Route 53 public hosted zone domain name (e.g., micup.live or jamline.app)"
   type        = string
-  default     = "jamline.app"
+  default     = "micup.live"
 
   validation {
-    condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.domain_name))
-    error_message = "domain_name must be a valid lowercase FQDN without a trailing dot."
+    condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.hosted_zone_name))
+    error_message = "hosted_zone_name must be a valid lowercase FQDN without a trailing dot."
+  }
+}
+
+variable "subdomain" {
+  description = "Subdomain label inside hosted_zone_name (e.g., jamline for jamline.micup.live; empty string for apex)"
+  type        = string
+  default     = "jamline"
+
+  validation {
+    condition     = var.subdomain == "" || can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$", var.subdomain))
+    error_message = "subdomain must be empty or a valid lowercase DNS label."
   }
 }
 

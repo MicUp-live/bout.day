@@ -1,5 +1,5 @@
 data "aws_route53_zone" "jamline" {
-  name         = var.domain_name
+  name         = var.hosted_zone_name
   private_zone = false
 }
 
@@ -35,7 +35,7 @@ resource "aws_route53_record" "apex" {
 }
 
 resource "aws_route53_record" "www" {
-  for_each = var.environment == "prod" ? toset(["A", "AAAA"]) : toset([])
+  for_each = local.enable_www ? toset(["A", "AAAA"]) : toset([])
 
   zone_id = data.aws_route53_zone.jamline.zone_id
   name    = local.www_domain

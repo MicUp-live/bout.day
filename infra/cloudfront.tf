@@ -179,7 +179,7 @@ locals {
 resource "aws_cloudfront_distribution" "jamline" {
   enabled             = true
   is_ipv6_enabled     = true
-  aliases             = var.environment == "prod" ? [local.app_domain, local.www_domain] : [local.app_domain]
+  aliases             = local.enable_www ? [local.app_domain, local.www_domain] : [local.app_domain]
   default_root_object = "index.html"
   price_class         = "PriceClass_100"
 
