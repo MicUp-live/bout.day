@@ -92,14 +92,15 @@ export function BoutView({ code, mode, query }) {
   if (!snap) return <main class="page"><p class="muted">Loading…</p></main>;
   const phase = store.state.value?.phase;
   const overlay = mode === 'overlay';
-  const arena = mode === 'arena';
-  const ads = !overlay || query.get('sponsors') === '1';
+  const led = mode === 'led';
+  const arena = mode === 'arena' || mode === 'projector';
+  const ads = !led && (!overlay || query.get('sponsors') === '1');
   const takeover = arena && (phase === 'between_periods' || phase === 'official_timeout') && slides;
   const variant = ['lower-third', 'corner-bug', 'jam-banner'].find((v) => query.has(v)) ?? '';
 
   return (
     <main class="scoreboard-shell" data-mode={mode} data-variant={variant}>
-      {!overlay && (
+      {!overlay && !led && (
         <header class="board-head">
           <h1>{snap.title || `${snap.teams.home.name} vs ${snap.teams.away.name}`}</h1>
           <Sponsor sponsor={presenting} class="presenting" />
@@ -108,7 +109,7 @@ export function BoutView({ code, mode, query }) {
       )}
       <Scoreboard state={store.state} teams={snap.teams} />
       {ads && <Sponsor sponsor={strip} class={overlay ? 'bug' : 'banner'} />}
-      {!overlay && !arena && <SpectatorTabs state={store.state} teams={snap.teams} />}
+      {!overlay && !arena && !led && <SpectatorTabs state={store.state} teams={snap.teams} />}
       {arena && <p class="fan-link">Follow live: {location.host}/b/{snap.short_code}</p>}
       {takeover && (
         <div class="intermission" role="complementary" aria-label="sponsor">

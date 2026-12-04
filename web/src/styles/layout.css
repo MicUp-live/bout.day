@@ -1,324 +1,514 @@
-.page {
-  max-inline-size: 72rem;
-  margin-inline: auto;
-  padding: 1rem;
-  display: grid;
-  gap: 1rem;
-}
-
-.card {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 1rem;
-  display: grid;
-  gap: 0.75rem;
-
-  & h2,
-  & h3 {
-    margin: 0;
+@layer layout {
+  .page {
+    max-inline-size: 72rem;
+    margin-inline: auto;
+    padding: 1rem;
+    display: grid;
+    gap: 1rem;
   }
-}
 
-.row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  align-items: center;
-}
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 1rem;
+    display: grid;
+    gap: 0.75rem;
 
-.stack {
-  display: grid;
-  gap: 0.5rem;
-}
-
-.muted {
-  color: var(--muted);
-}
-
-.error {
-  color: var(--danger);
-}
-
-.badge {
-  display: inline-block;
-  padding-inline: 0.5rem;
-  border-radius: 999px;
-  background: var(--surface-2);
-  font-size: 0.8rem;
-}
-
-.mono {
-  font-family: var(--mono);
-}
-
-.scoreboard-shell {
-  container-type: inline-size;
-  container-name: board;
-  inline-size: 100%;
-  min-block-size: 100dvh;
-  box-sizing: border-box;
-  padding: 1rem;
-}
-
-.board-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 12px;
-}
-
-.team-card {
-  background: var(--surface);
-  border-radius: var(--radius);
-  padding: 1rem;
-  text-align: center;
-  border-block-start: 6px solid var(--team, var(--line));
-}
-
-.score-num {
-  font-size: clamp(48px, 18cqi, 120px);
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-}
-
-.clock-num {
-  font-size: clamp(32px, 12cqi, 72px);
-  font-family: var(--mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.clocks {
-  display: grid;
-  gap: 0.5rem;
-  text-align: center;
-  align-content: center;
-}
-
-.sponsor-strip {
-  display: flex;
-  gap: 1rem;
-  justify-content: center;
-  align-items: center;
-  margin-block-start: 1rem;
-
-  & img {
-    max-block-size: 64px;
-    max-inline-size: 40%;
-    object-fit: contain;
+    & h2,
+    & h3 {
+      margin: 0;
+    }
   }
-}
 
-/* Home stays on the physical left in every writing direction: the arena and both benches read the board that way. */
-@scope (.scoreboard-shell) {
-  @container board (min-width: 600px) {
-    .board-grid {
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+  }
+
+  .stack {
+    display: grid;
+    gap: 0.5rem;
+  }
+
+  .muted {
+    color: var(--muted);
+  }
+
+  .error {
+    color: var(--danger);
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding-block: 0.15rem;
+    padding-inline: 0.55rem;
+    border-radius: 999px;
+    background: var(--surface-2);
+    font-size: 0.85rem;
+    font-weight: 600;
+
+    &.lead {
+      background: var(--ok);
+      color: var(--ok-ink);
+    }
+    &.star-pass {
+      background: var(--accent);
+      color: var(--accent-ink);
+    }
+  }
+
+  .pips {
+    display: inline-flex;
+    gap: 0.22rem;
+    align-items: center;
+  }
+
+  .pip {
+    inline-size: 0.55em;
+    block-size: 0.55em;
+    border-radius: 50%;
+    border: 1.5px solid currentColor;
+
+    &.filled {
+      background: currentColor;
+    }
+  }
+
+  .mono {
+    font-family: var(--mono);
+  }
+
+  .scoreboard-shell {
+    container-type: inline-size;
+    container-name: board;
+    inline-size: 100%;
+    min-block-size: 100dvh;
+    box-sizing: border-box;
+    padding: 1rem;
+  }
+
+  .board-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .team-card {
+    background: color-mix(in oklch, var(--team, var(--line)) 14%, var(--surface));
+    border: 1px solid color-mix(in oklch, var(--team, var(--line)) 35%, var(--line));
+    border-radius: var(--radius);
+    padding: 1rem;
+    text-align: center;
+    border-block-start: 6px solid var(--team, var(--line));
+    display: grid;
+    gap: 0.4rem;
+    align-content: center;
+  }
+
+  .team-name {
+    font-size: clamp(1rem, 2.8cqi, 2rem);
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: var(--text);
+  }
+
+  .phase-line {
+    font-size: clamp(0.95rem, 2.2cqi, 1.75rem);
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .score-num {
+    font-size: clamp(48px, 18cqi, 120px);
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+  }
+
+  .clock-num {
+    font-size: clamp(32px, 12cqi, 72px);
+    font-family: var(--mono);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.05;
+  }
+
+  .clocks {
+    display: grid;
+    gap: 0.45rem;
+    text-align: center;
+    align-content: center;
+    padding-inline: 0.5rem;
+  }
+
+  .board-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: center;
+    justify-content: space-between;
+    margin-block-end: 1rem;
+
+    & h1 {
+      margin: 0;
+      font-size: clamp(1.1rem, 3cqi, 2rem);
+    }
+  }
+
+  .sponsor {
+    display: flex;
+    justify-content: center;
+
+    & img {
+      max-block-size: 64px;
+      max-inline-size: min(100%, 480px);
+      object-fit: contain;
+    }
+    &.presenting img {
+      max-block-size: 40px;
+    }
+    &.banner {
+      margin-block-start: 1rem;
+    }
+    &.full img {
+      inline-size: 70vw;
+      block-size: 70vh;
+      max-block-size: none;
+      max-inline-size: none;
+    }
+  }
+
+  .intermission {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: var(--bg);
+  }
+
+  /* NSO controls: no double-tap zoom or text selection mid-jam, and every target at least 64px. */
+  .nso {
+    & button {
+      min-block-size: var(--tap);
+      min-inline-size: var(--tap);
+      touch-action: manipulation;
+      user-select: none;
+    }
+    & .tap-xl {
+      min-block-size: calc(var(--tap) * 1.6);
+      font-size: 1.45rem;
+    }
+    /* Compact horizontal scoreboard strip so NSO controls stay above the fold without scrolling. */
+    & .board-grid {
       grid-template-columns: 1fr auto 1fr;
+      gap: 0.5rem;
     }
-    .home {
-      grid-column: 1;
-      grid-row: 1;
+    & .team-card {
+      padding: 0.5rem 0.65rem;
+      gap: 0.2rem;
     }
-    .clocks {
-      grid-column: 2;
-      grid-row: 1;
+    & .team-name {
+      font-size: 0.9rem;
     }
-    .away {
-      grid-column: 3;
-      grid-row: 1;
+    & .phase-line {
+      font-size: 0.8rem;
     }
-    .score-num {
-      font-size: clamp(48px, 11cqi, 160px);
+    & .score-num {
+      font-size: clamp(26px, 5vw, 42px);
     }
-    .clock-num {
-      font-size: clamp(32px, 7cqi, 96px);
+    & .clock-num {
+      font-size: clamp(20px, 4vw, 30px);
+    }
+    & .badge {
+      font-size: 0.72rem;
+      padding-inline: 0.4rem;
     }
   }
-}
 
-.scoreboard-shell[data-mode='arena'] {
-  min-block-size: 100dvh;
-  overflow: hidden;
-  display: grid;
-  align-content: center;
-}
+  .nso-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+    gap: 0.5rem;
 
-.scoreboard-shell[data-mode='overlay'] {
-  background: transparent;
-  overflow: hidden;
-  min-block-size: auto;
-  padding: 0.5rem;
+    & > button {
+      display: grid;
+      place-items: center;
+      gap: 0.125rem;
 
-  & .team-card {
-    background: rgb(11 13 18 / 0.85);
-    padding: 0.5rem;
+      &[aria-pressed='true'],
+      &[aria-checked='true'],
+      &[aria-selected='true'] {
+        outline: 3px solid var(--accent);
+      }
+    }
   }
-  & .score-num {
-    font-size: clamp(28px, 6cqi, 64px);
-  }
-  & .clock-num {
-    font-size: clamp(20px, 4cqi, 40px);
-  }
-}
 
-.intermission {
-  position: fixed;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  background: var(--bg);
-
-  & img {
-    max-inline-size: 70vw;
-    max-block-size: 70vh;
-    object-fit: contain;
-  }
-}
-
-/* NSO controls: no double-tap zoom or text selection mid-jam, and every target at least 64px. */
-.nso {
-  & button {
-    min-block-size: var(--tap);
-    min-inline-size: var(--tap);
-    touch-action: manipulation;
-    user-select: none;
-  }
-}
-
-.nso-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
-  gap: 0.5rem;
-}
-
-.standby {
-  background: var(--warn);
-  color: #111;
-  padding: 0.75rem;
-  border-radius: var(--radius);
-  font-weight: 700;
-}
-
-.box-timer {
-  &[data-cue='stand'] {
+  .standby {
     background: var(--warn);
-    color: #111;
+    color: var(--warn-ink);
+    padding: 0.75rem;
+    border-radius: var(--radius);
+    font-weight: 700;
   }
-  &[data-cue='done'] {
-    background: var(--ok);
-    color: #111;
+
+  .box-timer {
+    &[data-cue='stand'] {
+      background: var(--warn);
+      color: var(--warn-ink);
+    }
+    &[data-cue='done'] {
+      background: var(--ok);
+      color: var(--ok-ink);
+    }
   }
-}
 
-.board-head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  align-items: center;
-  justify-content: space-between;
-  margin-block-end: 1rem;
-
-  & h1 {
-    margin: 0;
-    font-size: clamp(1.1rem, 3cqi, 2rem);
+  .swatch {
+    display: inline-block;
+    inline-size: 1em;
+    block-size: 1em;
+    border-radius: 50%;
+    vertical-align: middle;
   }
-}
 
-.sponsor {
-  display: flex;
-  justify-content: center;
-
-  & img {
-    max-block-size: 64px;
-    max-inline-size: min(100%, 480px);
-    object-fit: contain;
+  .box-trip {
+    flex-wrap: wrap;
   }
-  &.presenting img {
-    max-block-size: 40px;
-  }
-  &.banner {
-    margin-block-start: 1rem;
-  }
-  &.full img {
-    inline-size: 70vw;
-    block-size: 70vh;
-    max-block-size: none;
-    max-inline-size: none;
-  }
-}
 
-.nso .tap-xl {
-  min-block-size: calc(var(--tap) * 1.75);
-  font-size: 1.5rem;
-}
-
-.nso-grid > button {
-  display: grid;
-  place-items: center;
-  gap: 0.125rem;
-
-  &[aria-pressed='true'],
-  &[aria-checked='true'],
-  &[aria-selected='true'] {
-    outline: 3px solid var(--accent);
-  }
-}
-
-.swatch {
-  display: inline-block;
-  inline-size: 1em;
-  block-size: 1em;
-  border-radius: 50%;
-  vertical-align: middle;
-}
-
-.box-trip {
-  flex-wrap: wrap;
-}
-
-/* Spectator detail cards swipe sideways on phones and sit side by side once there is room. */
-.swipe-tabs {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 88%;
-  gap: 0.75rem;
-  overflow-x: auto;
-  scroll-snap-type: inline mandatory;
-  margin-block-start: 1rem;
-
-  & > * {
-    scroll-snap-align: start;
-  }
-}
-
-@container board (min-width: 600px) {
   .swipe-tabs {
-    grid-auto-columns: 1fr;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 88%;
+    gap: 0.75rem;
+    overflow-x: auto;
+    scroll-snap-type: inline mandatory;
+    margin-block-start: 1rem;
+
+    & > * {
+      scroll-snap-align: start;
+    }
+  }
+
+  .fan-link {
+    position: fixed;
+    inset-block-end: 1rem;
+    inset-inline-end: 1rem;
+    font-size: clamp(16px, 1.8cqi, 30px);
+    font-weight: 600;
   }
 }
 
-.fan-link {
-  position: fixed;
-  inset-block-end: 1rem;
-  inset-inline-end: 1rem;
-  font-size: clamp(14px, 1.6cqi, 28px);
-}
+@layer modes {
+  /* Native Popover API: never let utility classes like .card/.stack override hidden state. */
+  [popover]:not(:popover-open) {
+    display: none;
+  }
 
-.scoreboard-shell[data-mode='overlay'] {
-  & .sponsor.bug {
-    position: fixed;
-    inset-block-start: 0.5rem;
-    inset-inline-end: 0.5rem;
+  [popover]:popover-open {
+    display: grid;
+    gap: 0.5rem;
   }
-  &[data-variant='lower-third'] {
-    position: fixed;
-    inset-inline: 0;
-    inset-block-end: 0;
+
+  /* Home stays on the physical left in every writing direction: the arena and both benches read the board that way. */
+  @scope (.scoreboard-shell) {
+    @container board (min-width: 600px) {
+      .board-grid {
+        grid-template-columns: 1fr auto 1fr;
+      }
+      .home {
+        grid-column: 1;
+        grid-row: 1;
+      }
+      .clocks {
+        grid-column: 2;
+        grid-row: 1;
+      }
+      .away {
+        grid-column: 3;
+        grid-row: 1;
+      }
+      .score-num {
+        font-size: clamp(56px, 12cqi, 176px);
+      }
+      .clock-num {
+        font-size: clamp(36px, 7.5cqi, 108px);
+      }
+      .swipe-tabs {
+        grid-auto-columns: 1fr;
+      }
+    }
   }
-  &[data-variant='corner-bug'] .board-grid {
-    inline-size: min(420px, 40vw);
+
+  /* 1080p Arena TV mode: 60-foot readable typography. */
+  .scoreboard-shell[data-mode='arena'] {
+    min-block-size: 100dvh;
+    overflow: hidden;
+    display: grid;
+    align-content: center;
+    padding: 2rem;
+
+    & .team-name {
+      font-size: clamp(24px, 3.4cqi, 64px);
+      text-transform: uppercase;
+    }
+    & .phase-line {
+      font-size: clamp(20px, 2.4cqi, 44px);
+      color: var(--text);
+    }
+    & .badge {
+      font-size: clamp(14px, 1.5cqi, 28px);
+      padding-block: 0.25rem;
+      padding-inline: 0.75rem;
+    }
   }
-  &[data-variant='jam-banner'] .board-grid {
-    grid-template-columns: 1fr auto 1fr;
+
+  /* Gym Projector mode: pure #000000 canvas + #ffffff text + bold borders so overhead lights don't wash it out. */
+  .scoreboard-shell[data-mode='projector'] {
+    background: #000;
+    color: #fff;
+    min-block-size: 100dvh;
+    overflow: hidden;
+    display: grid;
+    align-content: center;
+    padding: 1.5rem;
+
+    & .team-card {
+      background: #000;
+      border: 3px solid #fff;
+      border-block-start: 14px solid var(--team, #fff);
+    }
+    & .team-name {
+      font-size: clamp(26px, 3.8cqi, 72px);
+      text-transform: uppercase;
+      color: #fff;
+    }
+    & .phase-line {
+      font-size: clamp(22px, 2.6cqi, 48px);
+      color: #fff;
+    }
+    & .score-num {
+      font-size: clamp(64px, 14cqi, 200px);
+      color: #fff;
+    }
+    & .clock-num {
+      font-size: clamp(44px, 8.5cqi, 120px);
+      color: #fff;
+    }
+    & .badge {
+      background: #1c1c1c;
+      border: 2px solid #fff;
+      color: #fff;
+      font-size: clamp(16px, 1.7cqi, 30px);
+    }
+    & .badge.lead {
+      background: var(--ok);
+      border-color: var(--ok);
+      color: #000;
+    }
+    & .intermission {
+      background: #000;
+    }
+  }
+
+  /* Low-res hockey/rink LED matrix mode (640x360 / 800x480 / coarse pitch): pure black, max digits, zero clutter. */
+  .scoreboard-shell[data-mode='led'] {
+    background: #000;
+    color: #fff;
+    min-block-size: 100dvh;
+    overflow: hidden;
+    display: grid;
+    align-content: center;
+    padding: 0.4rem;
+
+    & .board-grid {
+      grid-template-columns: 1fr auto 1fr;
+      gap: 0.4rem;
+    }
+    & .team-card {
+      background: #000;
+      border: none;
+      border-radius: 0;
+      border-block-start: 10px solid var(--team, #fff);
+      padding: 0.25rem;
+    }
+    & .team-name {
+      font-size: clamp(18px, 4.5cqi, 48px);
+      text-transform: uppercase;
+      color: #fff;
+    }
+    & .score-num {
+      font-size: clamp(48px, 17cqi, 210px);
+      color: #fff;
+    }
+    & .clock-num {
+      font-size: clamp(32px, 10cqi, 128px);
+      color: #fff;
+    }
+    & .phase-line {
+      font-size: clamp(14px, 2.8cqi, 32px);
+      color: #fff;
+    }
+    & .badge:not(.lead):not(.to-badge) {
+      display: none;
+    }
+  }
+
+  /* OBS Broadcast Overlay mode: sleek single-row ribbon on transparent canvas. */
+  .scoreboard-shell[data-mode='overlay'] {
+    background: transparent;
+    overflow: hidden;
+    min-block-size: auto;
+    padding: 0.5rem;
+
+    & .board-grid {
+      grid-template-columns: 1fr auto 1fr;
+      gap: 0.4rem;
+    }
+    & .team-card {
+      background: rgb(10 12 18 / 0.88);
+      border-block-start-width: 4px;
+      padding: 0.4rem 0.75rem;
+      gap: 0.15rem;
+    }
+    & .team-name {
+      font-size: clamp(14px, 1.5cqi, 22px);
+      text-transform: uppercase;
+    }
+    & .phase-line {
+      font-size: clamp(12px, 1.1cqi, 16px);
+      color: var(--text);
+    }
+    & .score-num {
+      font-size: clamp(28px, 4.5cqi, 52px);
+    }
+    & .clock-num {
+      font-size: clamp(20px, 3cqi, 34px);
+    }
+    & .clocks {
+      background: rgb(10 12 18 / 0.88);
+      border-radius: var(--radius);
+      padding: 0.35rem 0.9rem;
+      gap: 0.15rem;
+    }
+    & .badge {
+      font-size: 0.75rem;
+    }
+    & .sponsor.bug {
+      position: fixed;
+      inset-block-start: 0.5rem;
+      inset-inline-end: 0.5rem;
+    }
+    &[data-variant='lower-third'] {
+      position: fixed;
+      inset-inline: 0;
+      inset-block-end: 0;
+    }
+    &[data-variant='corner-bug'] .board-grid {
+      inline-size: min(440px, 42vw);
+    }
   }
 }

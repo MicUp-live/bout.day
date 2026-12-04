@@ -48,6 +48,14 @@ function Crew({ boutId, code }) {
         Join at <a href={joinUrl}>{joinUrl}</a> · PIN <strong data-testid="join-pin">{l.join_pin}</strong>{' '}
         <button type="button" onClick={act(() => post(`/api/bouts/${boutId}/rotate-pin`))}>New PIN</button>
       </p>
+      <p class="row">
+        <span class="muted">Displays:</span>
+        <a href={`/b/${code}`} target="_blank" rel="noopener">Fans</a>
+        <a href={`/b/${code}?mode=arena`} target="_blank" rel="noopener">Arena TV</a>
+        <a href={`/b/${code}?mode=projector`} target="_blank" rel="noopener">Projector</a>
+        <a href={`/b/${code}?mode=led`} target="_blank" rel="noopener">Low-res LED</a>
+        <a href={`/b/${code}?mode=overlay&sponsors=1&lower-third`} target="_blank" rel="noopener">OBS overlay</a>
+      </p>
       {pending.length > 0 && <h3>Waiting for approval</h3>}
       <ul class="stack">
         {pending.map((r) => (
