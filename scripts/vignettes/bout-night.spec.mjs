@@ -25,7 +25,7 @@ const templateAvailable = [process.env.STATSBOOK_TEMPLATE, `${root}statsbook-bla
       return false;
     }
   });
-const out = fileURLToPath(new URL('../../web/test-results/walkthrough/', import.meta.url));
+const out = process.env.JAMLINE_WALKTHROUGH_DIR || fileURLToPath(new URL('../../web/test-results/walkthrough/', import.meta.url));
 
 test('bout night from setup to StatsBook', async ({ browser }) => {
   const wt = new Walkthrough(out);
@@ -39,9 +39,16 @@ test('bout night from setup to StatsBook', async ({ browser }) => {
   const phone = { width: 375, height: 812 };
   const wide = { width: 1920, height: 1080 };
 
-  // Bout Setup: the Head NSO creates an account, two teams, sponsors, and the bout.
-  const owner = await device(tablet, '/login');
+  // Landing: verify the public landing page, capture it, then follow Sign in to /login.
+  const owner = await device(tablet, '/');
   const hnso = owner.page;
+  const landingPhone = await device(phone, '/');
+  await expect(hnso.getByRole('heading', { name: 'JamLine' })).toBeVisible();
+  await expect(landingPhone.page.getByLabel('Bout code')).toBeVisible();
+  await wt.step('Landing page: bout code entry and Head NSO sign-in', { phone: landingPhone.page, tablet: hnso });
+  await landingPhone.context.close();
+  await hnso.getByRole('link', { name: 'Sign in' }).click();
+  await expect(hnso).toHaveURL(/\/login$/);
   await hnso.getByRole('button', { name: 'Create an account' }).click();
   await hnso.getByLabel('Email').fill(`hnso-${Date.now()}@example.test`);
   await hnso.getByLabel('Password').fill('correct horse battery');
@@ -164,11 +171,13 @@ test('bout night from setup to StatsBook', async ({ browser }) => {
   await expect(fans.arena.getByTestId('sponsor-full')).toBeVisible();
   await wt.step('Intermission: sponsor slides on the arena screen, none on the overlay', fans);
 
-  // The next period cannot start until the 30 s lineup since the last jam has passed, so keep tapping until it does.
+  // The next period cannot start until the 30 s lineup since the last jam has passed; only tap while Start jam is shown
+  // so a slow fan update after Start jam succeeds does not hang waiting for a button that has flipped to End jam.
   await expect(async () => {
-    await clock.getByRole('button', { name: 'Start jam' }).click();
+    const startBtn = clock.getByRole('button', { name: 'Start jam' });
+    if (await startBtn.isVisible()) await startBtn.click();
     await expect(fans.phone.getByText(/Period 2 · Jam 1 · Jam/)).toBeVisible({ timeout: 2_000 });
-  }).toPass({ timeout: 45_000, intervals: [2_000] });
+  }).toPass({ timeout: 45_000, intervals: [1_000] });
   await expect(fans.arena.getByTestId('sponsor-full')).toHaveCount(0);
   await clock.getByRole('button', { name: 'End jam' }).click();
   await clock.getByRole('button', { name: 'Official timeout' }).click();

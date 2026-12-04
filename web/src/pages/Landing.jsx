@@ -18,7 +18,7 @@ export function Landing() {
         <button class="primary" type="submit">Watch bout</button>
       </form>
       <p>
-        Head NSO? <a href="/login">Sign in</a> to set up teams and bouts.
+        Head NSO? <a href="/login">Sign in</a> to set up teams and bouts, or read the <a href="/docs/walkthrough/">bout-night walkthrough</a>.
       </p>
     </main>
   );

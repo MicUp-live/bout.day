@@ -26,7 +26,7 @@ addEventListener('click', (e) => {
   const a = e.target.closest?.('a[href]');
   if (!a || a.target || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
   const url = new URL(a.href);
-  if (url.origin !== window.location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/_local/')) return;
+  if (url.origin !== window.location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/_local/') || url.pathname.startsWith('/docs/')) return;
   e.preventDefault();
   navigate(url.pathname + url.search);
 });

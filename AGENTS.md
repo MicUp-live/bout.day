@@ -12,6 +12,7 @@ Go 1.26 (ARM64 Lambda) | Vite+Preact+Signals | Aurora DSQL (PG16 local) | AppSyn
 - No governing-body hardcoding; use ruleset config + bouts.sanctioning_body.
 - NSO routes (/nso/*): strictly ad-free.
 - Frontend: follow Chrome Modern Web Guidance (@scope, cqi, <dialog>, popover, native JS).
+- UI Walkthroughs: inspect committed screenshots in web/public/docs/walkthrough/ to review live UI; regenerate via mise run docs:walkthroughs after UI changes.
 
 ## Testing (Pets vs. Cattle)
 - TDD unit tests = cattle: write *_local_test.go / *.local.test.js locally; NEVER commit/push.

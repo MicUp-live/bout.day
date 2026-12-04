@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Regenerate committed help walkthrough HTML and UI screenshots in web/public/docs/walkthrough"
+#MISE depends=["db:migrate"]
+set -euo pipefail
+
+export JAMLINE_WALKTHROUGH_DIR="$PWD/web/public/docs/walkthrough"
+exec mise run web:vignettes

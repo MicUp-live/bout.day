@@ -152,6 +152,12 @@ resource "aws_cloudfront_function" "spa_rewrite" {
         };
       }
 
+      if (uri.startsWith('/docs/')) {
+        if (uri.endsWith('/')) {
+          request.uri = uri + 'index.html';
+        }
+        return request;
+      }
       if (uri.startsWith('/api/') || uri.startsWith('/sponsors/') || uri.startsWith('/assets/')) {
         return request;
       }
