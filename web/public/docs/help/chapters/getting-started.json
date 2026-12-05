@@ -1,0 +1,54 @@
+{
+  "slug": "getting-started",
+  "title": "Getting Started & Bout Setup",
+  "shortTitle": "Getting Started",
+  "summary": "Landing page bout-code entry, Head NSO sign-in, and setting up teams, colors, sponsors, and a bout.",
+  "steps": [
+    {
+      "n": 1,
+      "title": "Landing page: bout code entry and Head NSO sign-in",
+      "summary": "",
+      "shots": [
+        {
+          "name": "phone",
+          "relPath": "shots/getting-started/01-phone.png",
+          "route": "/"
+        },
+        {
+          "name": "tablet",
+          "relPath": "shots/getting-started/01-tablet.png",
+          "route": "/"
+        }
+      ]
+    },
+    {
+      "n": 2,
+      "title": "Head NSO sign-in & account creation",
+      "summary": "",
+      "shots": [
+        {
+          "name": "tablet",
+          "relPath": "shots/getting-started/02-tablet.png",
+          "route": "/login"
+        }
+      ]
+    },
+    {
+      "n": 3,
+      "title": "Dashboard with teams, sponsors, and newly created bout",
+      "summary": "",
+      "shots": [
+        {
+          "name": "dashboard",
+          "relPath": "shots/getting-started/03-dashboard.png",
+          "route": "/dashboard"
+        },
+        {
+          "name": "dashboard (scrolled)",
+          "relPath": "shots/getting-started/03-dashboard-scrolled.png",
+          "route": "/dashboard"
+        }
+      ]
+    }
+  ]
+}

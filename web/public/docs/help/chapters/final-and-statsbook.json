@@ -1,0 +1,67 @@
+{
+  "slug": "final-and-statsbook",
+  "title": "Intermission, Bout Final & StatsBook Export",
+  "shortTitle": "Final & StatsBook",
+  "summary": "Intermission sponsor takeover on Arena TV (ad-free on OBS), Period 2 to Final, HNSO finalize lock, and StatsBook .xlsx export.",
+  "steps": [
+    {
+      "n": 1,
+      "title": "Intermission: Derby Diner sponsor slide on Arena TV, unobstructed OBS overlay",
+      "summary": "",
+      "shots": [
+        {
+          "name": "arena",
+          "relPath": "shots/final-and-statsbook/01-arena.png",
+          "route": "/b/:code?mode=arena"
+        },
+        {
+          "name": "obs",
+          "relPath": "shots/final-and-statsbook/01-obs.png",
+          "route": "/b/:code?mode=overlay&sponsors=1&lower-third="
+        },
+        {
+          "name": "phone",
+          "relPath": "shots/final-and-statsbook/01-phone.png",
+          "route": "/b/:code"
+        },
+        {
+          "name": "tablet",
+          "relPath": "shots/final-and-statsbook/01-tablet.png",
+          "route": "/b/:code"
+        }
+      ]
+    },
+    {
+      "n": 2,
+      "title": "Bout finalized & StatsBook export ready",
+      "summary": "",
+      "shots": [
+        {
+          "name": "hnso",
+          "relPath": "shots/final-and-statsbook/02-hnso.png",
+          "route": "/b/:code/nso/hnso"
+        },
+        {
+          "name": "arena",
+          "relPath": "shots/final-and-statsbook/02-arena.png",
+          "route": "/b/:code?mode=arena"
+        },
+        {
+          "name": "obs",
+          "relPath": "shots/final-and-statsbook/02-obs.png",
+          "route": "/b/:code?mode=overlay&sponsors=1&lower-third="
+        },
+        {
+          "name": "phone",
+          "relPath": "shots/final-and-statsbook/02-phone.png",
+          "route": "/b/:code"
+        },
+        {
+          "name": "tablet",
+          "relPath": "shots/final-and-statsbook/02-tablet.png",
+          "route": "/b/:code"
+        }
+      ]
+    }
+  ]
+}

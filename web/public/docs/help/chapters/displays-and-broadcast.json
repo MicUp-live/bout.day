@@ -1,0 +1,76 @@
+{
+  "slug": "displays-and-broadcast",
+  "title": "Arena, Projector, LED, Fan & OBS Displays",
+  "shortTitle": "Displays & Broadcast",
+  "summary": "Every spectator and venue display mode during a live jam: Fan Phone (+ Penalties modal), Fan Tablet, Arena TV, White Projector, Low-res LED, and OBS overlays.",
+  "steps": [
+    {
+      "n": 1,
+      "title": "Arena TV (1080p), Gym Projector (light mode), and Low-res LED (640x360)",
+      "summary": "",
+      "shots": [
+        {
+          "name": "arena",
+          "relPath": "shots/displays-and-broadcast/01-arena.png",
+          "route": "/b/:code?mode=arena"
+        },
+        {
+          "name": "projector",
+          "relPath": "shots/displays-and-broadcast/01-projector.png",
+          "route": "/b/:code?mode=projector"
+        },
+        {
+          "name": "led",
+          "relPath": "shots/displays-and-broadcast/01-led.png",
+          "route": "/b/:code?mode=led"
+        }
+      ]
+    },
+    {
+      "n": 2,
+      "title": "OBS Broadcast Overlays: Lower-Third & Stacked Corner Bug",
+      "summary": "",
+      "shots": [
+        {
+          "name": "obs",
+          "relPath": "shots/displays-and-broadcast/02-obs.png",
+          "route": "/b/:code?mode=overlay&sponsors=1&lower-third="
+        },
+        {
+          "name": "obs-corner",
+          "relPath": "shots/displays-and-broadcast/02-obs-corner.png",
+          "route": "/b/:code?mode=overlay&sponsors=1&corner-bug="
+        }
+      ]
+    },
+    {
+      "n": 3,
+      "title": "Fan Phone & Tablet live scoreboard (zero-scroll)",
+      "summary": "",
+      "shots": [
+        {
+          "name": "phone",
+          "relPath": "shots/displays-and-broadcast/03-phone.png",
+          "route": "/b/:code"
+        },
+        {
+          "name": "tablet",
+          "relPath": "shots/displays-and-broadcast/03-tablet.png",
+          "route": "/b/:code"
+        }
+      ]
+    },
+    {
+      "n": 4,
+      "title": "Fan Phone optional Penalties & Jam modal",
+      "summary": "",
+      "shots": [
+        {
+          "name": "phone-penalties-modal",
+          "relPath": "shots/displays-and-broadcast/04-phone-penalties-modal.png",
+          "route": "/b/:code"
+        }
+      ]
+    }
+  ]
+}

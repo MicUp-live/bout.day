@@ -1,0 +1,76 @@
+{
+  "slug": "crew-onboarding",
+  "title": "Crew Onboarding & Station Locks",
+  "shortTitle": "Crew Onboarding",
+  "summary": "Zero-scroll Head NSO Hub on tablet and phone, volunteer PIN join, and 1-tap station approvals.",
+  "steps": [
+    {
+      "n": 1,
+      "title": "Head NSO Hub ready with bout PIN and display launchers",
+      "summary": "",
+      "shots": [
+        {
+          "name": "hnso-tablet",
+          "relPath": "shots/crew-onboarding/01-hnso-tablet.png",
+          "route": "/b/:code/nso/hnso"
+        }
+      ]
+    },
+    {
+      "n": 2,
+      "title": "Head NSO Crew Join QR modal for 1-scan volunteer onboarding",
+      "summary": "",
+      "shots": [
+        {
+          "name": "hnso-qr-modal",
+          "relPath": "shots/crew-onboarding/02-hnso-qr-modal.png",
+          "route": "/b/:code/nso/hnso"
+        }
+      ]
+    },
+    {
+      "n": 3,
+      "title": "Volunteer NSO Join screen with categorized station picker",
+      "summary": "",
+      "shots": [
+        {
+          "name": "nso-join-phone",
+          "relPath": "shots/crew-onboarding/03-nso-join-phone.png",
+          "route": "/b/:code/nso/join?role=sk&pin=:pin"
+        }
+      ]
+    },
+    {
+      "n": 4,
+      "title": "Four officials hold named stations on tablet and phone HNSO hubs",
+      "summary": "",
+      "shots": [
+        {
+          "name": "hnso-tablet",
+          "relPath": "shots/crew-onboarding/04-hnso-tablet.png",
+          "route": "/b/:code/nso/hnso"
+        },
+        {
+          "name": "hnso-phone",
+          "relPath": "shots/crew-onboarding/04-hnso-phone.png",
+          "route": "/b/:code/nso/hnso"
+        },
+        {
+          "name": "hnso-phone (scrolled)",
+          "relPath": "shots/crew-onboarding/04-hnso-phone-scrolled.png",
+          "route": "/b/:code/nso/hnso"
+        },
+        {
+          "name": "sbo",
+          "relPath": "shots/crew-onboarding/04-sbo.png",
+          "route": "/b/:code/nso/sbo"
+        },
+        {
+          "name": "sk1",
+          "relPath": "shots/crew-onboarding/04-sk1.png",
+          "route": "/b/:code/nso/sk1"
+        }
+      ]
+    }
+  ]
+}

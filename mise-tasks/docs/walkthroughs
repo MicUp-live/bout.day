@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-#MISE description="Regenerate committed Help Center and UI screenshots in web/public/docs/help"
+#MISE description="Regenerate committed multi-story Help Center and UI screenshots in web/public/docs/help"
 #MISE depends=["db:migrate"]
 set -euo pipefail
 
 export JAMLINE_WALKTHROUGH_DIR="$PWD/web/public/docs/help"
+rm -rf "$JAMLINE_WALKTHROUGH_DIR/chapters" "$JAMLINE_WALKTHROUGH_DIR/shots"
 exec mise run web:vignettes

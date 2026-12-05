@@ -65,7 +65,7 @@ export function Sbo({ ctx }) {
         <button type="button" onClick={() => send('start_official_review', { team: 'home' })}>Home review</button>
         <button type="button" onClick={() => send('start_official_review', { team: 'away' })}>Away review</button>
         <button type="button" onClick={() => send('clock_undo')} aria-keyshortcuts="Z">Undo</button>
-        {s.phase === 'between_periods' && s.in_overtime === false && <button type="button" onClick={() => send('start_overtime')}>Overtime</button>}
+        {s.phase === 'regulation_ended' && s.in_overtime === false && (s.score?.home ?? 0) === (s.score?.away ?? 0) && <button type="button" onClick={() => send('start_overtime')}>Overtime</button>}
         {inTimeout && s.timeout_kind === 'official_review' && (
           <>
             <button type="button" onClick={() => send('set_official_review_retained', { team: s.timeout_team, value: true })}>Review retained</button>

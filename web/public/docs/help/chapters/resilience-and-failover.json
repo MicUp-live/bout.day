@@ -1,0 +1,59 @@
+{
+  "slug": "resilience-and-failover",
+  "title": "Offline Outbox & Master Clock Failover",
+  "shortTitle": "Offline & Failover",
+  "summary": "Scorekeeper taps queued locally during a Wi-Fi drop and flushed on reconnect, plus zero-downtime SBO Master Clock transfer.",
+  "steps": [
+    {
+      "n": 1,
+      "title": "Scorekeeper offline: taps buffered in IndexedDB outbox",
+      "summary": "",
+      "shots": [
+        {
+          "name": "sk1-offline",
+          "relPath": "shots/resilience-and-failover/01-sk1-offline.png",
+          "route": "/b/:code/nso/sk1"
+        }
+      ]
+    },
+    {
+      "n": 2,
+      "title": "Scorekeeper back online: queued taps flush to live scoreboards",
+      "summary": "",
+      "shots": [
+        {
+          "name": "phone",
+          "relPath": "shots/resilience-and-failover/02-phone.png",
+          "route": "/b/:code"
+        },
+        {
+          "name": "sk1",
+          "relPath": "shots/resilience-and-failover/02-sk1.png",
+          "route": "/b/:code/nso/sk1"
+        }
+      ]
+    },
+    {
+      "n": 3,
+      "title": "Master Clock transferred to spare tablet; old SBO automatically demoted to Standby",
+      "summary": "",
+      "shots": [
+        {
+          "name": "old-sbo-standby",
+          "relPath": "shots/resilience-and-failover/03-old-sbo-standby.png",
+          "route": "/b/:code/nso/sbo"
+        },
+        {
+          "name": "spare-sbo-active",
+          "relPath": "shots/resilience-and-failover/03-spare-sbo-active.png",
+          "route": "/b/:code/nso/sbo"
+        },
+        {
+          "name": "phone",
+          "relPath": "shots/resilience-and-failover/03-phone.png",
+          "route": "/b/:code"
+        }
+      ]
+    }
+  ]
+}

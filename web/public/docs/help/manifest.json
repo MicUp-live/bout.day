@@ -16,6 +16,16 @@
       "steps": 9
     },
     {
+      "slug": "scoring-and-timeouts",
+      "title": "Star Pass, Solo Scorekeeper & Timeouts",
+      "steps": 4
+    },
+    {
+      "slug": "hnso-takeover-and-penalties",
+      "title": "HNSO Takeover, Penalty Editing & Foul-Out",
+      "steps": 5
+    },
+    {
       "slug": "displays-and-broadcast",
       "title": "Arena, Projector, LED, Fan & OBS Displays",
       "steps": 4

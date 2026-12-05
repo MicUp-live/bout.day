@@ -1,0 +1,86 @@
+{
+  "slug": "scoring-and-timeouts",
+  "title": "Star Pass, Solo Scorekeeper & Timeouts",
+  "shortTitle": "Star Pass & Timeouts",
+  "summary": "Solo scorekeeper scoring both teams live, recording a Star Pass and Lost Lead, Team Timeouts, retained Official Reviews, and SBO Undo.",
+  "steps": [
+    {
+      "n": 1,
+      "title": "Solo Scorekeeper scores both teams with Star Pass (Home 7) and Lost Lead (Away 2)",
+      "summary": "",
+      "shots": [
+        {
+          "name": "sk-both-live",
+          "relPath": "shots/scoring-and-timeouts/01-sk-both-live.png",
+          "route": "/b/:code/nso/sk"
+        },
+        {
+          "name": "arena",
+          "relPath": "shots/scoring-and-timeouts/01-arena.png",
+          "route": "/b/:code?mode=arena"
+        },
+        {
+          "name": "phone",
+          "relPath": "shots/scoring-and-timeouts/01-phone.png",
+          "route": "/b/:code"
+        }
+      ]
+    },
+    {
+      "n": 2,
+      "title": "SBO Undo reverses an accidental jam call-off",
+      "summary": "",
+      "shots": [
+        {
+          "name": "sbo",
+          "relPath": "shots/scoring-and-timeouts/02-sbo.png",
+          "route": "/b/:code/nso/sbo"
+        },
+        {
+          "name": "arena",
+          "relPath": "shots/scoring-and-timeouts/02-arena.png",
+          "route": "/b/:code?mode=arena"
+        }
+      ]
+    },
+    {
+      "n": 3,
+      "title": "Home Team Timeout drops Home timeout pips from 3 to 2 across displays",
+      "summary": "",
+      "shots": [
+        {
+          "name": "sbo",
+          "relPath": "shots/scoring-and-timeouts/03-sbo.png",
+          "route": "/b/:code/nso/sbo"
+        },
+        {
+          "name": "arena",
+          "relPath": "shots/scoring-and-timeouts/03-arena.png",
+          "route": "/b/:code?mode=arena"
+        },
+        {
+          "name": "phone",
+          "relPath": "shots/scoring-and-timeouts/03-phone.png",
+          "route": "/b/:code"
+        }
+      ]
+    },
+    {
+      "n": 4,
+      "title": "Away Official Review retained: OR pip restored to 1",
+      "summary": "",
+      "shots": [
+        {
+          "name": "sbo",
+          "relPath": "shots/scoring-and-timeouts/04-sbo.png",
+          "route": "/b/:code/nso/sbo"
+        },
+        {
+          "name": "arena",
+          "relPath": "shots/scoring-and-timeouts/04-arena.png",
+          "route": "/b/:code?mode=arena"
+        }
+      ]
+    }
+  ]
+}

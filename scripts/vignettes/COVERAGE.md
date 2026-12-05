@@ -1,15 +1,9 @@
 # JamLine Playwright Vignette & Help Center Coverage Matrix
 
-Every route, officiating role, alternate view, display mode, and modal is exercised by `scripts/vignettes/bout-night.spec.mjs` and published to `web/public/docs/help/` via `mise run docs:walkthroughs`.
+Every route, officiating role, alternate view, display mode, and real bout-night edge case is exercised across three focused Playwright specs and merged into `web/public/docs/help/` via `mise run docs:walkthroughs` (and against live prod via `mise run web:smoke-live`).
 
-| Area | Route / Mode / Role | Chapter | Automated QA Checks |
-|---|---|---|---|
-| **Landing & Auth** | `/`, `/login`, `/dashboard` | `getting-started` | Overflow, broken images, `pageerror`, `console.error` |
-| **Crew Onboarding** | `/b/:code/nso/hnso` (tablet + phone), `/b/:code/nso/join` | `crew-onboarding` | PIN join, role `<optgroup>`, approve/revoke |
-| **Clocks & Timing** | `sbo`, `jt` | `officiating-consoles` | Start/End jam, timeouts, read-only Jam Timer |
-| **Scorekeepers** | `sk1` (Home), `sk2` (Away), `sk` (Both Teams tablet + phone) | `officiating-consoles` | Lead, trips, 0–4 numpad, dual-team quick-score |
-| **Penalty Trackers** | `pt` (By Team / By Number / By Penalty), `pt1` (Home), `pt2` (Away) | `officiating-consoles` | Zero-scroll 3-tab ref-call-order entry |
-| **Penalty Box** | `pbt` (Home/Away side-by-side boxes) | `officiating-consoles` | Seat skater, live timer, Release |
-| **Head NSO Hub** | Safe Read-Only Peek, Take Control switch, All Penalties audit/edit | `officiating-consoles` | Lockout toggle, penalty edit/delete |
-| **Venue & Fan Displays** | Fan Phone (+ Penalties modal), Fan Tablet, Arena TV, Projector (light), LED, OBS Lower-Third, OBS Corner-Bug | `displays-and-broadcast` | All 7 display modes + ad-free NSO assertion |
-| **Failover & Final** | Offline outbox flush, SBO Master Clock transfer, Intermission takeover, Finalize, StatsBook `.xlsx` | `resilience-and-failover`, `final-and-statsbook` | IndexedDB queue, lease fencing, PK zip header |
+| Spec File | Help Center Chapters | Verified Workflows |
+|---|---|---|
+| `bout-night.spec.mjs` | `getting-started`, `crew-onboarding`, `officiating-consoles`, `displays-and-broadcast`, `resilience-and-failover`, `final-and-statsbook` | Landing, `/manifest.webmanifest`, Sign-Up, Dashboard, HNSO Hub + Crew QR modal, NSO Join `<optgroup>`, all alternate roles (`sbo`, `sk`, `sk1`, `sk2`, `pt`, `pt1`, `plt1`, `pbt`, `jt`), all 7 display modes (Arena TV, white Projector, LED, OBS Lower-Third & Corner-Bug, Fan Phone + Penalties modal), offline outbox flush, SBO Master Clock transfer, Intermission sponsor takeover, Finalize, StatsBook `.xlsx` download |
+| `scoring-and-timeouts.spec.mjs` | `scoring-and-timeouts` | Solo Both-Teams Scorekeeper (`sk`) scoring both Home & Away live, **Star Pass** & **Lost Lead**, **SBO Undo** after accidental jam end, **Team Timeout** (`TO 3 → 2`), **Official Review** retained (`OR 1`) |
+| `hnso-takeover-and-penalties.spec.mjs` | `hnso-takeover-and-penalties` | HNSO Read-Only Peek → **Take control** lockout (volunteer SBO drops to Standby), multi-seat `pt1` + `pt2` recording **7-penalty Foul-Out** (skater disabled on `plt1`), `pbt` `+1 pen` / `Stand` / `Release`, HNSO **All Penalties Edit** (`#7 B → #12 X`) reflected live in Fan Penalties modal |

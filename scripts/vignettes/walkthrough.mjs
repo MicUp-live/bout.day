@@ -1,8 +1,18 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sanitizeDisplayUrl, writeHelpCenter } from './lib/help-center.mjs';
 
+const CHAPTER_ORDER = [
+  'getting-started',
+  'crew-onboarding',
+  'officiating-consoles',
+  'scoring-and-timeouts',
+  'hnso-takeover-and-penalties',
+  'displays-and-broadcast',
+  'resilience-and-failover',
+  'final-and-statsbook',
+];
 
 let hasCwebp;
 function maybeWebp(pngPath, relPng) {
@@ -42,7 +52,7 @@ async function settleAnimations(page) {
   }
 }
 
-// Walkthrough collects screenshots across named chapters, runs MicUp-style QA checks on every beat, and publishes the Help Center.
+// Walkthrough collects screenshots across named chapters, runs QA checks on every beat, and merges all specs into one Help Center.
 export class Walkthrough {
   constructor(dir) {
     this.dir = dir;
@@ -50,19 +60,16 @@ export class Walkthrough {
     this.current = null;
     this.findings = [];
     this.watchedPages = new WeakSet();
-    mkdirSync(dir, { recursive: true });
-    for (const f of readdirSync(dir)) {
-      if (f.endsWith('.png') || f.endsWith('.html') || f.endsWith('.css') || f.endsWith('.js') || f === 'manifest.json' || f === 'shots') {
-        rmSync(join(dir, f), { recursive: true, force: true });
-      }
-    }
     mkdirSync(join(dir, 'shots'), { recursive: true });
+    mkdirSync(join(dir, 'chapters'), { recursive: true });
   }
 
   chapter(slug, { title, shortTitle, summary }) {
     this.current = { slug, title, shortTitle: shortTitle ?? title, summary: summary ?? '', steps: [] };
     this.chapters.push(this.current);
-    mkdirSync(join(this.dir, 'shots', slug), { recursive: true });
+    const shotDir = join(this.dir, 'shots', slug);
+    rmSync(shotDir, { recursive: true, force: true });
+    mkdirSync(shotDir, { recursive: true });
   }
 
   watch(page, label) {
@@ -140,6 +147,18 @@ export class Walkthrough {
   }
 
   write() {
-    writeHelpCenter(this.dir, this.chapters, this.findings);
+    const chapDir = join(this.dir, 'chapters');
+    for (const c of this.chapters) {
+      writeFileSync(join(chapDir, `${c.slug}.json`), JSON.stringify(c, null, 2));
+    }
+    const merged = readdirSync(chapDir)
+      .filter((f) => f.endsWith('.json'))
+      .map((f) => JSON.parse(readFileSync(join(chapDir, f), 'utf8')))
+      .sort((a, b) => {
+        const ia = CHAPTER_ORDER.indexOf(a.slug);
+        const ib = CHAPTER_ORDER.indexOf(b.slug);
+        return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib) || a.slug.localeCompare(b.slug);
+      });
+    writeHelpCenter(this.dir, merged, this.findings);
   }
 }
