@@ -17,16 +17,19 @@ test('clock undo on early start, timeout guard, call-off, clear star pass, and o
   const arena = (await device(VIEWPORTS.wide, `/b/${code}?mode=arena`)).page;
   const fan = (await device(VIEWPORTS.phone, `/b/${code}`)).page;
   const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const jt = await claim(VIEWPORTS.phone, 'jt', 'Drew');
   const sk = await claim(VIEWPORTS.tablet, 'sk', 'Casey');
 
-  // 1. Accidental early Start Jam -> Undo -> Start Jam cleanly stays on Period 1 Jam 1 (CRG #913/#988 guard)
-  await sbo.page.getByRole('button', { name: 'Start jam' }).click();
+  // 1. Active eJT starts Jam 1 from infield -> Undo -> eJT restarts Jam 1 cleanly (CRG #913/#988 guard)
+  await jt.page.getByRole('button', { name: 'Start jam' }).click();
   await expect(arena.getByText(/Period 1 · Jam 1 · Jam/)).toBeVisible();
-  await sbo.page.getByRole('button', { name: 'Undo' }).click();
+  await jt.page.getByRole('button', { name: 'Undo' }).click();
   await expect(arena.locator('.phase-line')).toContainText('Pre-game');
-  await sbo.page.getByRole('button', { name: 'Start jam' }).click();
+  await jt.page.getByRole('button', { name: 'Start jam' }).click();
   await expect(arena.getByText(/Period 1 · Jam 1 · Jam/)).toBeVisible();
-  await wt.step('SBO Undo reverses an accidental early Jam Start and restarts Jam 1 cleanly', { sbo: sbo.page, arena });
+  await wt.step('Active eJT starts Jam 1 from infield, reverses an accidental early start with Undo, and restarts cleanly', {
+    'jt-active-phone': jt.page, sbo: sbo.page, arena,
+  });
 
   // 2. Solo Scorekeeper: Lead + 4 pts, accidental Star Pass -> Clear Star Pass -> Remove Trip, Away ties 4-4, Lead Call-Off
   const homeCard = sk.page.locator('.scorer-card.home');

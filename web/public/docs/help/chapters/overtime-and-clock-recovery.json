@@ -6,9 +6,14 @@
   "steps": [
     {
       "n": 1,
-      "title": "SBO Undo reverses an accidental early Jam Start and restarts Jam 1 cleanly",
+      "title": "Active eJT starts Jam 1 from infield, reverses an accidental early start with Undo, and restarts cleanly",
       "summary": "",
       "shots": [
+        {
+          "name": "jt-active-phone",
+          "relPath": "shots/overtime-and-clock-recovery/01-jt-active-phone.png",
+          "route": "/b/:code/nso/jt"
+        },
         {
           "name": "sbo",
           "relPath": "shots/overtime-and-clock-recovery/01-sbo.png",

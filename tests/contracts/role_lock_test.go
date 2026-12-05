@@ -65,7 +65,7 @@ func TestRoleRequestsNeedTheJoinPINAndPendingClaimsAreCapped(t *testing.T) {
 	if r := c.post(path, service.RoleRequest{Role: "sbo", DeviceID: "d", OfficialName: "Eve", JoinPIN: "000000x"}); r.status != http.StatusForbidden {
 		t.Fatalf("wrong PIN must be 403, got %d", r.status)
 	}
-	for _, role := range []string{"hnso", "jt", "admin"} {
+	for _, role := range []string{"hnso", "admin"} {
 		if r := c.post(path, service.RoleRequest{Role: role, DeviceID: "d", OfficialName: "Eve", JoinPIN: bout.JoinPIN}); r.status != http.StatusBadRequest {
 			t.Fatalf("role %s has no claimable station; got %d", role, r.status)
 		}

@@ -8,6 +8,7 @@ import { applyOptimistic } from '../../state/optimisticReducer.js';
 import { Scoreboard } from '../../components/Scoreboard.jsx';
 import { useWakeLock } from '../../components/wakeLock.js';
 import { Sbo } from './Sbo.jsx';
+import { Jt, JtCue } from './Jt.jsx';
 import { Sk } from './Sk.jsx';
 import { Plt } from './Plt.jsx';
 import { Pt } from './Pt.jsx';
@@ -104,7 +105,7 @@ export function useStation(code, role, tokenOverride) {
   return ctx;
 }
 
-export const panels = { sbo: Sbo, sk: Sk, sk1: Sk, sk2: Sk, plt1: Plt, plt2: Plt, pt: Pt, pt1: Pt, pt2: Pt, pbt: Pbt };
+export const panels = { sbo: Sbo, jt: Jt, sk: Sk, sk1: Sk, sk2: Sk, plt1: Plt, plt2: Plt, pt: Pt, pt1: Pt, pt2: Pt, pbt: Pbt };
 
 export function StationFrame({ ctx, role, children }) {
   const { status, notice, store, nso, pending } = ctx;
@@ -139,18 +140,21 @@ export function StationFrame({ ctx, role, children }) {
 export function Station({ code, role }) {
   const ctx = useStation(code, role);
   const Panel = panels[role];
-  // The Jam Timer never holds a lease: clocks are the SBO's, so the JT console is the live read-only board.
-  if (role === 'jt') {
-    return (
-      <main class="page nso" data-role="jt">
-        <h1>{roleNames.jt}</h1>
-        <p class="muted">Read-only: the Scoreboard Operator runs the clocks; call jam starts and ends to them.</p>
-        {ctx.store.snapshot.value && <Scoreboard state={ctx.store.state} teams={ctx.store.snapshot.value.teams} />}
-      </main>
-    );
-  }
   if (!Panel) return <main class="page"><h1>Unknown station</h1><a href={`/b/${code}/nso/join`}>Pick a station</a></main>;
   if (ctx.status.value === 'unclaimed') {
+    if (role === 'jt') {
+      return (
+        <main class="page nso" data-role="jt">
+          <h1>{roleNames.jt}</h1>
+          <p class="muted">
+            Read-only infield clock (synced with SBO).{' '}
+            <a href={`/b/${code}/nso/join?role=jt`}>Request active eJT</a> to tap Start/End jam from the track.
+          </p>
+          <JtCue state={ctx.store.state} />
+          {ctx.store.snapshot.value && <Scoreboard state={ctx.store.state} teams={ctx.store.snapshot.value.teams} />}
+        </main>
+      );
+    }
     return (
       <main class="page nso" data-role={role}>
         <h1>{roleNames[role]}</h1>

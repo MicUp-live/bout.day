@@ -161,6 +161,16 @@ var permissions = map[string]permission{
 }
 
 // Team-bound roles are pinned to one side so two scorekeepers or trackers can never write each other's sheet.
+// jtCommands are the infield jam-flow controls an active electronic Jam Timer (eJT) may issue when claimed.
+var jtCommands = map[string]bool{
+	"start_jam":              true,
+	"end_jam":                true,
+	"commit_clock_expiry":    true,
+	"start_official_timeout": true,
+	"end_timeout":            true,
+	"clock_undo":             true,
+}
+
 var pinnedTeam = map[string]string{RoleSK1: "home", RoleSK2: "away", RolePLT1: "home", RolePLT2: "away", RolePT1: "home", RolePT2: "away"}
 
 // leaseRole is the station row a command in domain d for team fences on.
@@ -265,6 +275,9 @@ func authorize(role string, cmd *Command) (permission, string, error) {
 	}
 	if role == RolePT && p.domain == domainPenalty {
 		lease = RolePT
+	}
+	if role == RoleJT && jtCommands[cmd.Type] {
+		lease = RoleJT
 	}
 	if role != RoleHNSO && (lease == "" || lease != role) {
 		return permission{}, "", ErrRoleNotPermitted
