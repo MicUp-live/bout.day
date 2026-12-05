@@ -60,7 +60,9 @@ export function createOutbox(boutId, { token, onResult, onDrop, onDemote, onResy
             method: 'POST', body: next.cmd, token: token(), headers: { 'Idempotency-Key': next.key },
           });
           await remove(next.seq);
-          onResult?.(data);
+          const rest = await pending(boutId);
+          count.value = rest.length;
+          onResult?.(data, rest.length > 0);
         } catch (err) {
           if (!(err instanceof ApiError)) {
             // Network failure: keep the queue and retry; order is preserved because nothing behind it is sent.

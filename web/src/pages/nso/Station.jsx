@@ -65,8 +65,8 @@ export function useStation(code, role, tokenOverride) {
       status.value = 'ready';
       outbox = createOutbox(pub.bout_id, {
         token: () => token,
-        onResult: (res) => {
-          ingest(store, res);
+        onResult: (res, hasMore) => {
+          if (!hasMore) ingest(store, res);
           if (res.penalty_id || res.box_trip_id) hydrate().catch(() => {});
         },
         onDrop: (cmd, err) => {
@@ -89,7 +89,7 @@ export function useStation(code, role, tokenOverride) {
         return outbox.enqueue(full).finally(() => (pending.value = outbox.count.value));
       };
       outbox.flush();
-      stop = connectBout({ boutId: pub.bout_id, code, realtime: pub.realtime, token, store });
+      stop = connectBout({ boutId: pub.bout_id, code, realtime: pub.realtime, token, store, isBusy: () => outbox.count.value > 0 });
     })().catch((err) => {
       status.value = 'error';
       notice.value = err.message;

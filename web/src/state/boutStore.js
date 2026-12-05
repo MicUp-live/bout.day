@@ -38,7 +38,7 @@ export function ingest(store, delta) {
 
 // connectBout keeps a store current: AppSync when the deployment has it, polling otherwise (local mode). After any
 // reconnect, spectators re-read the CDN-cached public snapshot and NSO consoles replay events after their last timestamp.
-export function connectBout({ boutId, code, realtime, token, store }) {
+export function connectBout({ boutId, code, realtime, token, store, isBusy }) {
   const catchUp = async () => {
     try {
       if (token) {
@@ -63,7 +63,7 @@ export function connectBout({ boutId, code, realtime, token, store }) {
     realtime,
     channel: `/public/${boutId.replaceAll('_', '-')}`,
     token,
-    onEvent: (delta) => ingest(store, delta),
+    onEvent: (delta) => { if (!isBusy?.()) ingest(store, delta); },
     onState: (s) => {
       store.connection.value = s === 'resync' ? 'live' : s;
       if (s === 'resync') catchUp();
