@@ -14,7 +14,7 @@ export function sanitizeDisplayUrl(rawUrl) {
   if (!rawUrl || rawUrl === 'about:blank') return '/';
   let parsed;
   try {
-    parsed = new URL(rawUrl, 'https://jamline.micup.live');
+    parsed = new URL(rawUrl, 'https://bout.day');
   } catch {
     return '/';
   }
@@ -32,7 +32,7 @@ export const REFERENCE_GUIDES = [
     category: 'Reference Guides',
     summary: 'Get from zero to a live arena scoreboard and connected NSO crew in under 5 minutes.',
     body: `
-      <p>JamLine runs entirely in modern browsers—no local server installs or LAN IP configuration required.</p>
+      <p>bout.day runs entirely in modern browsers—no local server installs or LAN IP configuration required.</p>
       <ol class="guide-list">
         <li><strong>Sign in as Head NSO:</strong> Go to <code>/login</code>, create an account or sign in, and open your Dashboard.</li>
         <li><strong>Create Teams &amp; Sponsors:</strong> Add Home and Away teams with distinct hex colors and skater rosters (<code>number name</code> per line). Optionally upload PNG/WebP/JPEG sponsor banners or intermission slides.</li>
@@ -46,9 +46,9 @@ export const REFERENCE_GUIDES = [
     slug: 'nso-roles',
     title: 'NSO Roles & Alternate Views',
     category: 'Reference Guides',
-    summary: 'How JamLine maps official flat-track NSO positions, split vs. solo consoles, and HNSO safe peek.',
+    summary: 'How bout.day maps official flat-track NSO positions, split vs. solo consoles, and HNSO safe peek.',
     body: `
-      <p>JamLine supports both full-crew staffing and small-league solo operators, organized into the three official flat-track officiating categories:</p>
+      <p>bout.day supports both full-crew staffing and small-league solo operators, organized into the three official flat-track officiating categories:</p>
       <h3>Score &amp; Clocks</h3>
       <ul class="guide-list">
         <li><strong>Scoreboard Operator (<code>sbo</code>):</strong> Holds the Master Clock lease—runs Start/End Jam (<code>Space</code>), Timeouts (<code>T</code>), Official Reviews, Undo (<code>Z</code>), and Period Clock edits (<code>↑/↓</code> while stopped).</li>
@@ -88,7 +88,7 @@ export const REFERENCE_GUIDES = [
     slug: 'failover-and-statsbook',
     title: 'Offline Failover & StatsBook Export',
     category: 'Reference Guides',
-    summary: 'How JamLine handles Wi-Fi hiccups, dead SBO batteries, and post-bout StatsBook .xlsx export.',
+    summary: 'How bout.day handles Wi-Fi hiccups, dead SBO batteries, and post-bout StatsBook .xlsx export.',
     body: `
       <ul class="guide-list">
         <li><strong>Brief Wi-Fi Drops:</strong> Every NSO console buffers taps in an IndexedDB FIFO outbox with idempotency keys and displays a <code>N queued</code> badge until connectivity returns, then flushes automatically in order.</li>
@@ -237,14 +237,14 @@ function renderShell({ activeSlug, title, chapters, content }) {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>${escapeHtml(title)} — JamLine Help</title>
+  <title>${escapeHtml(title)} — bout.day Help</title>
   <link rel="stylesheet" href="walkthrough.css" />
 </head>
 <body>
   <div class="layout">
     <aside class="sidebar">
-      <a class="brand" href="index.html"><strong>JamLine Help</strong></a>
-      <a class="nav-link" href="/">← Back to JamLine App</a>
+      <a class="brand" href="index.html"><strong>bout.day Help</strong></a>
+      <a class="nav-link" href="/">← Back to bout.day</a>
       <nav class="nav-group" aria-label="Reference Guides">
         <span class="nav-label">Reference Guides</span>
         <a class="nav-link ${activeSlug === 'index' ? 'active' : ''}" href="index.html">Help Center Hub</a>
@@ -340,7 +340,7 @@ export function writeHelpCenter(outDir, chapters, findings) {
 
   const hubContent = `
     <header class="page-head">
-      <h1>JamLine Help Center</h1>
+      <h1>bout.day Help Center</h1>
       <p>Live roller derby scoreboards, NSO consoles, and venue displays—verified automatically from real multi-device browser walkthroughs.</p>
     </header>
     <section class="stack">

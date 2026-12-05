@@ -1,6 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="16" fill="#0a0d14"/>
-  <rect x="8" y="14" width="48" height="36" rx="18" fill="none" stroke="#22d3ee" stroke-width="6"/>
-  <path d="M32 14v36" stroke="#f43f5e" stroke-width="5"/>
-  <circle cx="44" cy="32" r="4.5" fill="#22d3ee"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="bout.day logo — WFTDA regulation flat-track roller derby track">
+  <!-- Background -->
+  <rect width="512" height="512" rx="64" fill="#0b0b10"/>
+
+  <!-- WFTDA Regulation Track (1 unit = 0.25 ft; 88 ft x 55 ft outer, 60 ft x 25 ft inner, 13 ft Turn 1/3, 15 ft Turn 2/4) -->
+  <g transform="translate(256, 200) rotate(-35)">
+    <!-- Subtle track lane surface -->
+    <path d="M -76.05 -101.83 L 63.95 -109.83 A 106.00 106.00 0 0 1 76.05 101.83 L -63.95 109.83 A 106.00 106.00 0 0 1 -76.05 -101.83 Z" fill="#14141f"/>
+
+    <!-- Infield (Coral Red) -->
+    <path d="M -70.00 -50.00 L 70.00 -50.00 A 50.00 50.00 0 0 1 70.00 50.00 L -70.00 50.00 A 50.00 50.00 0 0 1 -70.00 -50.00 Z" fill="#ff4d4d"/>
+
+    <!-- 5-Point Jammer Star Cutout -->
+    <polygon points="0.00,-34.00 8.23,-11.33 32.34,-10.51 13.31,4.33 19.98,27.51 0.00,14.00 -19.98,27.51 -13.31,4.33 -32.34,-10.51 -8.23,-11.33" fill="#0b0b10"/>
+
+    <!-- Pivot Line (x = +17.5 ft) & Jammer Line (x = -12.5 ft), contained cleanly inside the track lane -->
+    <line x1="70.00" y1="50.00" x2="70.00" y2="100.00" stroke="#ffb800" stroke-width="8" stroke-linecap="butt"/>
+    <line x1="-50.00" y1="50.00" x2="-50.00" y2="106.50" stroke="#f8fafc" stroke-width="6" stroke-linecap="butt" opacity="0.9"/>
+
+    <!-- Outer Track Boundary: White (Turn 3/4 + Top Straightaway) & Amber-Gold (Turn 1/2 + Bottom Straightaway) -->
+    <path d="M -63.95 109.83 A 106.00 106.00 0 0 1 -76.05 -101.83 L 63.95 -109.83" fill="none" stroke="#f8fafc" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 63.95 -109.83 A 106.00 106.00 0 0 1 76.05 101.83 L -63.95 109.83" fill="none" stroke="#ffb800" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Wordmark -->
+  <text x="256" y="424" text-anchor="middle" font-family="'Plus Jakarta Sans', 'Inter', 'Syne', system-ui, -apple-system, sans-serif" font-size="78" font-weight="800" letter-spacing="-2" fill="#f8fafc">bout<tspan fill="#ff4d4d">.</tspan>day</text>
 </svg>

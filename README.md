@@ -1,10 +1,10 @@
-# JamLine
+# bout.day
 
-JamLine is a modern, serverless flat-track roller derby scoreboard and NSO officiating suite built with **Go 1.26**, **Preact + Signals**, **Amazon Aurora DSQL**, and **AWS AppSync Events**.
+bout.day (formerly bout.day) is a modern, serverless flat-track roller derby scoreboard and NSO officiating suite built with **Go 1.26**, **Preact + Signals**, **Amazon Aurora DSQL**, and **AWS AppSync Events**.
 
-Inspired by the upstream [CRG ScoreBoard (`rollerderby/scoreboard`)](https://github.com/rollerderby/scoreboard), JamLine replaces the legacy local Java/Jetty server with a zero-install browser PWA designed to run live bouts from any phone, tablet, laptop, TV, gym projector, LED matrix, or OBS broadcast overlay.
+Inspired by the upstream [CRG ScoreBoard (`rollerderby/scoreboard`)](https://github.com/rollerderby/scoreboard), bout.day replaces the legacy local Java/Jetty server with a zero-install browser PWA designed to run live bouts from any phone, tablet, laptop, TV, gym projector, LED matrix, or OBS broadcast overlay.
 
-> **Note:** This repository is open-sourced under the Apache-2.0 License primarily for reference and community transparency. The production Terraform/OpenTofu backend is configured for `jamline.micup.live`.
+> **Note:** This repository is open-sourced under the Apache-2.0 License primarily for reference and community transparency. The production Terraform/OpenTofu backend is configured for `bout.day`.
 
 ## Key Features
 
@@ -19,7 +19,7 @@ Inspired by the upstream [CRG ScoreBoard (`rollerderby/scoreboard`)](https://git
   * **Gym Projector (`?mode=projector`):** High-contrast white canvas with bold black typography designed to stay legible under bright overhead gym lights.
   * **Low-Res LED (`?mode=led`):** Pure-black, oversized digits with zero clutter for hockey/rink LED walls.
   * **OBS Overlays (`?mode=overlay&sponsors=1&lower-third` or `&corner-bug`):** Transparent Browser Sources with a floating glass lower-third or stacked TV corner scorebug.
-* **Ruleset-Driven, Not Hard-Locked:** Human officials enforce the rules; JamLine records what officials decided using configurable ruleset defaults and UI cues rather than rigid hard-coded rule walls, keeping the scoreboard adaptable to future rule updates, scrimmages, and alternate leagues.
+* **Ruleset-Driven, Not Hard-Locked:** Human officials enforce the rules; bout.day records what officials decided using configurable ruleset defaults and UI cues rather than rigid hard-coded rule walls, keeping the scoreboard adaptable to future rule updates, scrimmages, and alternate leagues.
 * **Bout-Night Resilience & StatsBook Export:** Client-side IndexedDB FIFO outbox for brief Wi-Fi drops, single-device lease fencing for zero-downtime SBO Master Clock handoffs, and asynchronous StatsBook `.xlsx` export.
 
 ## Architecture
@@ -67,6 +67,6 @@ mise run infra:deploy
 
 ## Upstream Attribution & License
 
-JamLine's flat-track ruleset behavior and StatsBook export structure owe a huge debt to the volunteers behind [CRG ScoreBoard (`rollerderby/scoreboard`)](https://github.com/rollerderby/scoreboard).
+bout.day's flat-track ruleset behavior and StatsBook export structure owe a huge debt to the volunteers behind [CRG ScoreBoard (`rollerderby/scoreboard`)](https://github.com/rollerderby/scoreboard).
 
 Licensed under the [Apache License, Version 2.0](LICENSE).

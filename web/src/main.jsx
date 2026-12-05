@@ -48,7 +48,7 @@ function App() {
   return (
     <main class="page">
       <h1>Not found</h1>
-      <a href="/">Go to JamLine</a>
+      <a href="/">Go to bout.day</a>
     </main>
   );
 }

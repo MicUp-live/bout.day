@@ -2,10 +2,17 @@ import { navigate } from '../main.jsx';
 
 function TrackMark() {
   return (
-    <svg class="brand-mark" viewBox="0 0 48 36" width="44" height="33" aria-hidden="true">
-      <rect x="3" y="3" width="42" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="4" />
-      <path d="M24 3v30" stroke="#f43f5e" stroke-width="3.5" />
-      <circle cx="33" cy="18" r="3.5" fill="currentColor" />
+    <svg class="brand-mark" viewBox="0 0 512 380" width="56" height="42" aria-hidden="true">
+      <rect width="512" height="380" rx="72" fill="#0b0b10" />
+      <g transform="translate(256, 190) rotate(-35)">
+        <path d="M -76.05 -101.83 L 63.95 -109.83 A 106.00 106.00 0 0 1 76.05 101.83 L -63.95 109.83 A 106.00 106.00 0 0 1 -76.05 -101.83 Z" fill="#14141f" />
+        <path d="M -70.00 -50.00 L 70.00 -50.00 A 50.00 50.00 0 0 1 70.00 50.00 L -70.00 50.00 A 50.00 50.00 0 0 1 -70.00 -50.00 Z" fill="#ff4d4d" />
+        <polygon points="0.00,-34.00 8.23,-11.33 32.34,-10.51 13.31,4.33 19.98,27.51 0.00,14.00 -19.98,27.51 -13.31,4.33 -32.34,-10.51 -8.23,-11.33" fill="#0b0b10" />
+        <line x1="70.00" y1="50.00" x2="70.00" y2="100.00" stroke="#ffb800" stroke-width="8" stroke-linecap="butt" />
+        <line x1="-50.00" y1="50.00" x2="-50.00" y2="106.50" stroke="#f8fafc" stroke-width="6" stroke-linecap="butt" opacity="0.9" />
+        <path d="M -63.95 109.83 A 106.00 106.00 0 0 1 -76.05 -101.83 L 63.95 -109.83" fill="none" stroke="#f8fafc" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M 63.95 -109.83 A 106.00 106.00 0 0 1 76.05 101.83 L -63.95 109.83" fill="none" stroke="#ffb800" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" />
+      </g>
     </svg>
   );
 }
@@ -21,7 +28,7 @@ export function Landing() {
       <header class="hero">
         <div class="brand-lockup">
           <TrackMark />
-          <h1>JamLine</h1>
+          <h1>bout<span style={{ color: '#ff4d4d' }}>.</span>day</h1>
         </div>
         <p class="hero-sub">Live roller derby scoreboards, run by your NSO crew from any browser.</p>
       </header>

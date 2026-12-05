@@ -1,6 +1,6 @@
 {
-  "name": "JamLine Roller Derby Scoreboard",
-  "short_name": "JamLine",
+  "name": "bout.day — Roller Derby Scoreboard",
+  "short_name": "bout.day",
   "description": "Live flat-track roller derby scoreboards and NSO officiating consoles.",
   "start_url": "/",
   "display": "standalone",

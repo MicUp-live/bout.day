@@ -1,6 +1,6 @@
 # Copy to terraform.tfvars (gitignored) and pass -backend-config="bucket=..." -backend-config="key=<env>/terraform.tfstate" -backend-config="region=us-east-2" to tofu init.
-hosted_zone_name         = "micup.live"
-subdomain                = "jamline"
+hosted_zone_name         = "bout.day"
+subdomain                = ""
 environment              = "prod"
 aws_region               = "us-east-2"
 budget_limit_usd         = "5.0"

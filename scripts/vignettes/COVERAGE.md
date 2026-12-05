@@ -1,4 +1,4 @@
-# JamLine Playwright Vignette & Help Center Coverage Matrix
+# bout.day Playwright Vignette & Help Center Coverage Matrix
 
 Every route, officiating role, alternate view, display mode, and real bout-night edge case is exercised across five focused Playwright specs and merged into `web/public/docs/help/` via `mise run docs:walkthroughs` (and against live prod via `mise run web:smoke-live`).
 

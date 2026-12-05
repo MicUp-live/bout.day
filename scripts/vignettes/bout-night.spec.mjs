@@ -58,7 +58,7 @@ test('bout night from setup to StatsBook', async ({ browser }) => {
   const owner = await device(tablet, '/');
   const hnso = owner.page;
   const landingPhone = await device(phone, '/');
-  await expect(hnso.getByRole('heading', { name: 'JamLine' })).toBeVisible();
+  await expect(hnso.getByRole('heading', { name: 'bout.day' })).toBeVisible();
   await expect(landingPhone.page.getByLabel('Bout code')).toBeVisible();
   const manifestRes = await hnso.request.get('/manifest.webmanifest');
   expect(manifestRes.status()).toBe(200);
