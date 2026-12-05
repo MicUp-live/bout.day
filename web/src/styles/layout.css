@@ -728,11 +728,11 @@
       & .board-grid {
         grid-template-columns: 1fr 1fr;
       }
-      & .home {
+      & .board-grid .home {
         grid-column: 1;
         grid-row: 1;
       }
-      & .away {
+      & .board-grid .away {
         grid-column: 2;
         grid-row: 1;
       }
