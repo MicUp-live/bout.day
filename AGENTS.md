@@ -10,9 +10,10 @@ Go 1.26 (ARM64 Lambda) | Vite+Preact+Signals | Aurora DSQL (PG16 local) | AppSyn
 - Comments: ONLY non-obvious "why" (concurrency, fencing, browser quirks). Zero "what" comments.
 - Docs/Prompts: terse imperative bullets only. Zero fluff.
 - No governing-body hardcoding; use ruleset config + bouts.sanctioning_body.
+- Rules flexibility: officials enforce sport rules; JamLine records what officials decided. Enforce strict data-integrity invariants in `internal/engine` (non-negative clocks, valid IDs, atomic undo, role leases), but prefer configurable `Ruleset` defaults and soft UI cues/overrides over hard server rejections for sport-rule timing/eligibility so future rule changes and non-standard bouts never lock out NSOs.
 - NSO routes (/nso/*): strictly ad-free.
 - Frontend: follow Chrome Modern Web Guidance (@scope, cqi, <dialog>, popover, native JS).
-- UI Walkthroughs: inspect committed screenshots in web/public/docs/walkthrough/ to review live UI; regenerate via mise run docs:walkthroughs after UI changes.
+- UI Walkthroughs: inspect committed screenshots in web/public/docs/help/ to review live UI; regenerate via mise run docs:walkthroughs after UI changes.
 
 ## Testing (Pets vs. Cattle)
 - TDD unit tests = cattle: write *_local_test.go / *.local.test.js locally; NEVER commit/push.

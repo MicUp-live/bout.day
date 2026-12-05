@@ -31,6 +31,7 @@ export function Sbo({ ctx }) {
       const phase = ctx.store.state.value?.phase;
       if (e.code === 'Space') {
         e.preventDefault();
+        if (phase === 'official_timeout') return;
         ctx.send({ type: phase === 'jam' ? 'end_jam' : 'start_jam' });
       } else if (e.key === 't' || e.key === 'T') {
         ctx.send({ type: phase === 'official_timeout' ? 'end_timeout' : 'start_official_timeout' });
@@ -53,7 +54,7 @@ export function Sbo({ ctx }) {
   const inTimeout = s.phase === 'official_timeout';
   return (
     <section class="stack" aria-label="clock controls">
-      <button class="primary tap-xl" type="button" onClick={() => send(inJam ? 'end_jam' : 'start_jam')} aria-keyshortcuts="Space">
+      <button class="primary tap-xl" type="button" disabled={inTimeout} onClick={() => send(inJam ? 'end_jam' : 'start_jam')} aria-keyshortcuts="Space">
         {inJam ? 'End jam' : 'Start jam'}
       </button>
       <div class="nso-grid">
@@ -66,6 +67,7 @@ export function Sbo({ ctx }) {
         <button type="button" onClick={() => send('start_official_review', { team: 'away' })}>Away review</button>
         <button type="button" onClick={() => send('clock_undo')} aria-keyshortcuts="Z">Undo</button>
         {s.phase === 'regulation_ended' && s.in_overtime === false && (s.score?.home ?? 0) === (s.score?.away ?? 0) && <button type="button" onClick={() => send('start_overtime')}>Overtime</button>}
+        {s.phase === 'regulation_ended' && s.in_overtime === false && <button type="button" onClick={() => send('start_additional_jam')}>Additional jam</button>}
         {inTimeout && s.timeout_kind === 'official_review' && (
           <>
             <button type="button" onClick={() => send('set_official_review_retained', { team: s.timeout_team, value: true })}>Review retained</button>

@@ -19,6 +19,7 @@ Inspired by the upstream [CRG ScoreBoard (`rollerderby/scoreboard`)](https://git
   * **Gym Projector (`?mode=projector`):** High-contrast white canvas with bold black typography designed to stay legible under bright overhead gym lights.
   * **Low-Res LED (`?mode=led`):** Pure-black, oversized digits with zero clutter for hockey/rink LED walls.
   * **OBS Overlays (`?mode=overlay&sponsors=1&lower-third` or `&corner-bug`):** Transparent Browser Sources with a floating glass lower-third or stacked TV corner scorebug.
+* **Ruleset-Driven, Not Hard-Locked:** Human officials enforce the rules; JamLine records what officials decided using configurable ruleset defaults and UI cues rather than rigid hard-coded rule walls, keeping the scoreboard adaptable to future rule updates, scrimmages, and alternate leagues.
 * **Bout-Night Resilience & StatsBook Export:** Client-side IndexedDB FIFO outbox for brief Wi-Fi drops, single-device lease fencing for zero-downtime SBO Master Clock handoffs, and asynchronous StatsBook `.xlsx` export.
 
 ## Architecture

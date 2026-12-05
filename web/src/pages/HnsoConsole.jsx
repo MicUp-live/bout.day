@@ -100,22 +100,22 @@ function PenaltyAudit({ ctx, onBack }) {
               </select>
             </label>
             <label class="stack">Skater
-              <select name="skater_id" value={editing.value.skater_id}>
+              <select name="skater_id" value={editing.value.skater_id} onChange={(e) => (editing.value = { ...editing.value, skater_id: e.currentTarget.value })}>
                 {rosterOf(editing.value.team).map((sk) => (
                   <option key={sk.id} value={sk.id}>#{sk.number} {sk.name}</option>
                 ))}
               </select>
             </label>
             <label class="stack">Penalty code
-              <select name="code" value={editing.value.code}>
+              <select name="code" value={editing.value.code} onChange={(e) => (editing.value = { ...editing.value, code: e.currentTarget.value })}>
                 {penaltyCodes.map(([c, label]) => (
                   <option key={c} value={c}>{c} — {label}</option>
                 ))}
               </select>
             </label>
             <div class="row">
-              <label class="stack">Period<input name="period" type="number" min={1} max={9} value={editing.value.period} /></label>
-              <label class="stack">Jam<input name="jam" type="number" min={1} max={99} value={editing.value.jam} /></label>
+              <label class="stack">Period<input name="period" type="number" min={1} max={9} value={editing.value.period} onInput={(e) => (editing.value = { ...editing.value, period: Number(e.currentTarget.value) })} /></label>
+              <label class="stack">Jam<input name="jam" type="number" min={1} max={99} value={editing.value.jam} onInput={(e) => (editing.value = { ...editing.value, jam: Number(e.currentTarget.value) })} /></label>
             </div>
             <div class="row">
               <button type="button" onClick={() => dialog.current?.close()}>Cancel</button>
@@ -183,6 +183,8 @@ function CrewHub({ ctx, boutId, code }) {
   const view = useSignal('hub'); // 'hub' | 'penalties' | <role>
   const confirmFinal = useRef(null);
   const qrDialog = useRef(null);
+  const removeDialog = useRef(null);
+  const removeTeam = useSignal('home');
 
   const load = async () => {
     try {
@@ -309,6 +311,9 @@ function CrewHub({ ctx, boutId, code }) {
         <button class="btn-compact" type="button" onClick={() => (view.value = 'penalties')}>
           All Penalties ({penCount})
         </button>
+        {l.status !== 'final' && ctx.store.state.value?.phase !== 'scheduled' && ctx.store.state.value?.phase !== 'regulation_ended' && (
+          <button class="btn-compact" type="button" onClick={() => removeDialog.current?.showModal()}>Remove skater</button>
+        )}
         {l.status !== 'final' && (
           <button class="btn-compact danger" type="button" onClick={() => confirmFinal.current.showModal()}>Finalize bout</button>
         )}
@@ -327,6 +332,50 @@ function CrewHub({ ctx, boutId, code }) {
           <p class="muted qr-url">{joinUrl}</p>
           <button class="primary" type="button" onClick={() => qrDialog.current?.close()}>Done</button>
         </div>
+      </dialog>
+      <dialog ref={removeDialog} aria-label="remove skater from play">
+        {ctx.nso.value && (
+          <form
+            class="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const f = new FormData(e.currentTarget);
+              ctx.send({
+                type: 'remove_skater_from_play',
+                team: f.get('team'),
+                skater_id: f.get('skater_id'),
+                reason: f.get('reason'),
+              });
+              removeDialog.current?.close();
+            }}
+          >
+            <h2>Remove Skater from Play</h2>
+            <label class="stack">Team
+              <select name="team" value={removeTeam.value} onChange={(e) => (removeTeam.value = e.currentTarget.value)}>
+                <option value="home">{ctx.nso.value.teams.home.name}</option>
+                <option value="away">{ctx.nso.value.teams.away.name}</option>
+              </select>
+            </label>
+            <label class="stack">Skater
+              <select name="skater_id">
+                {(ctx.nso.value.teams[removeTeam.value]?.roster ?? []).map((sk) => (
+                  <option key={sk.id} value={sk.id}>#{sk.number} {sk.name}</option>
+                ))}
+              </select>
+            </label>
+            <label class="stack">Reason
+              <select name="reason" defaultValue="expulsion">
+                <option value="expulsion">Expulsion (Gross Misconduct)</option>
+                <option value="safety">Safety / Medical removal</option>
+                <option value="foul_out">Foul-out</option>
+              </select>
+            </label>
+            <div class="row">
+              <button type="button" onClick={() => removeDialog.current?.close()}>Cancel</button>
+              <button class="danger" type="submit">Remove skater</button>
+            </div>
+          </form>
+        )}
       </dialog>
       <dialog ref={confirmFinal} aria-label="finalize bout">
         <form method="dialog" class="stack">

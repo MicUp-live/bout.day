@@ -39,6 +39,16 @@
       "slug": "final-and-statsbook",
       "title": "Intermission, Bout Final & StatsBook Export",
       "steps": 2
+    },
+    {
+      "slug": "box-chaos-and-injuries",
+      "title": "Penalty Box Chaos, Injuries & Expulsions",
+      "steps": 5
+    },
+    {
+      "slug": "overtime-and-clock-recovery",
+      "title": "Overtime, Call-Offs & Clock Recovery",
+      "steps": 5
     }
   ],
   "findings": []

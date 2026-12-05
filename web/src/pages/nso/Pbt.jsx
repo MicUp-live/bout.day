@@ -1,4 +1,4 @@
-import { useEffect } from 'preact/hooks';
+import { useEffect, useRef } from 'preact/hooks';
 import { useComputed, useSignal } from '@preact/signals';
 import { now } from '../../state/clockSync.js';
 import { formatClock } from '../../state/optimisticReducer.js';
@@ -30,17 +30,43 @@ function Remaining({ trip, sound }) {
   );
 }
 
-// Pbt seats skaters, adds served penalties, and ends trips. Remaining time interpolates from the server anchor.
+// Pbt seats skaters, adds served penalties, pauses/substitutes trips, and releases skaters. Remaining time interpolates from the server anchor.
 export function Pbt({ ctx }) {
   const team = useSignal('home');
   const sound = useSignal(false);
+  const subTrip = useSignal(null);
+  const subDialog = useRef(null);
   const s = ctx.store.state.value;
   const nso = ctx.nso.value;
   if (!s || !nso) return null;
+
   const roster = (t) => nso.teams[t].roster ?? [];
   const number = (t, id) => roster(t).find((r) => r.id === id)?.number ?? '?';
-  const seated = new Set(['home', 'away'].flatMap((t) => (s.teams?.[t]?.box ?? []).map((b) => b.skater_id)));
+  const seated = new Set(['home', 'away'].flatMap((t) => (s.teams?.[t]?.box ?? []).flatMap((b) => [b.skater_id, b.substituted_by].filter(Boolean))));
+  const ineligible = (t) => new Set(s.teams?.[t]?.ineligible_skater_ids ?? []);
   const send = (type, extra) => ctx.send({ type, ...extra });
+  const canSub = s.phase !== 'jam' && s.phase !== 'scheduled' && s.phase !== 'regulation_ended';
+
+  const openSub = (t, trip) => {
+    subTrip.value = { team: t, trip };
+    subDialog.current?.showModal();
+  };
+
+  const confirmSub = (e) => {
+    e.preventDefault();
+    const cur = subTrip.value;
+    if (!cur) return;
+    const skaterId = new FormData(e.currentTarget).get('skater_id');
+    if (skaterId) send('substitute_box_trip', { box_trip_id: cur.trip.box_trip_id, skater_id: skaterId });
+    subDialog.current?.close();
+    subTrip.value = null;
+  };
+
+  const subCandidates = subTrip.value
+    ? roster(subTrip.value.team).filter(
+        (sk) => !seated.has(sk.id) && !ineligible(subTrip.value.team).has(sk.id) && sk.id !== subTrip.value.trip.skater_id,
+      )
+    : [];
 
   return (
     <section class="stack" aria-label="penalty box">
@@ -51,11 +77,17 @@ export function Pbt({ ctx }) {
           <h2>{nso.teams[t].name} box</h2>
           {(s.teams?.[t]?.box ?? []).map((b) => (
             <div key={b.box_trip_id} class="row box-trip">
-              <strong>#{number(t, b.skater_id)}</strong>
+              <strong>#{number(t, b.skater_id)}{b.substituted_by ? ` (sub #${number(t, b.substituted_by)})` : ''}</strong>
               <span class="badge">{b.role || 'skater'}</span>
-              <Remaining trip={b} sound={sound.value} />
+              {b.in_queue ? <span class="badge">Queued</span> : <Remaining trip={b} sound={sound.value} />}
               <button type="button" onClick={() => send('add_box_trip_penalty', { box_trip_id: b.box_trip_id })}>+1 pen</button>
               <button type="button" onClick={() => send('remove_box_trip_penalty', { box_trip_id: b.box_trip_id })}>−1 pen</button>
+              {!b.in_queue && (
+                <button type="button" aria-pressed={!!b.timing_stopped} onClick={() => send('set_box_trip_timing_stopped', { box_trip_id: b.box_trip_id, value: !b.timing_stopped })}>
+                  {b.timing_stopped ? 'Resume' : 'Pause'}
+                </button>
+              )}
+              <button type="button" disabled={!canSub} onClick={() => openSub(t, b)}>Sub</button>
               <button type="button" aria-pressed={!!b.standing} onClick={() => send('set_box_trip_standing', { box_trip_id: b.box_trip_id, value: !b.standing })}>Stand</button>
               <button class="primary" type="button" onClick={() => send('end_box_trip', { box_trip_id: b.box_trip_id })}>Release</button>
             </div>
@@ -76,6 +108,28 @@ export function Pbt({ ctx }) {
           </button>
         ))}
       </div>
+      <dialog ref={subDialog} aria-label="substitute box skater">
+        {subTrip.value && (
+          <form class="stack" onSubmit={confirmSub}>
+            <h2>Substitute #{number(subTrip.value.team, subTrip.value.trip.skater_id)}</h2>
+            {subCandidates.length === 0 ? (
+              <p class="muted">No eligible unseated teammates available.</p>
+            ) : (
+              <label class="stack">Substitute skater
+                <select name="skater_id">
+                  {subCandidates.map((sk) => (
+                    <option key={sk.id} value={sk.id}>#{sk.number} {sk.name}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <div class="row">
+              <button type="button" onClick={() => subDialog.current?.close()}>Cancel</button>
+              <button class="primary" type="submit" disabled={subCandidates.length === 0}>Substitute</button>
+            </div>
+          </form>
+        )}
+      </dialog>
     </section>
   );
 }

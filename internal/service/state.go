@@ -34,6 +34,7 @@ type BoxState struct {
 	InQueue           bool   `json:"in_queue"`
 	Standing          bool   `json:"standing"`
 	StandingBesideBox bool   `json:"standing_beside_box"`
+	SubstitutedBy     string `json:"substituted_by,omitempty"`
 }
 
 type TeamState struct {
@@ -90,6 +91,7 @@ func snapshot(game *engine.Game, atMs int64) Snapshot {
 			BoxTripID: strconv.Itoa(int(trip.ID)), SkaterID: trip.SkaterID, Role: string(trip.Role), Penalties: trip.Penalties,
 			RemainingMs: trip.RemainingMs(atMs), Running: trip.Served.Running && !trip.TimingStopped, AsOfServerMs: atMs,
 			TimingStopped: trip.TimingStopped, InQueue: trip.InQueue, Standing: trip.Standing, StandingBesideBox: trip.StandingBesideBox,
+			SubstitutedBy: trip.SubstitutedBy,
 		}
 		team := &snap.Teams.Home
 		if trip.Team == engine.Away {
