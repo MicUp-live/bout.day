@@ -20,6 +20,17 @@ test('jammer swap, 3rd blocker queue, box pause and substitution, injury sit-3, 
   const plt2 = await claim(VIEWPORTS.phone, 'plt2', 'Jordan');
   const pbt = await claim(VIEWPORTS.tablet, 'pbt', 'Bo');
 
+  // 0. Pre-bout roster edit: HNSO adds late-arriving skater #99 to Home before Jam 1
+  await hnso.getByRole('button', { name: 'Edit rosters' }).click();
+  const rosterDlg = hnso.getByRole('dialog', { name: 'edit bout rosters' });
+  await expect(rosterDlg).toBeVisible();
+  const curRoster = await rosterDlg.getByLabel(/Roster/).inputValue();
+  await rosterDlg.getByLabel(/Roster/).fill(`${curRoster}\n99 Late Arrival`);
+  await rosterDlg.getByRole('button', { name: 'Save roster' }).click();
+  await expect(rosterDlg).toBeHidden();
+  await plt1.page.reload();
+  await expect(plt1.page.locator('.nso-grid.skaters').getByRole('button', { name: /^99\b/ })).toBeVisible();
+
   // 1. Declare Jam 1 lineups on PLT1 & PLT2 so PBT knows who is Jammer (#3) vs Blockers (#7, #12, #21)
   for (const plt of [plt1, plt2]) {
     await plt.page.locator('.nso-grid.skaters').getByRole('button', { name: /^3\b/ }).click();

@@ -185,6 +185,9 @@ function CrewHub({ ctx, boutId, code }) {
   const qrDialog = useRef(null);
   const removeDialog = useRef(null);
   const removeTeam = useSignal('home');
+  const rosterDialog = useRef(null);
+  const rosterTeam = useSignal('home');
+  const rosterText = useSignal('');
 
   const load = async () => {
     try {
@@ -311,6 +314,19 @@ function CrewHub({ ctx, boutId, code }) {
         <button class="btn-compact" type="button" onClick={() => (view.value = 'penalties')}>
           All Penalties ({penCount})
         </button>
+        {l.status !== 'final' && ctx.store.state.value?.phase !== 'regulation_ended' && (
+          <button
+            class="btn-compact"
+            type="button"
+            onClick={() => {
+              const t = rosterTeam.value;
+              rosterText.value = (ctx.nso.value?.teams?.[t]?.roster ?? []).map((sk) => `${sk.number} ${sk.name}`).join('\n');
+              rosterDialog.current?.showModal();
+            }}
+          >
+            Edit rosters
+          </button>
+        )}
         {l.status !== 'final' && ctx.store.state.value?.phase !== 'scheduled' && ctx.store.state.value?.phase !== 'regulation_ended' && (
           <button class="btn-compact" type="button" onClick={() => removeDialog.current?.showModal()}>Remove skater</button>
         )}
@@ -332,6 +348,64 @@ function CrewHub({ ctx, boutId, code }) {
           <p class="muted qr-url">{joinUrl}</p>
           <button class="primary" type="button" onClick={() => qrDialog.current?.close()}>Done</button>
         </div>
+      </dialog>
+      <dialog ref={rosterDialog} aria-label="edit bout rosters">
+        {ctx.nso.value && (
+          <form
+            class="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const t = rosterTeam.value;
+              const existing = ctx.nso.value.teams[t]?.roster ?? [];
+              const byNum = new Map(existing.map((sk) => [sk.number, sk]));
+              const roster = rosterText.value
+                .split('\n')
+                .map((line) => line.trim())
+                .filter(Boolean)
+                .map((line) => {
+                  const [number, ...rest] = line.split(/\s+/);
+                  const prev = byNum.get(number);
+                  return {
+                    id: prev?.id ?? `sk_${crypto.randomUUID().slice(0, 8)}`,
+                    number,
+                    name: rest.join(' ') || number,
+                    captain: !!prev?.captain,
+                    alternate: !!prev?.alternate,
+                  };
+                });
+              ctx.send({ type: 'set_team_roster', team: t, roster }).then(() => ctx.refresh?.());
+              rosterDialog.current?.close();
+            }}
+          >
+            <h2>Edit Bout Roster</h2>
+            <label class="stack">Team
+              <select
+                name="team"
+                value={rosterTeam.value}
+                onChange={(e) => {
+                  const t = e.currentTarget.value;
+                  rosterTeam.value = t;
+                  rosterText.value = (ctx.nso.value?.teams?.[t]?.roster ?? []).map((sk) => `${sk.number} ${sk.name}`).join('\n');
+                }}
+              >
+                <option value="home">{ctx.nso.value.teams.home.name}</option>
+                <option value="away">{ctx.nso.value.teams.away.name}</option>
+              </select>
+            </label>
+            <label class="stack">Roster (one skater per line: number name)
+              <textarea
+                name="roster"
+                rows={9}
+                value={rosterText.value}
+                onInput={(e) => (rosterText.value = e.currentTarget.value)}
+              />
+            </label>
+            <div class="row">
+              <button type="button" onClick={() => rosterDialog.current?.close()}>Cancel</button>
+              <button class="primary" type="submit">Save roster</button>
+            </div>
+          </form>
+        )}
       </dialog>
       <dialog ref={removeDialog} aria-label="remove skater from play">
         {ctx.nso.value && (

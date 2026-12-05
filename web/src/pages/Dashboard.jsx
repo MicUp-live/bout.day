@@ -1,3 +1,4 @@
+import { useRef } from 'preact/hooks';
 import { useSignal, useSignalEffect } from '@preact/signals';
 import { get, post, api } from '../state/api.js';
 import { navigate } from '../main.jsx';
@@ -30,6 +31,9 @@ export function Dashboard() {
   const [teams, reloadTeams] = useLoad('/api/teams', 'teams');
   const [bouts, reloadBouts] = useLoad('/api/bouts', 'bouts');
   const [sponsors, reloadSponsors] = useLoad('/api/sponsors', 'sponsors');
+  const editingTeam = useSignal(null);
+  const editRosterText = useSignal('');
+  const editTeamDialog = useRef(null);
 
   useSignalEffect(() => {
     get('/api/auth/me')
@@ -56,6 +60,26 @@ export function Dashboard() {
     await post('/api/teams', { name: f.get('name'), color_hex: f.get('color'), skaters: parseRoster(f.get('roster')) });
     await reloadTeams();
   });
+
+  const openEditTeam = (t) => {
+    editingTeam.value = t;
+    editRosterText.value = (t.skaters ?? []).map((sk) => `${sk.number} ${sk.name}`).join('\n');
+    editTeamDialog.current?.showModal();
+  };
+
+  const saveTeamRoster = async (e) => {
+    e.preventDefault();
+    const t = editingTeam.value;
+    if (!t) return;
+    error.value = '';
+    try {
+      await api(`/api/teams/${t.team_id}/roster`, { method: 'PUT', body: { skaters: parseRoster(editRosterText.value) } });
+      await reloadTeams();
+      editTeamDialog.current?.close();
+    } catch (err) {
+      error.value = `${err.code ?? 'ERROR'}: ${err.message}`;
+    }
+  };
 
   const createBout = guard(async (f) => {
     await post('/api/bouts', {
@@ -136,9 +160,12 @@ export function Dashboard() {
 
       <section class="card">
         <h2>Teams</h2>
-        <ul>
+        <ul class="stack">
           {teams.value.map((t) => (
-            <li key={t.team_id}><span class="swatch" style={{ background: t.color_hex }} /> {t.name} · {t.skaters?.length ?? 0} skaters</li>
+            <li key={t.team_id} class="row">
+              <span><span class="swatch" style={{ background: t.color_hex }} /> {t.name} · {t.skaters?.length ?? 0} skaters</span>
+              <button class="btn-compact" type="button" onClick={() => openEditTeam(t)}>Edit roster</button>
+            </li>
           ))}
         </ul>
         <form class="stack" onSubmit={createTeam}>
@@ -170,6 +197,25 @@ export function Dashboard() {
           <button class="primary" type="submit">Add sponsor</button>
         </form>
       </section>
+      <dialog ref={editTeamDialog} aria-label="edit team roster">
+        {editingTeam.value && (
+          <form class="stack" onSubmit={saveTeamRoster}>
+            <h2>Edit {editingTeam.value.name} Roster</h2>
+            <label class="stack">Roster (one skater per line: number name)
+              <textarea
+                name="roster"
+                rows={8}
+                value={editRosterText.value}
+                onInput={(e) => (editRosterText.value = e.currentTarget.value)}
+              />
+            </label>
+            <div class="row">
+              <button type="button" onClick={() => editTeamDialog.current?.close()}>Cancel</button>
+              <button class="primary" type="submit">Save roster</button>
+            </div>
+          </form>
+        )}
+      </dialog>
     </main>
   );
 }

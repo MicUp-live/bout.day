@@ -90,7 +90,14 @@ export function useStation(code, role, tokenOverride) {
         return outbox.enqueue(full).finally(() => (pending.value = outbox.count.value));
       };
       outbox.flush();
-      stop = connectBout({ boutId: pub.bout_id, code, realtime: pub.realtime, token, store, isBusy: () => outbox.count.value > 0 });
+      const stopConn = connectBout({ boutId: pub.bout_id, code, realtime: pub.realtime, token, store, isBusy: () => outbox.count.value > 0 });
+      const stopRoster = store.lastEvent.subscribe((ev) => {
+        if (ev?.type === 'set_team_roster') hydrate().catch(() => {});
+      });
+      stop = () => {
+        stopRoster();
+        stopConn();
+      };
     })().catch((err) => {
       status.value = 'error';
       notice.value = err.message;
