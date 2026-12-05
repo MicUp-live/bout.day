@@ -1135,6 +1135,11 @@
     font-size: 0.9rem;
   }
 
+  .fan-actions {
+    justify-content: center;
+    margin-block-start: 0.75rem;
+  }
+
   .fan-link {
     position: fixed;
     inset-block-end: 1.25rem;

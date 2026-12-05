@@ -1,5 +1,5 @@
 import { useSignal } from '@preact/signals';
-import { useEffect } from 'preact/hooks';
+import { useEffect, useRef } from 'preact/hooks';
 import { get } from '../state/api.js';
 import { boutStore, connectBout, ingest } from '../state/boutStore.js';
 import { startTicker, syncClock } from '../state/clockSync.js';
@@ -27,35 +27,46 @@ function Sponsor({ sponsor, class: cls }) {
   );
 }
 
-function SpectatorTabs({ state, teams }) {
+function PenaltiesModal({ state, teams }) {
+  const dialog = useRef(null);
   const s = state.value;
   if (!s) return null;
   const sides = ['home', 'away'];
   const number = (side, id) => teams[side].roster.find((r) => r.id === id)?.number ?? '?';
+  const totalPenalties = sides.reduce(
+    (sum, side) => sum + Object.values(s.teams?.[side]?.penalty_counts ?? {}).reduce((a, b) => a + b, 0),
+    0,
+  );
   return (
-    <div class="swipe-tabs" aria-label="jam and penalty details">
-      <section class="card stat-card" aria-label="jam">
-        <h2>Jam {s.jam || '–'}</h2>
-        {sides.map((side) => {
-          const jam = s.teams?.[side]?.jam;
-          return (
-            <p key={side} class="team-stat-row" style={{ '--team': teams[side].color_hex }}>
-              {teams[side].name}: {jam ? `${jam.points} pts, ${jam.trips?.length ?? 0} trips${jam.lead ? ', lead' : ''}${jam.lost ? ', lost lead' : ''}` : '–'}
-            </p>
-          );
-        })}
-      </section>
-      <section class="card stat-card" aria-label="penalties">
-        <h2>Penalties</h2>
-        {sides.map((side) => {
-          const counts = Object.entries(s.teams?.[side]?.penalty_counts ?? {}).filter(([, n]) => n > 0);
-          return (
-            <p key={side} class="team-stat-row" style={{ '--team': teams[side].color_hex }}>
-              {teams[side].name}: {counts.length ? counts.map(([id, n]) => `#${number(side, id)}×${n}`).join(' ') : 'none'}
-            </p>
-          );
-        })}
-      </section>
+    <div class="fan-actions row">
+      <button type="button" class="btn-compact" onClick={() => dialog.current?.showModal()}>
+        Penalties{totalPenalties > 0 ? ` (${totalPenalties})` : ''}
+      </button>
+      <dialog ref={dialog} aria-label="penalties">
+        <div class="stack">
+          <div class="row crew-head">
+            <h2>Penalties</h2>
+            <button type="button" class="btn-compact" onClick={() => dialog.current?.close()}>Close</button>
+          </div>
+          {sides.map((side) => {
+            const counts = Object.entries(s.teams?.[side]?.penalty_counts ?? {}).filter(([, n]) => n > 0);
+            return (
+              <p key={side} class="team-stat-row" style={{ '--team': teams[side].color_hex }}>
+                <strong>{teams[side].name}:</strong> {counts.length ? counts.map(([id, n]) => `#${number(side, id)}×${n}`).join('  ') : 'none'}
+              </p>
+            );
+          })}
+          <h3>Jam {s.jam || '–'}</h3>
+          {sides.map((side) => {
+            const jam = s.teams?.[side]?.jam;
+            return (
+              <p key={side} class="team-stat-row" style={{ '--team': teams[side].color_hex }}>
+                <strong>{teams[side].name}:</strong> {jam ? `${jam.points} pts, ${jam.trips?.length ?? 0} trips${jam.lead ? ', lead' : ''}${jam.lost ? ', lost lead' : ''}` : '–'}
+              </p>
+            );
+          })}
+        </div>
+      </dialog>
     </div>
   );
 }
@@ -114,7 +125,7 @@ export function BoutView({ code, mode, query }) {
       )}
       <Scoreboard state={store.state} teams={snap.teams} />
       {ads && <Sponsor sponsor={strip} class={overlay ? 'bug' : 'banner'} />}
-      {!overlay && !arena && !led && <SpectatorTabs state={store.state} teams={snap.teams} />}
+      {!overlay && !arena && !led && <PenaltiesModal state={store.state} teams={snap.teams} />}
       {arena && <p class="fan-link">Follow live: {location.host}/b/{snap.short_code}</p>}
       {takeover && (
         <div class="intermission" role="complementary" aria-label="sponsor">
