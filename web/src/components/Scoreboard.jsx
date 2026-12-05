@@ -85,7 +85,7 @@ export function Scoreboard({ state, teams }) {
       <div class="board-grid" data-phase={s.phase}>
         <Team side="home" info={teams?.home} team={s.teams?.home} score={homeScore} />
         <section class="clocks" aria-label="clocks">
-          <div class="phase-line">
+          <div class="phase-line" aria-live="polite">
             <span class="phase-dot" aria-hidden="true" />
             Period {s.period || 1} · Jam {s.jam || 0} · {phaseLabel[s.phase] ?? s.phase}
           </div>

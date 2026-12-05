@@ -1,9 +1,11 @@
-// Offline shell: the SPA keeps loading through a venue Wi-Fi blip. API calls are never cached here; the IndexedDB
-// outbox owns NSO taps and the public snapshot has its own 2 s CDN cache.
-const CACHE = 'jamline-shell-v1';
+// Offline shell: keeps the SPA and broadcast fonts working through venue Wi-Fi blips.
+// API calls are never cached here; IndexedDB outbox owns NSO taps and public snapshots use CDN caching.
+const CACHE = 'jamline-shell-v2';
+const PRECACHE = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
+const FONT_ORIGINS = new Set(['https://fonts.googleapis.com', 'https://fonts.gstatic.com']);
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/index.html'])).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(PRECACHE)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -13,8 +15,27 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/_local/')) {
+
+  if (FONT_ORIGINS.has(url.origin)) {
+    event.respondWith(
+      caches.match(event.request).then(
+        (hit) =>
+          hit ||
+          fetch(event.request).then((res) => {
+            if (res.ok || res.type === 'opaque') {
+              const copy = res.clone();
+              caches.open(CACHE).then((c) => c.put(event.request, copy));
+            }
+            return res;
+          }),
+      ),
+    );
+    return;
+  }
+
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/_local/')) {
     return;
   }
   if (event.request.mode === 'navigate') {
@@ -26,7 +47,7 @@ self.addEventListener('fetch', (event) => {
       (hit) =>
         hit ||
         fetch(event.request).then((res) => {
-          if (res.ok && url.pathname.startsWith('/assets/')) {
+          if (res.ok && (url.pathname.startsWith('/assets/') || PRECACHE.includes(url.pathname))) {
             const copy = res.clone();
             caches.open(CACHE).then((c) => c.put(event.request, copy));
           }

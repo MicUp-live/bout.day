@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Run the full multi-device Playwright vignette smoke test against a live JamLine deployment (default https://jamline.micup.live)"
+set -euo pipefail
+
+export JAMLINE_BASE_URL="${JAMLINE_BASE_URL:-https://jamline.micup.live}"
+export JAMLINE_WALKTHROUGH_DIR="${JAMLINE_WALKTHROUGH_DIR:-$PWD/web/test-results/smoke-live}"
+cd web
+[ -d node_modules ] || npm ci
+npx --no-install playwright test

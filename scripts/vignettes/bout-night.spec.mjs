@@ -60,17 +60,25 @@ test('bout night from setup to StatsBook', async ({ browser }) => {
   const landingPhone = await device(phone, '/');
   await expect(hnso.getByRole('heading', { name: 'JamLine' })).toBeVisible();
   await expect(landingPhone.page.getByLabel('Bout code')).toBeVisible();
+  const manifestRes = await hnso.request.get('/manifest.webmanifest');
+  expect(manifestRes.status()).toBe(200);
   await wt.step('Landing page: bout code entry and Head NSO sign-in', { phone: landingPhone.page, tablet: hnso });
   await landingPhone.context.close();
 
   await hnso.getByRole('link', { name: 'Sign in' }).click();
   await expect(hnso).toHaveURL(/\/login$/);
-  await hnso.getByRole('button', { name: 'Create an account' }).click();
-  await wt.step('Head NSO sign-in & account creation', { tablet: hnso });
-
-  await hnso.getByLabel('Email').fill(`hnso-${Date.now()}@example.test`);
-  await hnso.getByLabel('Password').fill('correct horse battery');
-  await hnso.getByRole('button', { name: 'Create account' }).click();
+  if (process.env.JAMLINE_HNSO_EMAIL && process.env.JAMLINE_HNSO_PASSWORD) {
+    await wt.step('Head NSO sign-in', { tablet: hnso });
+    await hnso.getByLabel('Email').fill(process.env.JAMLINE_HNSO_EMAIL);
+    await hnso.getByLabel('Password').fill(process.env.JAMLINE_HNSO_PASSWORD);
+    await hnso.getByRole('button', { name: 'Sign in' }).click();
+  } else {
+    await hnso.getByRole('button', { name: 'Create an account' }).click();
+    await wt.step('Head NSO sign-in & account creation', { tablet: hnso });
+    await hnso.getByLabel('Email').fill(`hnso-${Date.now()}@example.test`);
+    await hnso.getByLabel('Password').fill('correct horse battery');
+    await hnso.getByRole('button', { name: 'Create account' }).click();
+  }
   await expect(hnso).toHaveURL(/\/dashboard$/);
 
   for (const [name, prefix, color] of [['Rink Rockets', 'Rocket', '#e94b5a'], ['Track Titans', 'Titan', '#3fa7ff']]) {
@@ -132,6 +140,10 @@ test('bout night from setup to StatsBook', async ({ browser }) => {
   for (const page of Object.values(fans)) await expect(page.getByTestId('score-home')).toHaveText('0');
   await expect(fans.phone.getByTestId('sponsor-banner')).toBeVisible();
   await wt.step('Head NSO Hub ready with bout PIN and display launchers', { 'hnso-tablet': hnso });
+  await hnso.getByRole('button', { name: 'Show QR' }).click();
+  await expect(hnso.getByRole('dialog', { name: 'crew join qr' })).toBeVisible();
+  await wt.step('Head NSO Crew Join QR modal for 1-scan volunteer onboarding', { 'hnso-qr-modal': hnso });
+  await hnso.getByRole('button', { name: 'Done' }).click();
 
   // Capture the volunteer NSO Join screen before submitting
   const joinPreview = await device(phone, `/b/${code}/nso/join?role=sk&pin=${pin}`);
@@ -207,6 +219,7 @@ test('bout night from setup to StatsBook', async ({ browser }) => {
 
   const sk2 = await claim(phone, 'sk2', 'Riley');
   const pt1 = await claim(phone, 'pt1', 'Morgan');
+  const plt1 = await claim(phone, 'plt1', 'Taylor');
   const jt = await device(phone, `/b/${code}/nso/jt`);
   await expect(jt.page.getByTestId('score-home')).toHaveText('4');
 
@@ -214,13 +227,14 @@ test('bout night from setup to StatsBook', async ({ browser }) => {
     'sk-both-tablet': skBoth.page, 'sk1-home': sk1.page, 'sk2-away': sk2.page,
   });
   await skBoth.page.setViewportSize(phone);
-  await wt.step('Solo Both-Teams Scorekeeper (sk) on phone, Home PT (pt1), PBT, and Jam Timer (jt)', {
-    'sk-both-phone': skBoth.page, 'pt1-home-phone': pt1.page, 'pbt-tablet': pbt.page, 'jt-phone': jt.page,
+  await wt.step('Solo Both-Teams Scorekeeper (sk) on phone, Home PT (pt1), Home PLT (plt1), PBT, and Jam Timer (jt)', {
+    'sk-both-phone': skBoth.page, 'pt1-home-phone': pt1.page, 'plt1-home-phone': plt1.page, 'pbt-tablet': pbt.page, 'jt-phone': jt.page,
   });
 
   await skBoth.context.close();
   await sk2.context.close();
   await pt1.context.close();
+  await plt1.context.close();
   await jt.context.close();
 
   // HNSO Read-Only Peek -> All Penalties Audit screen
@@ -344,7 +358,7 @@ test('bout night from setup to StatsBook', async ({ browser }) => {
   await expect(sk1.page.getByText(/This bout is final/)).toBeVisible();
 
   await hnso.getByRole('button', { name: 'Export StatsBook' }).click();
-  const expected = templateAvailable ? 'ready' : 'failed';
+  const expected = (templateAvailable || process.env.JAMLINE_BASE_URL) ? 'ready' : 'failed';
   await expect(hnso.getByText(`StatsBook ${expected}`)).toBeVisible({ timeout: 15_000 });
   if (templateAvailable) {
     const dl = hnso.getByRole('link', { name: 'Download StatsBook' });

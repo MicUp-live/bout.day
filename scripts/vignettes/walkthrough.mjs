@@ -1,6 +1,29 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { sanitizeDisplayUrl, writeHelpCenter } from './lib/help-center.mjs';
+
+
+let hasCwebp;
+function maybeWebp(pngPath, relPng) {
+  if (hasCwebp === undefined) {
+    try {
+      execFileSync('cwebp', ['-version'], { stdio: 'ignore' });
+      hasCwebp = true;
+    } catch {
+      hasCwebp = false;
+    }
+  }
+  if (!hasCwebp) return relPng;
+  const webpPath = pngPath.replace(/\.png$/, '.webp');
+  try {
+    execFileSync('cwebp', ['-quiet', '-q', '84', pngPath, '-o', webpPath], { stdio: 'ignore' });
+    rmSync(pngPath, { force: true });
+    return relPng.replace(/\.png$/, '.webp');
+  } catch {
+    return relPng;
+  }
+}
 
 const fixedModes = new Set(['obs', 'arena', 'projector', 'led']);
 
@@ -94,7 +117,8 @@ export class Walkthrough {
       const relPath = `shots/${slug}/${file}`;
       const route = sanitizeDisplayUrl(page.url());
       await page.screenshot({ path: join(this.dir, relPath), omitBackground: isObs });
-      shots.push({ name, relPath, route });
+      const finalRel = maybeWebp(join(this.dir, relPath), relPath);
+      shots.push({ name, relPath: finalRel, route });
 
       if (!fixedModes.has(name) && !isObs) {
         const overflow = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
@@ -106,7 +130,8 @@ export class Walkthrough {
           const scrolledFile = `${prefix}-${name}-scrolled.png`;
           const scrolledRel = `shots/${slug}/${scrolledFile}`;
           await page.screenshot({ path: join(this.dir, scrolledRel) });
-          shots.push({ name: `${name} (scrolled)`, relPath: scrolledRel, route });
+          const finalScrolled = maybeWebp(join(this.dir, scrolledRel), scrolledRel);
+          shots.push({ name: `${name} (scrolled)`, relPath: finalScrolled, route });
           await page.evaluate(() => window.scrollTo(0, 0));
         }
       }

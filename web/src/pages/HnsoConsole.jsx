@@ -5,6 +5,7 @@ import { navigate } from '../main.jsx';
 import { panels, StationFrame, useStation } from './nso/Station.jsx';
 import { penaltyCodes } from './nso/Pt.jsx';
 import { roleNames, stationGroups } from './nso/roles.js';
+import { QrCode } from '../components/QrCode.jsx';
 
 function PenaltyAudit({ ctx, onBack }) {
   const filter = useSignal('all');
@@ -181,6 +182,7 @@ function CrewHub({ ctx, boutId, code }) {
   const error = useSignal('');
   const view = useSignal('hub'); // 'hub' | 'penalties' | <role>
   const confirmFinal = useRef(null);
+  const qrDialog = useRef(null);
 
   const load = async () => {
     try {
@@ -242,6 +244,7 @@ function CrewHub({ ctx, boutId, code }) {
         <div class="pin-box row">
           <span class="muted">PIN</span>
           <strong class="mono pin-code" data-testid="join-pin">{l.join_pin}</strong>
+          <button class="btn-compact" type="button" onClick={() => qrDialog.current?.showModal()}>Show QR</button>
           <button class="btn-compact" type="button" onClick={act(() => post(`/api/bouts/${boutId}/rotate-pin`))}>New PIN</button>
         </div>
       </div>
@@ -316,6 +319,15 @@ function CrewHub({ ctx, boutId, code }) {
         {statsbook.value?.url && <a class="chip-link" href={statsbook.value.url}>Download StatsBook</a>}
       </div>
       {error.value && <p class="error" role="alert">{error.value}</p>}
+      <dialog ref={qrDialog} class="qr-dialog" aria-label="crew join qr">
+        <div class="stack qr-dialog-body">
+          <h2>Join NSO Crew</h2>
+          <QrCode value={joinUrl} size={240} label="NSO crew join QR code" />
+          <p class="mono pin-code">PIN {l.join_pin}</p>
+          <p class="muted qr-url">{joinUrl}</p>
+          <button class="primary" type="button" onClick={() => qrDialog.current?.close()}>Done</button>
+        </div>
+      </dialog>
       <dialog ref={confirmFinal} aria-label="finalize bout">
         <form method="dialog" class="stack">
           <h2>Finalize the bout?</h2>

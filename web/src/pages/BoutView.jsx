@@ -4,6 +4,7 @@ import { get } from '../state/api.js';
 import { boutStore, connectBout, ingest } from '../state/boutStore.js';
 import { startTicker, syncClock } from '../state/clockSync.js';
 import { Scoreboard } from '../components/Scoreboard.jsx';
+import { QrCode } from '../components/QrCode.jsx';
 import { useWakeLock } from '../components/wakeLock.js';
 
 function useRotation(list, fallbackMs = 8000) {
@@ -126,7 +127,12 @@ export function BoutView({ code, mode, query }) {
       <Scoreboard state={store.state} teams={snap.teams} />
       {ads && <Sponsor sponsor={strip} class={overlay ? 'bug' : 'banner'} />}
       {!overlay && !arena && !led && <PenaltiesModal state={store.state} teams={snap.teams} />}
-      {arena && <p class="fan-link">Follow live: {location.host}/b/{snap.short_code}</p>}
+      {arena && (
+        <div class="fan-link">
+          <QrCode value={`${location.origin}/b/${snap.short_code}`} size={58} label="Follow live scoreboard QR code" />
+          <span>Follow live: {location.host}/b/{snap.short_code}</span>
+        </div>
+      )}
       {takeover && (
         <div class="intermission" role="complementary" aria-label="sponsor">
           <Sponsor sponsor={slides} class="full" />
