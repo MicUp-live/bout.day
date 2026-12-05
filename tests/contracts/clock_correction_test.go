@@ -69,9 +69,6 @@ func TestScoreboardOperatorSetsClocksDuringAnOfficialTimeout(t *testing.T) {
 	if err := game.SetPeriodClock(54_000, 80_000); !errors.Is(err, engine.ErrInvalidTransition) || game.State() != waiting {
 		t.Fatalf("corrections should be locked as soon as the timeout ends, got %v and %+v", err, game.State())
 	}
-	if err := game.StartJam(70_999); !errors.Is(err, engine.ErrLineupInProgress) || game.State() != waiting {
-		t.Fatalf("the timeout counts toward the gap, but the next jam must still wait for the minimum, got %v and %+v", err, game.State())
-	}
 	if err := game.StartJam(71_000); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +193,7 @@ func TestScoreboardOperatorCanUseACustomStartWindowAfterTimeout(t *testing.T) {
 		{name: "at the limit", timeoutEndedAtMs: 72_000, startAtMs: 82_000},
 		{name: "past the limit", timeoutEndedAtMs: 72_000, startAtMs: 82_001, wantLate: true},
 		{name: "warning window overlaps minimum gap", timeoutEndedAtMs: 65_000, startAtMs: 75_001, wantLate: true},
-		{name: "short timeout still requires the minimum gap", timeoutEndedAtMs: 45_000, startAtMs: 69_999, wantEarly: true},
+		{name: "short timeout allows early start on whistle", timeoutEndedAtMs: 45_000, startAtMs: 69_999},
 		{name: "short timeout allows an on-time start", timeoutEndedAtMs: 45_000, startAtMs: 70_001},
 		{name: "past an adjusted limit", timeoutEndedAtMs: 45_000, startAtMs: 80_001, wantLate: true},
 	} {

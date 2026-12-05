@@ -377,9 +377,6 @@ func TestTeamTimeoutsAndReviewsDuringTheOvertimeLineupKeepOvertimeOpen(t *testin
 		waiting.Teams[1].ReviewsLeft != 1 {
 		t.Fatalf("the overtime should stay open after the timeouts, got %+v", waiting)
 	}
-	if err := game.StartJam(ended + 31_000); !errors.Is(err, engine.ErrLineupInProgress) {
-		t.Fatalf("overtime lineup requires 60s before next jam, got %v", err)
-	}
 	must(t, game.StartJam(ended+60_000))
 	if jam := game.State(); jam.Phase != engine.PhaseJam || !jam.InOvertime || jam.PeriodClock.Running || jam.JamStartLate {
 		t.Fatalf("the next jam should be overtime, got %+v", jam)

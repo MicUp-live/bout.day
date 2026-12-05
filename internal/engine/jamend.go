@@ -1,6 +1,6 @@
 package engine
 
-// JamLine delta: CRG lets any team flag a call-off; WFTDA 2.2.2 lets only the Lead Jammer call off the jam.
+// Match CRG ScoreBoard: allow recording Calloff even if Lead was not tapped first so NSOs are never blocked mid-jam.
 func (g *Game) SetCalloff(serverNowMs int64, jam JamID, team TeamSide, calloff bool) error {
 	score, err := g.jamEndScore(serverNowMs, jam, team)
 	if err != nil {
@@ -10,9 +10,6 @@ func (g *Game) SetCalloff(serverNowMs int64, jam JamID, team TeamSide, calloff b
 		score.Calloff = false
 		g.lastCommandMs = serverNowMs
 		return nil
-	}
-	if !score.DisplayLead() {
-		return ErrNotLeadJammer
 	}
 	if g.state.JamClock.ComputeDisplayMs(serverNowMs) == 0 {
 		return ErrInvalidTransition

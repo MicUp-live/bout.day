@@ -20,9 +20,6 @@ func TestScoreboardOperatorStartsOvertimeAfterRegulation(t *testing.T) {
 	if got := game.UndoableTransitions()[0]; got != engine.TransitionStartOvertime {
 		t.Fatalf("undo label = %v", got)
 	}
-	if err := game.StartJam(ended + 64_999); !errors.Is(err, engine.ErrLineupInProgress) {
-		t.Fatalf("the overtime jam should wait for the overtime lineup, got %v", err)
-	}
 	must(t, game.StartJam(ended+65_000))
 	jam := game.State()
 	if jam.Phase != engine.PhaseJam || jam.Period != 2 || jam.Jam != 2 || !jam.InOvertime || jam.JamStartLate ||
@@ -112,10 +109,6 @@ func TestScoreboardOperatorCallsATimeoutDuringOvertimeLineup(t *testing.T) {
 		t.Fatalf("undo should restore the overtime timeout, got %+v", state)
 	}
 	must(t, game.EndOfficialTimeout(ended+52_000))
-	// WFTDA 1.5.1 requires a 60s overtime lineup even when a timeout occurred during it.
-	if err := game.StartJam(ended + 52_000); !errors.Is(err, engine.ErrLineupInProgress) {
-		t.Fatalf("overtime jam must wait the full 60s overtime lineup, got %v", err)
-	}
 	must(t, game.StartJam(ended+60_000))
 	jam := game.State()
 	scorecard, _ := game.TeamJamScore(engine.JamID{Period: 2, Number: 2}, engine.Home)

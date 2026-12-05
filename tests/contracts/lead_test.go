@@ -147,22 +147,17 @@ func TestUndoingAnInjuryRestartsTheJamWithoutJamEndFlags(t *testing.T) {
 	}
 }
 
-// JamLine delta: CRG records a call-off for any team; WFTDA 2.2.2 lets only the Lead Jammer call off the jam, and a lost lead cannot call it off.
-func TestOnlyTheLeadJammerCallsOffTheJam(t *testing.T) {
+// Match CRG ScoreBoard: allow recording Calloff even if Lead was not tapped first so NSOs are never blocked mid-jam.
+func TestScorekeeperCanRecordCalloffEvenWithoutLeadTappedFirst(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())
 	jam := engine.JamID{Period: 1, Number: 1}
 	must(t, game.StartJam(1_000))
-	if err := game.SetCalloff(5_000, jam, engine.Home, true); !errors.Is(err, engine.ErrNotLeadJammer) || game.State().Phase != engine.PhaseJam {
-		t.Fatalf("a jammer without lead cannot call off, got %v", err)
+	must(t, game.SetCalloff(5_000, jam, engine.Home, true))
+	if game.State().Phase != engine.PhaseLineup {
+		t.Fatalf("calloff should end the jam even when Lead was not tapped first, got %v", game.State().Phase)
 	}
-	must(t, game.SetLead(jam, engine.Home, true))
-	must(t, game.SetLost(jam, engine.Home, true))
-	if err := game.SetCalloff(6_000, jam, engine.Home, true); !errors.Is(err, engine.ErrNotLeadJammer) {
-		t.Fatalf("a jammer who lost lead cannot call off, got %v", err)
-	}
-	must(t, game.EndJam(7_000))
-	if home := scorecard(t, game, jam, engine.Home); home.Calloff {
-		t.Fatalf("stopping the jam after lost lead is not a call-off, got %+v", home)
+	if home := scorecard(t, game, jam, engine.Home); !home.Calloff {
+		t.Fatalf("expected call-off to be recorded, got %+v", home)
 	}
 	must(t, game.StartJam(37_000))
 	next := engine.JamID{Period: 1, Number: 2}

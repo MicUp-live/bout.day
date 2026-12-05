@@ -201,9 +201,7 @@ func (g *Game) startJam(serverNowMs int64) error {
 	default:
 		return ErrInvalidTransition
 	}
-	if state.Phase != PhaseScheduled && jamGapMs < requiredGapMs {
-		return ErrLineupInProgress
-	}
+	// Officials enforce lineup timing on the track; never block StartJam if the whistle blows early.
 	jamDurationMs := g.nextJamDurationMs(&state)
 	var endedJam *jamScore
 	if continuation {

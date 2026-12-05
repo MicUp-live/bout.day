@@ -186,9 +186,7 @@ func (g *Game) RecordStarPass(jam JamID, team TeamSide, trip int) error {
 	if trip < score.FirstTrip || trip > len(score.Trips) {
 		return ErrInvalidTrip
 	}
-	if g.starPassBlockedByBoxOrLineup(jam, team) {
-		return ErrBoxStarPassForbidden
-	}
+	// Trust the Scorekeeper when refs signal a Star Pass even if PLT/PBT box state has not caught up yet.
 	score.StarPassTrip = trip
 	for next := trip; next < len(score.Trips); next++ {
 		score.Trips[next] = TripScore{AfterStarPass: score.Trips[next].BeforeStarPass}
@@ -309,58 +307,6 @@ func (g *Game) setTripScore(score *TeamJamScore, team TeamSide, trip int, points
 	score.Trips[trip-1] = points
 	g.teamPoints[teamIndex] += delta
 	return nil
-}
-
-func (g *Game) starPassBlockedByBoxOrLineup(jam JamID, team TeamSide) bool {
-	var jammerID, pivotID string
-	hasLineup := false
-	if g.lineups != nil {
-		if pair, ok := g.lineups[jam]; ok && pair[team-Home].JammerID != "" {
-			hasLineup = true
-			lineup := pair[team-Home]
-			if lineup.PivotID == "" {
-				return true
-			}
-			jammerID, pivotID = lineup.JammerID, lineup.PivotID
-		}
-	}
-	for _, trip := range g.boxTrips {
-		if trip.Ended || trip.Team != team {
-			continue
-		}
-		if trip.StartedBetweenJams && g.state.Phase != PhaseJam && trip.StartedInJam == jam && !g.tripHasPenaltyInJam(team, trip.ID, jam) {
-			// Post-whistle Star Pass for Jam N ignores between-Jam sits intended for Jam N+1.
-			continue
-		}
-		if hasLineup {
-			active := activeBoxSkater(trip)
-			if active == jammerID || active == pivotID || trip.SkaterID == jammerID || trip.SkaterID == pivotID {
-				return true
-			}
-			continue
-		}
-		if trip.Role == RoleJammer || trip.Role == RolePivot {
-			return true
-		}
-	}
-	for _, p := range g.penalties[team-Home] {
-		if p.Jam != jam || p.BoxTripID != 0 || p.CaptainServed {
-			continue
-		}
-		if p.Role == RoleJammer || p.Role == RolePivot || (hasLineup && (p.SkaterID == jammerID || p.SkaterID == pivotID)) {
-			return true
-		}
-	}
-	return false
-}
-
-func (g *Game) tripHasPenaltyInJam(team TeamSide, id BoxTripID, jam JamID) bool {
-	for _, p := range g.penalties[team-Home] {
-		if p.BoxTripID == id && p.Jam == jam {
-			return true
-		}
-	}
-	return false
 }
 
 func (g *Game) scoringClosed() bool {

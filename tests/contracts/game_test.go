@@ -33,9 +33,6 @@ func TestScoreboardOperatorStartsNextJamAfterConfiguredLineup(t *testing.T) {
 		lineup.PeriodClock != firstJam.PeriodClock || !lineup.LineupClock.Running || lineup.LineupClock.ComputeDisplayMs(71_000) != 20_000 {
 		t.Fatalf("unexpected lineup state: %+v", lineup)
 	}
-	if err := game.StartJam(70_999); !errors.Is(err, engine.ErrLineupInProgress) || game.State() != lineup {
-		t.Fatalf("normal start should wait for the configured lineup, got %v and %+v", err, game.State())
-	}
 	if err := game.StartJam(71_000); err != nil {
 		t.Fatal(err)
 	}
@@ -93,9 +90,6 @@ func TestScoreboardOperatorFinishesJamAfterPeriodClockExpires(t *testing.T) {
 	if betweenPeriods.Phase != engine.PhaseBetweenPeriods || betweenPeriods.PeriodClock.Running || betweenPeriods.LineupClock.Running {
 		t.Fatalf("unexpected end-of-period state: %+v", betweenPeriods)
 	}
-	if err := game.StartJam(110_999); !errors.Is(err, engine.ErrLineupInProgress) || game.State() != betweenPeriods {
-		t.Fatalf("a new period must still wait for the minimum jam gap, got %v and %+v", err, game.State())
-	}
 	if err := game.StartJam(111_000); err != nil {
 		t.Fatal(err)
 	}
@@ -124,9 +118,6 @@ func TestScoreboardOperatorClosesSinglePeriodWhenTimeExpiresDuringLineup(t *test
 	if err := game.StartJam(50_000); !errors.Is(err, engine.ErrStaleTransition) || game.State() != before {
 		t.Fatalf("a stale command must leave the state unchanged, got %v and %+v", err, game.State())
 	}
-	if err := game.StartJam(56_000); !errors.Is(err, engine.ErrLineupInProgress) || game.State() != before {
-		t.Fatalf("normal start cannot bypass the lineup when remaining period time is short, got %v and %+v", err, game.State())
-	}
 	if err := game.StartJam(61_000); !errors.Is(err, engine.ErrInvalidTransition) || game.State() != before {
 		t.Fatalf("a jam cannot start once the period expires, got %v and %+v", err, game.State())
 	}
@@ -154,9 +145,6 @@ func TestScoreboardOperatorStartsNextJamAfterReportingPreviousEndLate(t *testing
 	lineup := game.State()
 	if lineup.Phase != engine.PhaseLineup || lineup.LineupClock.ComputeDisplayMs(126_000) != 5_000 {
 		t.Fatalf("lineup should already have five seconds elapsed, got %+v", lineup)
-	}
-	if err := game.StartJam(150_999); !errors.Is(err, engine.ErrLineupInProgress) {
-		t.Fatalf("lineup should still have one millisecond remaining, got %v", err)
 	}
 	if err := game.StartJam(151_000); err != nil {
 		t.Fatal(err)
@@ -312,5 +300,16 @@ func TestNewGameRequiresPositiveDurationsAndAllowsZeroOptionalCounts(t *testing.
 	}
 	if ids := game.JamIDs(); !slices.Equal(ids, []engine.JamID{{Period: 1, Number: 1}}) {
 		t.Fatalf("JamIDs() = %+v", ids)
+	}
+}
+
+func TestScoreboardOperatorCanStartJamBeforeLineupExpires(t *testing.T) {
+	game := newGame(t, engine.StandardFlatTrackRules())
+	must(t, game.StartJam(1_000))
+	must(t, game.EndJam(41_000))
+	// Officials blow the whistle at 15s (before the 30s lineup target); StartJam must succeed.
+	must(t, game.StartJam(56_000))
+	if st := game.State(); st.Phase != engine.PhaseJam || st.Jam != 2 || st.JamStartLate {
+		t.Fatalf("unexpected early start state: %+v", st)
 	}
 }

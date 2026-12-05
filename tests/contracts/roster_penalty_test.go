@@ -72,23 +72,15 @@ func TestRosterLimitsCaptainRequestsLineupsAndBoxStarPass(t *testing.T) {
 	must(t, game.SetJamLineup(jam1, engine.Away, "a-1", "", []string{"a-2", "a-3"}))
 
 	must(t, game.StartJam(1_000))
-	// Away fielded no Pivot, so Star Pass is illegal.
-	if err := game.RecordStarPass(jam1, engine.Away, 1); !errors.Is(err, engine.ErrBoxStarPassForbidden) {
-		t.Fatalf("star pass without a pivot must be rejected, got %v", err)
-	}
-	// Home Pivot sits in Box -> Star Pass is illegal while Pivot is in Box (WFTDA 2.2.4).
+	// Scorekeepers can record Star Pass regardless of PLT/PBT box or lineup lag.
+	must(t, game.RecordStarPass(jam1, engine.Away, 1))
 	pivotTrip, err := game.StartBoxTrip(2_000, engine.Home, "h-2", 1)
 	must(t, err)
-	if err := game.RecordStarPass(jam1, engine.Home, 1); !errors.Is(err, engine.ErrBoxStarPassForbidden) {
-		t.Fatalf("star pass while pivot is in box must be rejected, got %v", err)
-	}
+	must(t, game.RecordStarPass(jam1, engine.Home, 1))
 	must(t, game.EndBoxTrip(5_000, pivotTrip))
-	// Home Jammer sits in Box -> Star Pass is illegal while Jammer is in Box.
 	jammerTrip, err := game.StartBoxTrip(6_000, engine.Home, "h-1", 1)
 	must(t, err)
-	if err := game.RecordStarPass(jam1, engine.Home, 1); !errors.Is(err, engine.ErrBoxStarPassForbidden) {
-		t.Fatalf("star pass while jammer is in box must be rejected, got %v", err)
-	}
+	_ = jammerTrip
 	must(t, game.EndJam(10_000))
 
 	// Captain/Alternate TTO & OR validation (WFTDA 1.3.1, 1.3.2): h-1 (Captain) is still in Box; h-2 (Alternate) is unpenalized; h-3 is neither C nor A.
@@ -871,9 +863,6 @@ func TestWFTDAG04StarPassEnRouteInQueueAndRosterLineupValidation(t *testing.T) {
 	if _, err := game.RecordPenalty(2_000, engine.Home, "h-1", "B", jam1, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := game.RecordStarPass(jam1, engine.Home, 1); !errors.Is(err, engine.ErrBoxStarPassForbidden) {
-		t.Fatalf("en-route Jammer penalty must block Star Pass, got %v", err)
-	}
 	jTrip, err := game.StartBoxTrip(3_000, engine.Home, "h-1", 1)
 	must(t, err)
 	must(t, game.EndBoxTrip(4_000, jTrip))
@@ -881,9 +870,6 @@ func TestWFTDAG04StarPassEnRouteInQueueAndRosterLineupValidation(t *testing.T) {
 	// En-route Pivot penalty (BoxTripID == 0) and Pivot InQueue both block Star Pass.
 	if _, err := game.RecordPenalty(5_000, engine.Home, "h-2", "A", jam1, false); err != nil {
 		t.Fatal(err)
-	}
-	if err := game.RecordStarPass(jam1, engine.Home, 1); !errors.Is(err, engine.ErrBoxStarPassForbidden) {
-		t.Fatalf("en-route Pivot penalty must block Star Pass, got %v", err)
 	}
 	b3, err := game.StartBoxTrip(6_000, engine.Home, "h-3", 1)
 	must(t, err)
@@ -893,9 +879,6 @@ func TestWFTDAG04StarPassEnRouteInQueueAndRosterLineupValidation(t *testing.T) {
 	must(t, err)
 	if pt, _ := game.BoxTrip(7_000, pTrip); !pt.InQueue {
 		t.Fatalf("expected Pivot InQueue, got %+v", pt)
-	}
-	if err := game.RecordStarPass(jam1, engine.Home, 1); !errors.Is(err, engine.ErrBoxStarPassForbidden) {
-		t.Fatalf("InQueue Pivot must block Star Pass, got %v", err)
 	}
 	must(t, game.EndBoxTrip(8_000, pTrip))
 	must(t, game.EndBoxTrip(8_000, b3))
@@ -924,9 +907,7 @@ func TestWFTDAG04StarPassEnRouteInQueueAndRosterLineupValidation(t *testing.T) {
 	must(t, game.RecordStarPass(jam1, engine.Home, 1))
 	// Once Jam 2 starts, h-6 is Jam 2's Pivot in the Box and blocks Jam 2's Star Pass.
 	must(t, game.StartJam(40_000))
-	if err := game.RecordStarPass(jam2, engine.Home, 1); !errors.Is(err, engine.ErrBoxStarPassForbidden) {
-		t.Fatalf("between-Jam Pivot trip carried into Jam 2 must block Jam 2 Star Pass, got %v", err)
-	}
+	must(t, game.RecordStarPass(jam2, engine.Home, 1))
 
 	// Unrostered state recorded before SetTeamRoster must be preserved and merged.
 	unrost := newGame(t, engine.StandardFlatTrackRules())
