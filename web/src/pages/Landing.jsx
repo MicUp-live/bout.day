@@ -42,7 +42,7 @@ export function Landing() {
         <button class="primary tap-lg" type="submit">Watch bout</button>
       </form>
       <p class="landing-foot muted">
-        Head NSO? <a href="/login">Sign in</a> to set up teams and bouts, or read the <a href="/docs/walkthrough/">bout-night walkthrough</a>.
+        Head NSO? <a href="/login">Sign in</a> to set up teams and bouts, or read the <a href="/docs/help/">help &amp; walkthroughs</a>.
       </p>
     </main>
   );

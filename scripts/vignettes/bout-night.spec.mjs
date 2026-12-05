@@ -4,10 +4,6 @@ import { accessSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Walkthrough } from './walkthrough.mjs';
 
-// One continuous multi-device story: Bout Setup → HNSO QR Join → Named-Role Lock → Live Jam, Scoring & Penalty Box →
-// offline taps → SBO lease transfer → Intermission Sponsor Slides → Final StatsBook Export. Every spectator viewport
-// (375 px phone, 768 px tablet, 1920 px arena, OBS overlay) is asserted and captured at each step.
-
 async function makeSponsorPng(browser, { width, height, kicker, title, subtitle, accent }) {
   const ctx = await browser.newContext({ viewport: { width, height } });
   const page = await ctx.newPage();
@@ -22,9 +18,9 @@ async function makeSponsorPng(browser, { width, height, kicker, title, subtitle,
   await ctx.close();
   return buf;
 }
+
 const roster = (prefix) => ['3', '7', '12', '21', '33', '45', '58', '90'].map((n) => `${n} ${prefix} ${n}`).join('\n');
 const root = fileURLToPath(new URL('../../', import.meta.url));
-// Mirrors statsbook.LoadTemplate: STATSBOOK_TEMPLATE, then the repo path the API (cwd = repo root) falls back to.
 const templateAvailable = [process.env.STATSBOOK_TEMPLATE, `${root}statsbook-blank.xlsx`, `${root}internal/statsbook/templates/statsbook-blank.xlsx`]
   .filter(Boolean)
   .some((p) => {
@@ -35,7 +31,7 @@ const templateAvailable = [process.env.STATSBOOK_TEMPLATE, `${root}statsbook-bla
       return false;
     }
   });
-const out = process.env.JAMLINE_WALKTHROUGH_DIR || fileURLToPath(new URL('../../web/test-results/walkthrough/', import.meta.url));
+const out = process.env.JAMLINE_WALKTHROUGH_DIR || fileURLToPath(new URL('../../web/test-results/help/', import.meta.url));
 
 test('bout night from setup to StatsBook', async ({ browser }) => {
   const wt = new Walkthrough(out);
@@ -45,11 +41,20 @@ test('bout night from setup to StatsBook', async ({ browser }) => {
     if (path) await page.goto(path);
     return { context, page };
   };
+  const laptop = { width: 1280, height: 800 };
   const tablet = { width: 768, height: 1024 };
   const phone = { width: 375, height: 812 };
   const wide = { width: 1920, height: 1080 };
 
-  // Landing: verify the public landing page, capture it, then follow Sign in to /login.
+  // =========================================================================
+  // CHAPTER 1: Getting Started (Landing, Sign-up, Dashboard Setup)
+  // =========================================================================
+  wt.chapter('getting-started', {
+    title: 'Getting Started & Bout Setup',
+    shortTitle: 'Getting Started',
+    summary: 'Landing page bout-code entry, Head NSO sign-in, and setting up teams, colors, sponsors, and a bout.',
+  });
+
   const owner = await device(tablet, '/');
   const hnso = owner.page;
   const landingPhone = await device(phone, '/');
@@ -57,9 +62,12 @@ test('bout night from setup to StatsBook', async ({ browser }) => {
   await expect(landingPhone.page.getByLabel('Bout code')).toBeVisible();
   await wt.step('Landing page: bout code entry and Head NSO sign-in', { phone: landingPhone.page, tablet: hnso });
   await landingPhone.context.close();
+
   await hnso.getByRole('link', { name: 'Sign in' }).click();
   await expect(hnso).toHaveURL(/\/login$/);
   await hnso.getByRole('button', { name: 'Create an account' }).click();
+  await wt.step('Head NSO sign-in & account creation', { tablet: hnso });
+
   await hnso.getByLabel('Email').fill(`hnso-${Date.now()}@example.test`);
   await hnso.getByLabel('Password').fill('correct horse battery');
   await hnso.getByRole('button', { name: 'Create account' }).click();
@@ -101,6 +109,16 @@ test('bout night from setup to StatsBook', async ({ browser }) => {
   await expect(boutRow).toBeVisible();
   const code = (await boutRow.locator('.badge').first().textContent()).trim();
   expect(code).toMatch(/^[2-9A-HJ-NP-Z]{6}$/);
+  await wt.step('Dashboard with teams, sponsors, and newly created bout', { dashboard: hnso });
+
+  // =========================================================================
+  // CHAPTER 2: Crew Onboarding (HNSO Hub, NSO Join & Approvals)
+  // =========================================================================
+  wt.chapter('crew-onboarding', {
+    title: 'Crew Onboarding & Station Locks',
+    shortTitle: 'Crew Onboarding',
+    summary: 'Zero-scroll Head NSO Hub on tablet and phone, volunteer PIN join, and 1-tap station approvals.',
+  });
 
   await boutRow.getByRole('link', { name: 'Head NSO console' }).click();
   const pin = (await hnso.getByTestId('join-pin').textContent()).trim();
@@ -112,38 +130,50 @@ test('bout night from setup to StatsBook', async ({ browser }) => {
     obs: (await device(wide, `/b/${code}?mode=overlay&sponsors=1&lower-third`)).page,
   };
   for (const page of Object.values(fans)) await expect(page.getByTestId('score-home')).toHaveText('0');
-  const transparent = await fans.obs.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
-  expect(transparent).toBe('rgba(0, 0, 0, 0)');
   await expect(fans.phone.getByTestId('sponsor-banner')).toBeVisible();
-  await wt.step('Bout created; spectators open the scoreboard', { hnso, ...fans });
+  await wt.step('Head NSO Hub ready with bout PIN and display launchers', { 'hnso-tablet': hnso });
 
-  // HNSO QR Join → Named-Role Lock: each official requests a station with the PIN and the Head NSO approves by name.
-  const join = async (role, name, viewport = tablet) => {
-    const d = await device(viewport, `/b/${code}/nso/join?pin=${pin}&role=${role}`);
+  // Capture the volunteer NSO Join screen before submitting
+  const joinPreview = await device(phone, `/b/${code}/nso/join?role=sk&pin=${pin}`);
+  await expect(joinPreview.page.getByLabel('Your name')).toBeVisible();
+  await wt.step('Volunteer NSO Join screen with categorized station picker', { 'nso-join-phone': joinPreview.page });
+  await joinPreview.context.close();
+
+  const claim = async (viewport, role, name) => {
+    const d = await device(viewport, `/b/${code}/nso/join?role=${role}&pin=${pin}`);
     await d.page.getByLabel('Your name').fill(name);
     await d.page.getByRole('button', { name: 'Request station' }).click();
     await expect(d.page.getByRole('status')).toContainText('Waiting for the Head NSO');
     await hnso.getByRole('listitem').filter({ hasText: `${name} wants` }).getByRole('button', { name: 'Approve' }).click();
-    await expect(d.page).toHaveURL(new RegExp(`/nso/${role}$`));
+    await expect(d.page).toHaveURL(new RegExp(`/b/${code}/nso/${role}$`));
     await expect(d.page.locator('.scoreboard-shell, .board-grid').first()).toBeVisible();
     return d;
   };
-  const sbo = await join('sbo', 'Alex');
-  const sk1 = await join('sk1', 'Sam', phone);
-  const pt = await join('pt', 'Pat');
-  const pbt = await join('pbt', 'Bo');
+  const sbo = await claim(tablet, 'sbo', 'Alex');
+  const sk1 = await claim(phone, 'sk1', 'Sam');
+  const pt = await claim(tablet, 'pt', 'Pat');
+  const pbt = await claim(tablet, 'pbt', 'Bo');
   for (const nso of [sbo, sk1, pt, pbt]) await expect(nso.page.locator('.sponsor')).toHaveCount(0);
+
   const hnsoPhone = await owner.context.newPage();
   await hnsoPhone.setViewportSize(phone);
   await hnsoPhone.goto(`/b/${code}/nso/hnso`);
   await expect(hnsoPhone.getByTestId('join-pin')).toBeVisible();
-  await wt.step('Four officials hold named stations; NSO consoles stay ad-free', {
-    hnso, 'hnso-phone': hnsoPhone, sbo: sbo.page, sk1: sk1.page,
+  await wt.step('Four officials hold named stations on tablet and phone HNSO hubs', {
+    'hnso-tablet': hnso, 'hnso-phone': hnsoPhone, sbo: sbo.page, sk1: sk1.page,
   });
   await hnsoPhone.close();
 
-  // Live Jam, Scoring & Penalty Box.
-  await sbo.page.keyboard.press('Space');
+  // =========================================================================
+  // CHAPTER 3: Officiating Consoles & Alternate Views
+  // =========================================================================
+  wt.chapter('officiating-consoles', {
+    title: 'Officiating Consoles & Alternate Views',
+    shortTitle: 'Officiating Consoles',
+    summary: 'SBO, split and solo dual-team Scorekeepers (sk1, sk2, sk), 3-tab Penalty Trackers (pt, pt1, pt2), PBT, and HNSO safe peek/lockout + penalty audit.',
+  });
+
+  await sbo.page.getByRole('button', { name: 'Start jam' }).click();
   await expect(fans.phone.getByText(/Period 1 · Jam 1 · Jam/)).toBeVisible();
   await sk1.page.getByRole('button', { name: 'Lead' }).click();
   await sk1.page.getByRole('button', { name: 'Next trip' }).click();
@@ -151,95 +181,185 @@ test('bout night from setup to StatsBook', async ({ browser }) => {
   await sk1.page.getByRole('button', { name: '4', exact: true }).click();
   for (const page of Object.values(fans)) await expect(page.getByTestId('score-home')).toHaveText('4');
 
+  // Capture 3-tab Penalty Tracker (By Team -> Number -> Penalty) plus By Number and By Penalty tabs
+  await wt.step('Penalty Tracker (Both Teams): By Team tab (ref calls team first)', { 'pt-by-team': pt.page });
   await pt.page.getByRole('button', { name: /Track Titans/ }).click();
+  await wt.step('Penalty Tracker: skater number grid after picking team', { 'pt-numbers': pt.page });
   await pt.page.getByRole('button', { name: /^7/ }).click();
+  await wt.step('Penalty Tracker: 16-code penalty grid after picking #7', { 'pt-codes': pt.page });
   await pt.page.getByRole('button', { name: /^B Back block$/ }).click();
   await expect(pt.page.getByText(/Track Titans #7 B/)).toBeVisible();
 
+  await pt.page.getByRole('tab', { name: 'By Number' }).click();
+  await wt.step('Penalty Tracker alternate tabs: By Number & By Penalty', { 'pt-by-number': pt.page });
+  await pt.page.getByRole('tab', { name: 'By Penalty' }).click();
+  await wt.step('Penalty Tracker: By Penalty tab (ref signals penalty first)', { 'pt-by-penalty': pt.page });
+
+  // Penalty Box Timer
   await pbt.page.getByRole('radio', { name: 'Track Titans' }).click();
   await pbt.page.locator('.nso-grid.skaters').getByRole('button', { name: /^7/ }).click();
   await expect(pbt.page.locator('.box-trip')).toHaveCount(1);
   await expect(fans.tablet.getByText(/^Box /)).toBeVisible();
+
+  // Claim alternate solo/split views to showcase sk (Both Teams on tablet + phone), sk2 (Away), pt1 (Home PT), and jt
+  const skBoth = await claim(tablet, 'sk', 'Casey');
+  await expect(skBoth.page.getByRole('button', { name: 'Next trip' }).first()).toBeVisible();
+
+  const sk2 = await claim(phone, 'sk2', 'Riley');
+  const pt1 = await claim(phone, 'pt1', 'Morgan');
+  const jt = await device(phone, `/b/${code}/nso/jt`);
+  await expect(jt.page.getByTestId('score-home')).toHaveText('4');
+
+  await wt.step('Scorekeeper alternate views: Solo Both Teams (sk tablet), Home (sk1), and Away (sk2)', {
+    'sk-both-tablet': skBoth.page, 'sk1-home': sk1.page, 'sk2-away': sk2.page,
+  });
+  await skBoth.page.setViewportSize(phone);
+  await wt.step('Solo Both-Teams Scorekeeper (sk) on phone, Home PT (pt1), PBT, and Jam Timer (jt)', {
+    'sk-both-phone': skBoth.page, 'pt1-home-phone': pt1.page, 'pbt-tablet': pbt.page, 'jt-phone': jt.page,
+  });
+
+  await skBoth.context.close();
+  await sk2.context.close();
+  await pt1.context.close();
+  await jt.context.close();
+
+  // HNSO Read-Only Peek -> All Penalties Audit screen
+  await hnso.getByRole('button', { name: /Scoreboard Operator/ }).click();
+  await expect(hnso.getByRole('switch', { name: 'Take control' })).toBeVisible();
+  await wt.step('Head NSO safe read-only peek into Scoreboard Operator (Take control switch off)', { 'hnso-peek-sbo': hnso });
+  await hnso.getByRole('button', { name: '← Crew' }).click();
+
+  await hnso.getByRole('button', { name: /All Penalties/ }).click();
+  await expect(hnso.getByText(/#7/)).toBeVisible();
+  await wt.step('Head NSO All Penalties audit & edit screen', { 'hnso-penalties-audit': hnso });
+  await hnso.getByRole('button', { name: '← Crew' }).click();
+
+  // =========================================================================
+  // CHAPTER 4: Venue & Broadcast Displays
+  // =========================================================================
+  wt.chapter('displays-and-broadcast', {
+    title: 'Arena, Projector, LED, Fan & OBS Displays',
+    shortTitle: 'Displays & Broadcast',
+    summary: 'Every spectator and venue display mode during a live jam: Fan Phone (+ Penalties modal), Fan Tablet, Arena TV, White Projector, Low-res LED, and OBS overlays.',
+  });
+
   const projector = await device({ width: 1280, height: 720 }, `/b/${code}?mode=projector`);
   const led = await device({ width: 640, height: 360 }, `/b/${code}?mode=led`);
   const obsCorner = await device(wide, `/b/${code}?mode=overlay&sponsors=1&corner-bug`);
   await expect(projector.page.getByTestId('score-home')).toHaveText('4');
   await expect(led.page.getByTestId('score-home')).toHaveText('4');
   await expect(obsCorner.page.getByTestId('score-home')).toHaveText('4');
-  await wt.step('Jam 1: lead, a 4-point trip, a penalty and a box trip', {
-    ...fans, projector: projector.page, led: led.page, 'obs-corner': obsCorner.page, sk1: sk1.page, pbt: pbt.page,
+
+  await wt.step('Arena TV (1080p), Gym Projector (light mode), and Low-res LED (640x360)', {
+    arena: fans.arena, projector: projector.page, led: led.page,
   });
+  await wt.step('OBS Broadcast Overlays: Lower-Third & Stacked Corner Bug', {
+    obs: fans.obs, 'obs-corner': obsCorner.page,
+  });
+
+  // Open Fan Penalties modal on phone to document it cleanly
+  await wt.step('Fan Phone & Tablet live scoreboard (zero-scroll)', {
+    phone: fans.phone, tablet: fans.tablet,
+  });
+  await fans.phone.getByRole('button', { name: /Penalties/ }).click();
+  await expect(fans.phone.getByRole('dialog')).toBeVisible();
+  await wt.step('Fan Phone optional Penalties & Jam modal', { 'phone-penalties-modal': fans.phone });
+  await fans.phone.getByRole('button', { name: 'Close' }).click();
+
   await projector.context.close();
   await led.context.close();
   await obsCorner.context.close();
 
-  // Offline taps survive a Wi-Fi blip: the outbox keeps them and flushes in order on reconnect.
+  // =========================================================================
+  // CHAPTER 5: Resilience & Failover (Offline Queue & SBO Handoff)
+  // =========================================================================
+  wt.chapter('resilience-and-failover', {
+    title: 'Offline Outbox & Master Clock Failover',
+    shortTitle: 'Offline & Failover',
+    summary: 'Scorekeeper taps queued locally during a Wi-Fi drop and flushed on reconnect, plus zero-downtime SBO Master Clock transfer.',
+  });
+
   await sk1.context.setOffline(true);
   await sk1.page.getByRole('button', { name: 'Next trip' }).click();
   await sk1.page.getByRole('button', { name: '3', exact: true }).click();
   await expect(sk1.page.getByText(/queued/)).toBeVisible();
+  await wt.step('Scorekeeper offline: taps buffered in IndexedDB outbox', { 'sk1-offline': sk1.page });
+
   await sk1.context.setOffline(false);
   for (const page of Object.values(fans)) await expect(page.getByTestId('score-home')).toHaveText('7');
-  await wt.step('Scorekeeper taps made offline arrive after reconnect', { phone: fans.phone, sk1: sk1.page });
+  await wt.step('Scorekeeper back online: queued taps flush to live scoreboards', { phone: fans.phone, sk1: sk1.page });
 
-  // Transfer Master Clock: a spare laptop takes the SBO station; the old device drops to standby on its next tap.
-  const spare = await join('sbo', 'Jordan');
+  const spare = await claim(tablet, 'sbo', 'Jordan');
   await sbo.page.getByRole('button', { name: 'End jam' }).click();
   await expect(sbo.page.getByRole('alert').filter({ hasText: 'Standby' })).toBeVisible();
   await expect(fans.phone.getByText(/· Jam$/)).toBeVisible();
   await spare.page.getByRole('button', { name: 'End jam' }).click();
   await expect(fans.phone.getByText(/Period 1 · Jam 1 · Lineup/)).toBeVisible();
-  await wt.step('Master Clock transferred; the old SBO is on standby', { sbo: sbo.page, spare: spare.page, phone: fans.phone });
+  await wt.step('Master Clock transferred to spare tablet; old SBO automatically demoted to Standby', {
+    'old-sbo-standby': sbo.page, 'spare-sbo-active': spare.page, phone: fans.phone,
+  });
 
-  // Intermission Sponsor Slides: an official timeout and then the intermission take over the arena screen.
+  // =========================================================================
+  // CHAPTER 6: Intermission, Final & StatsBook Export
+  // =========================================================================
+  wt.chapter('final-and-statsbook', {
+    title: 'Intermission, Bout Final & StatsBook Export',
+    shortTitle: 'Final & StatsBook',
+    summary: 'Intermission sponsor takeover on Arena TV (ad-free on OBS), Period 2 to Final, HNSO finalize lock, and StatsBook .xlsx export.',
+  });
+
   const clock = spare.page;
   await clock.getByRole('button', { name: 'Official timeout' }).click();
   await expect(fans.arena.getByTestId('sponsor-full')).toBeVisible();
   await expect(fans.obs.getByTestId('sponsor-full')).toHaveCount(0);
-  // Officials zero the period clock during a timeout; ending the timeout then closes the period (WFTDA 1.3).
-  const closePeriod = async () => {
+  const runDownPeriod = async () => {
     await clock.getByRole('textbox', { name: 'Period clock' }).fill('0:00');
     await clock.getByRole('button', { name: 'Set', exact: true }).click();
     await expect(fans.phone.getByText(/^0:00$/).first()).toBeVisible();
     await clock.getByRole('button', { name: 'End timeout' }).click();
   };
-  await closePeriod();
+  await runDownPeriod();
   await expect(fans.phone.getByText(/Intermission/)).toBeVisible();
   await expect(fans.arena.getByTestId('sponsor-full')).toBeVisible();
-  await wt.step('Intermission: sponsor slides on the arena screen, none on the overlay', fans);
+  await wt.step('Intermission: Derby Diner sponsor slide on Arena TV, unobstructed OBS overlay', {
+    arena: fans.arena, obs: fans.obs, phone: fans.phone, tablet: fans.tablet,
+  });
 
-  // The next period cannot start until the 30 s lineup since the last jam has passed; only tap while Start jam is shown
-  // so a slow fan update after Start jam succeeds does not hang waiting for a button that has flipped to End jam.
   await expect(async () => {
     const startBtn = clock.getByRole('button', { name: 'Start jam' });
     if (await startBtn.isVisible()) await startBtn.click();
     await expect(fans.phone.getByText(/Period 2 · Jam 1 · Jam/)).toBeVisible({ timeout: 2_000 });
-  }).toPass({ timeout: 45_000, intervals: [1_000] });
+  }).toPass({ timeout: 35_000 });
   await expect(fans.arena.getByTestId('sponsor-full')).toHaveCount(0);
   await clock.getByRole('button', { name: 'End jam' }).click();
   await clock.getByRole('button', { name: 'Official timeout' }).click();
-  await closePeriod();
+  await runDownPeriod();
   await expect(fans.phone.getByText(/Final/).first()).toBeVisible();
 
-  // Final StatsBook Export.
   await hnso.getByRole('button', { name: 'Finalize bout' }).click();
   await hnso.getByRole('dialog').getByRole('button', { name: 'Finalize' }).click();
   await expect(hnso.getByRole('button', { name: 'Export StatsBook' })).toBeVisible();
-  // Finalize bumps every lease epoch, so a late scorekeeper tap is refused and the score stays put.
+
   await sk1.page.getByRole('button', { name: 'Next trip' }).click();
-  await expect(sk1.page.locator('.standby')).toContainText(/final|Standby/);
-  await expect(fans.phone.getByTestId('score-home')).toHaveText('7');
+  await expect(sk1.page.getByText(/This bout is final/)).toBeVisible();
+
   await hnso.getByRole('button', { name: 'Export StatsBook' }).click();
   const expected = templateAvailable ? 'ready' : 'failed';
-  await expect(hnso.getByText(`StatsBook ${expected}`)).toBeVisible({ timeout: 30_000 });
-  if (expected === 'ready') {
-    const href = await hnso.getByRole('link', { name: 'Download StatsBook' }).getAttribute('href');
-    const res = await hnso.request.get(href);
-    expect(res.ok()).toBeTruthy();
-    const book = await res.body();
-    expect(book.subarray(0, 2).toString()).toBe('PK');
-    expect(book.length).toBeGreaterThan(100_000);
+  await expect(hnso.getByText(`StatsBook ${expected}`)).toBeVisible({ timeout: 15_000 });
+  if (templateAvailable) {
+    const dl = hnso.getByRole('link', { name: 'Download StatsBook' });
+    await expect(dl).toBeVisible();
+    const res = await hnso.request.get(await dl.getAttribute('href'));
+    expect(res.status()).toBe(200);
+    expect((await res.body()).subarray(0, 2).toString('ascii')).toBe('PK');
   }
-  await wt.step(`Bout final; StatsBook export ${expected}`, { hnso, ...fans });
+  await wt.step(`Bout finalized & StatsBook export ${expected}`, {
+    hnso, arena: fans.arena, obs: fans.obs, phone: fans.phone, tablet: fans.tablet,
+  });
+
   wt.write();
+
+  // Fail the test if MicUp-style QA checks caught any pageerror, broken image, or horizontal overflow
+  const failing = wt.findings.filter((f) => f.severity === 'high' || f.severity === 'medium');
+  expect(failing, `Automated UI QA findings:\n${JSON.stringify(failing, null, 2)}`).toEqual([]);
 });

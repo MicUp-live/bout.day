@@ -1,65 +1,120 @@
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { sanitizeDisplayUrl, writeHelpCenter } from './lib/help-center.mjs';
 
 const fixedModes = new Set(['obs', 'arena', 'projector', 'led']);
 
-// Walkthrough collects screenshots per device per story step (including a scrolled shot whenever a viewport overflows)
-// and writes a single HTML page at the end.
+async function settleAnimations(page) {
+  try {
+    await page.evaluate(() => {
+      const finite = document.getAnimations().filter((a) => {
+        const t = a.effect?.getComputedTiming?.();
+        return a.playState === 'running' && t && Number.isFinite(t.endTime);
+      });
+      if (!finite.length) return null;
+      return Promise.race([Promise.allSettled(finite.map((a) => a.finished)), new Promise((r) => setTimeout(r, 1000))]);
+    });
+  } catch {
+    // Ignore if navigating.
+  }
+}
+
+// Walkthrough collects screenshots across named chapters, runs MicUp-style QA checks on every beat, and publishes the Help Center.
 export class Walkthrough {
   constructor(dir) {
     this.dir = dir;
-    this.steps = [];
+    this.chapters = [];
+    this.current = null;
+    this.findings = [];
+    this.watchedPages = new WeakSet();
     mkdirSync(dir, { recursive: true });
     for (const f of readdirSync(dir)) {
-      if (f.endsWith('.png') || f === 'index.html') rmSync(join(dir, f), { force: true });
+      if (f.endsWith('.png') || f.endsWith('.html') || f.endsWith('.css') || f.endsWith('.js') || f === 'manifest.json' || f === 'shots') {
+        rmSync(join(dir, f), { recursive: true, force: true });
+      }
+    }
+    mkdirSync(join(dir, 'shots'), { recursive: true });
+  }
+
+  chapter(slug, { title, shortTitle, summary }) {
+    this.current = { slug, title, shortTitle: shortTitle ?? title, summary: summary ?? '', steps: [] };
+    this.chapters.push(this.current);
+    mkdirSync(join(this.dir, 'shots', slug), { recursive: true });
+  }
+
+  watch(page, label) {
+    if (this.watchedPages.has(page)) return;
+    this.watchedPages.add(page);
+    page.on('pageerror', (err) => {
+      this.findings.push({ severity: 'high', type: 'pageerror', label, message: err.message });
+    });
+    page.on('console', (msg) => {
+      if (msg.type() !== 'error') return;
+      const text = msg.text();
+      // Ignore expected browser network logs from intentional offline, lease-handoff (409), lineup-wait (422), and post-final (410) steps.
+      if (/Failed to load resource:.*(ERR_INTERNET_DISCONNECTED|409|410|422)/.test(text)) return;
+      this.findings.push({ severity: 'medium', type: 'console.error', label, message: text });
+    });
+  }
+
+  async inspectPage(page, label, stepTitle) {
+    try {
+      const audit = await page.evaluate(() => {
+        const overflowX = document.documentElement.scrollWidth - window.innerWidth;
+        const brokenImgs = [...document.querySelectorAll('img')]
+          .filter((img) => img.complete && img.naturalWidth === 0)
+          .map((img) => img.getAttribute('src') || img.alt || 'img');
+        return { overflowX, brokenImgs };
+      });
+      if (audit.overflowX > 4) {
+        this.findings.push({ severity: 'medium', type: 'horizontal_overflow', label, step: stepTitle, overflowPx: audit.overflowX });
+      }
+      if (audit.brokenImgs.length > 0) {
+        this.findings.push({ severity: 'high', type: 'broken_image', label, step: stepTitle, srcs: audit.brokenImgs });
+      }
+    } catch {
+      // Ignore closed/navigating page.
     }
   }
 
-  async step(title, devices) {
-    const n = this.steps.length + 1;
+  async step(title, devices, { summary = '' } = {}) {
+    if (!this.current) this.chapter('walkthrough', { title: 'Bout-Night Walkthrough', summary: '' });
+    const slug = this.current.slug;
+    const n = this.current.steps.length + 1;
     const prefix = String(n).padStart(2, '0');
     const shots = [];
-    for (const [name, page] of Object.entries(devices)) {
-      const file = `${prefix}-${name}.png`;
-      await page.screenshot({ path: join(this.dir, file), omitBackground: name === 'obs' || name.startsWith('obs-') });
-      shots.push({ name, file });
 
-      if (!fixedModes.has(name) && !name.startsWith('obs-')) {
-        const overflow = await page.evaluate(() => {
-          const el = document.documentElement;
-          return el.scrollHeight - window.innerHeight;
-        });
+    for (const [name, page] of Object.entries(devices)) {
+      this.watch(page, name);
+      await settleAnimations(page);
+      await this.inspectPage(page, name, title);
+
+      const isObs = name === 'obs' || name.startsWith('obs-');
+      const file = `${prefix}-${name}.png`;
+      const relPath = `shots/${slug}/${file}`;
+      const route = sanitizeDisplayUrl(page.url());
+      await page.screenshot({ path: join(this.dir, relPath), omitBackground: isObs });
+      shots.push({ name, relPath, route });
+
+      if (!fixedModes.has(name) && !isObs) {
+        const overflow = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
         if (overflow > 32) {
           await page.evaluate(() => {
             window.scrollTo(0, document.documentElement.scrollHeight);
-            const tabs = document.querySelector('.swipe-tabs');
-            if (tabs && tabs.scrollWidth > tabs.clientWidth + 16) tabs.scrollTo(tabs.scrollWidth, 0);
           });
-          await page.waitForTimeout(80);
+          await page.waitForTimeout(60);
           const scrolledFile = `${prefix}-${name}-scrolled.png`;
-          await page.screenshot({ path: join(this.dir, scrolledFile) });
-          shots.push({ name: `${name} (scrolled)`, file: scrolledFile });
-          await page.evaluate(() => {
-            window.scrollTo(0, 0);
-            const tabs = document.querySelector('.swipe-tabs');
-            if (tabs) tabs.scrollTo(0, 0);
-          });
+          const scrolledRel = `shots/${slug}/${scrolledFile}`;
+          await page.screenshot({ path: join(this.dir, scrolledRel) });
+          shots.push({ name: `${name} (scrolled)`, relPath: scrolledRel, route });
+          await page.evaluate(() => window.scrollTo(0, 0));
         }
       }
     }
-    this.steps.push({ n, title, shots });
+    this.current.steps.push({ n, title, summary, shots });
   }
 
   write() {
-    const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-    const body = this.steps
-      .map((s) => `<section><h2>${s.n}. ${esc(s.title)}</h2><div class="shots">${s.shots
-        .map((x) => `<figure><img src="${x.file}" alt="${esc(x.name)}" loading="lazy"><figcaption>${esc(x.name)}</figcaption></figure>`)
-        .join('')}</div></section>`)
-      .join('\n');
-    writeFileSync(
-      join(this.dir, 'index.html'),
-      `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JamLine Bout-Night Walkthrough</title><style>body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:1.5rem;line-height:1.5}header{display:flex;justify-content:space-between;align-items:baseline;gap:1rem;flex-wrap:wrap;border-bottom:1px solid #333;padding-bottom:.75rem;margin-bottom:1.5rem}a{color:#7dd3fc}section{margin-bottom:2rem}.shots{display:flex;gap:1rem;overflow-x:auto;padding-bottom:.5rem}figure{margin:0;flex:0 0 auto}img{max-block-size:420px;border:1px solid #444;background:repeating-conic-gradient(#333 0 25%,#222 0 50%) 0 0/16px 16px}figcaption{font-size:.85rem;color:#aaa;margin-top:.35rem}</style><header><h1>JamLine Bout-Night Walkthrough</h1><a href="/">Back to JamLine</a></header>\n${body}</html>\n`,
-    );
+    writeHelpCenter(this.dir, this.chapters, this.findings);
   }
 }

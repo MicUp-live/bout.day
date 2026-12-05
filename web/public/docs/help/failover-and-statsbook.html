@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Offline Failover &amp; StatsBook Export — JamLine Help</title>
+  <link rel="stylesheet" href="walkthrough.css" />
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <a class="brand" href="index.html"><strong>JamLine Help</strong></a>
+      <a class="nav-link" href="/">← Back to JamLine App</a>
+      <nav class="nav-group" aria-label="Reference Guides">
+        <span class="nav-label">Reference Guides</span>
+        <a class="nav-link " href="index.html">Help Center Hub</a>
+        <a class="nav-link " href="quickstart.html">Bout Night Quick Start</a>
+<a class="nav-link " href="nso-roles.html">NSO Roles &amp; Alternate Views</a>
+<a class="nav-link " href="displays-and-obs.html">Arena, Projector, LED &amp; OBS Displays</a>
+<a class="nav-link active" href="failover-and-statsbook.html">Offline Failover &amp; StatsBook Export</a>
+<a class="nav-link " href="faq.html">Frequently Asked Questions</a>
+      </nav>
+      <nav class="nav-group" aria-label="Visual Walkthroughs">
+        <span class="nav-label">Visual Walkthroughs</span>
+        <a class="nav-link " href="getting-started.html">Getting Started</a>
+<a class="nav-link " href="crew-onboarding.html">Crew Onboarding</a>
+<a class="nav-link " href="officiating-consoles.html">Officiating Consoles</a>
+<a class="nav-link " href="displays-and-broadcast.html">Displays &amp; Broadcast</a>
+<a class="nav-link " href="resilience-and-failover.html">Offline &amp; Failover</a>
+<a class="nav-link " href="final-and-statsbook.html">Final &amp; StatsBook</a>
+      </nav>
+    </aside>
+    <main class="main">
+      <header class="page-head">
+        <h1>Offline Failover &amp; StatsBook Export</h1>
+        <p>How JamLine handles Wi-Fi hiccups, dead SBO batteries, and post-bout StatsBook .xlsx export.</p>
+      </header>
+      <article class="guide-body">
+      <ul class="guide-list">
+        <li><strong>Brief Wi-Fi Drops:</strong> Every NSO console buffers taps in an IndexedDB FIFO outbox with idempotency keys and displays a <code>N queued</code> badge until connectivity returns, then flushes automatically in order.</li>
+        <li><strong>Master Clock Transfer:</strong> If the SBO's tablet dies, a spare device scans the join link and requests <em>Scoreboard Operator</em>. Approving it bumps the station lease epoch—immediately demoting the old device to read-only <em>Standby</em> so two clocks can never conflict.</li>
+        <li><strong>StatsBook Export:</strong> Once Regulation ends, tap <strong>Finalize bout</strong> in the HNSO Hub to lock all stations, then tap <strong>Export StatsBook</strong> to generate and download the populated <code>.xlsx</code> workbook.</li>
+      </ul>
+    </article>
+    </main>
+  </div>
+  <script src="walkthrough.js"></script>
+</body>
+</html>

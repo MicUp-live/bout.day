@@ -28,7 +28,7 @@ export function useStation(code, role, tokenOverride) {
   const status = useSignal('loading');
   const notice = useSignal('');
   const pending = useSignal(0);
-  const ctx = useMemo(() => ({ store, nso, status, notice, pending, send: () => {} }), [store]);
+  const ctx = useMemo(() => ({ store, nso, status, notice, pending, send: () => {}, refresh: () => Promise.resolve() }), [store]);
 
   useEffect(() => {
     let stop = () => {};
@@ -53,6 +53,7 @@ export function useStation(code, role, tokenOverride) {
         ingest(store, { state: snap.state, last_event_ts: snap.last_event_ts });
         if (snap.status === 'final') store.final.value = true;
       };
+      ctx.refresh = () => hydrate().catch(() => {});
       try {
         await hydrate();
       } catch (err) {

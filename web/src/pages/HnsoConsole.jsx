@@ -1,4 +1,4 @@
-import { useRef } from 'preact/hooks';
+import { useEffect, useRef } from 'preact/hooks';
 import { useSignal, useSignalEffect } from '@preact/signals';
 import { get, post } from '../state/api.js';
 import { navigate } from '../main.jsx';
@@ -8,6 +8,9 @@ import { roleNames, stationGroups } from './nso/roles.js';
 
 function PenaltyAudit({ ctx, onBack }) {
   const filter = useSignal('all');
+  useEffect(() => {
+    ctx.refresh?.();
+  }, [ctx]);
   const editing = useSignal(null);
   const dialog = useRef(null);
   const nso = ctx.nso.value;
@@ -182,6 +185,7 @@ function CrewHub({ ctx, boutId, code }) {
   const load = async () => {
     try {
       locks.value = await get(`/api/bouts/${boutId}/role-locks`);
+      ctx.refresh?.();
     } catch (err) {
       error.value = err.message;
     }
