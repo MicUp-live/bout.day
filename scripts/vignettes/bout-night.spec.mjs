@@ -133,7 +133,14 @@ test('bout night from setup to StatsBook', async ({ browser }) => {
   const pt = await join('pt', 'Pat');
   const pbt = await join('pbt', 'Bo');
   for (const nso of [sbo, sk1, pt, pbt]) await expect(nso.page.locator('.sponsor')).toHaveCount(0);
-  await wt.step('Four officials hold named stations; NSO consoles stay ad-free', { hnso, sbo: sbo.page, sk1: sk1.page });
+  const hnsoPhone = await owner.context.newPage();
+  await hnsoPhone.setViewportSize(phone);
+  await hnsoPhone.goto(`/b/${code}/nso/hnso`);
+  await expect(hnsoPhone.getByTestId('join-pin')).toBeVisible();
+  await wt.step('Four officials hold named stations; NSO consoles stay ad-free', {
+    hnso, 'hnso-phone': hnsoPhone, sbo: sbo.page, sk1: sk1.page,
+  });
+  await hnsoPhone.close();
 
   // Live Jam, Scoring & Penalty Box.
   await sbo.page.keyboard.press('Space');
@@ -144,9 +151,9 @@ test('bout night from setup to StatsBook', async ({ browser }) => {
   await sk1.page.getByRole('button', { name: '4', exact: true }).click();
   for (const page of Object.values(fans)) await expect(page.getByTestId('score-home')).toHaveText('4');
 
-  await pt.page.getByRole('radio', { name: 'Track Titans' }).click();
+  await pt.page.getByRole('button', { name: /Track Titans/ }).click();
   await pt.page.getByRole('button', { name: /^7/ }).click();
-  await pt.page.getByRole('dialog').getByRole('button', { name: 'B', exact: true }).click();
+  await pt.page.getByRole('button', { name: /^B Back block$/ }).click();
   await expect(pt.page.getByText(/Track Titans #7 B/)).toBeVisible();
 
   await pbt.page.getByRole('radio', { name: 'Track Titans' }).click();

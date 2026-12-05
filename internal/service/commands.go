@@ -67,6 +67,7 @@ type Command struct {
 	SkaterID          string         `json:"skater_id,omitempty"`
 	Penalties         int            `json:"penalties,omitempty"`
 	BoxTripID         string         `json:"box_trip_id,omitempty"`
+	PenaltyID         string         `json:"penalty_id,omitempty"`
 	RequesterSkaterID string         `json:"requester_skater_id,omitempty"`
 	Code              string         `json:"code,omitempty"`
 	CaptainServed     bool           `json:"captain_served,omitempty"`
@@ -83,6 +84,7 @@ const (
 	argTeam
 	argJam
 	argBoxTrip
+	argPenalty
 	argSkater
 	argExpected
 )
@@ -143,6 +145,8 @@ var permissions = map[string]permission{
 	"record_skater_injury": {domain: domainLineup, args: argTeam | argJam | argSkater | argValue},
 
 	"record_penalty": {domain: domainPenalty, args: argTeam | argJam | argSkater},
+	"edit_penalty":   {domain: domainPenalty, args: argPenalty | argTeam | argJam | argSkater},
+	"remove_penalty": {domain: domainPenalty, args: argPenalty},
 
 	"start_box_trip":              {domain: domainBox, args: argTeam},
 	"add_box_trip_penalty":        {domain: domainBox, args: argBoxTrip},
@@ -157,7 +161,7 @@ var permissions = map[string]permission{
 }
 
 // Team-bound roles are pinned to one side so two scorekeepers or trackers can never write each other's sheet.
-var pinnedTeam = map[string]string{RoleSK1: "home", RoleSK2: "away", RolePLT1: "home", RolePLT2: "away"}
+var pinnedTeam = map[string]string{RoleSK1: "home", RoleSK2: "away", RolePLT1: "home", RolePLT2: "away", RolePT1: "home", RolePT2: "away"}
 
 // leaseRole is the station row a command in domain d for team fences on.
 func leaseRole(d domain, team string) string {
@@ -175,7 +179,10 @@ func leaseRole(d domain, team string) string {
 		}
 		return RolePLT1
 	case domainPenalty:
-		return RolePT
+		if team == "away" {
+			return RolePT2
+		}
+		return RolePT1
 	case domainBox:
 		return RolePBT
 	}
@@ -216,6 +223,11 @@ func validArgs(p permission, cmd *Command) bool {
 			return false
 		}
 	}
+	if p.args&argPenalty != 0 {
+		if n, err := strconv.Atoi(cmd.PenaltyID); err != nil || n <= 0 {
+			return false
+		}
+	}
 	if p.args&argSkater != 0 && cmd.SkaterID == "" {
 		return false
 	}
@@ -250,6 +262,9 @@ func authorize(role string, cmd *Command) (permission, string, error) {
 	lease := leaseRole(p.domain, cmd.Team)
 	if role == RoleSK && p.domain == domainScore {
 		lease = RoleSK
+	}
+	if role == RolePT && p.domain == domainPenalty {
+		lease = RolePT
 	}
 	if role != RoleHNSO && (lease == "" || lease != role) {
 		return permission{}, "", ErrRoleNotPermitted
@@ -569,6 +584,12 @@ func applyToGame(g *engine.Game, cmd Command) (createdIDs, error) {
 		err = g.SetJamLineup(jam, team, cmd.Lineup.Jammer, cmd.Lineup.Pivot, cmd.Lineup.Blockers)
 	case "record_penalty":
 		ids.penalty, err = g.RecordPenalty(at, team, cmd.SkaterID, cmd.Code, jam, cmd.CaptainServed)
+	case "edit_penalty":
+		pn, _ := strconv.Atoi(cmd.PenaltyID)
+		ids.penalty, err = engine.PenaltyID(pn), g.EditPenalty(at, engine.PenaltyID(pn), team, cmd.SkaterID, cmd.Code, jam)
+	case "remove_penalty":
+		pn, _ := strconv.Atoi(cmd.PenaltyID)
+		ids.penalty, err = engine.PenaltyID(pn), g.RemovePenalty(at, engine.PenaltyID(pn))
 	case "record_skater_injury":
 		err = g.RecordSkaterInjury(at, jam, team, cmd.SkaterID, value)
 	case "remove_skater_from_play":

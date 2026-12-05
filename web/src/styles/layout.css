@@ -248,8 +248,8 @@
 
   .join-strip {
     margin: 0;
-    font-size: 0.88rem;
-    padding: 0.55rem 0.8rem;
+    font-size: 0.82rem;
+    padding: 0.38rem 0.65rem;
     background: oklch(13.5% 0.015 255);
     border: 1px solid var(--line);
     border-radius: var(--radius-sm);
@@ -288,17 +288,22 @@
     border-radius: var(--radius-sm);
   }
 
+  .crew-card {
+    padding: 0.8rem 0.9rem;
+    gap: 0.5rem;
+  }
+
   .station-groups {
-    gap: 0.75rem;
+    gap: 0.5rem;
   }
 
   .station-group {
-    gap: 0.35rem;
+    gap: 0.25rem;
   }
 
   .station-group-label {
     font-family: var(--font-display);
-    font-size: 0.85rem;
+    font-size: 0.8rem;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.1em;
@@ -307,16 +312,16 @@
 
   .station-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
-    gap: 0.5rem;
+    grid-template-columns: repeat(auto-fill, minmax(12.2rem, 1fr));
+    gap: 0.4rem;
   }
 
   .station-tile {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.5rem;
-    padding: 0.6rem 0.75rem;
+    gap: 0.4rem;
+    padding: 0.42rem 0.6rem;
     border-radius: var(--radius-sm);
     background: oklch(14.5% 0.015 255);
     border: 1px solid var(--line);
@@ -653,9 +658,12 @@
 
   /* NSO controls: no double-tap zoom or text selection mid-jam, and every target at least 64px. */
   .nso {
+    padding: 0.75rem 1rem;
+    gap: 0.65rem;
+
     & > header h1 {
       margin: 0;
-      font-size: 1.8rem;
+      font-size: 1.6rem;
       text-transform: uppercase;
     }
     & button {
@@ -927,6 +935,204 @@
       min-block-size: 54px;
       font-size: 1.55rem;
     }
+    .crew-card {
+      padding: 0.65rem;
+      gap: 0.45rem;
+    }
+    .station-grid {
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0.35rem;
+    }
+    .station-tile {
+      flex-direction: column;
+      align-items: stretch;
+      padding: 0.4rem 0.5rem;
+      gap: 0.3rem;
+    }
+    .station-role {
+      font-size: 0.78rem;
+    }
+    .station-holder {
+      font-size: 0.74rem;
+    }
+    .chip-link {
+      font-size: 0.76rem;
+      padding-block: 0.25rem;
+      padding-inline: 0.55rem;
+    }
+  }
+
+
+  /* HNSO zero-scroll jump tiles, read-only peek, and penalty audit */
+  .station-jump {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-inline-size: 0;
+    min-block-size: 36px;
+    padding: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    text-align: start;
+
+    &:hover {
+      filter: none;
+    }
+  }
+
+  .peek-bar {
+    justify-content: space-between;
+    padding: 0.65rem 0.85rem;
+    background: color-mix(in oklch, var(--accent) 10%, var(--surface));
+    border-color: color-mix(in oklch, var(--accent) 45%, var(--line));
+  }
+
+  .peek-title {
+    display: grid;
+    gap: 0.1rem;
+    font-size: 0.9rem;
+  }
+
+  .peek-fieldset {
+    border: none;
+    margin: 0;
+    padding: 0;
+    min-inline-size: 0;
+
+    &:disabled {
+      opacity: 0.82;
+    }
+  }
+
+  .penalty-audit-list {
+    max-block-size: 58dvh;
+    overflow-y: auto;
+  }
+
+  .penalty-audit-row {
+    justify-content: space-between;
+    padding: 0.55rem 0.75rem;
+    border-radius: var(--radius-sm);
+    background: oklch(14% 0.015 255);
+    border: 1px solid var(--line);
+    border-inline-start: 4px solid var(--team, var(--line));
+  }
+
+  /* Zero-scroll 3-tab Penalty Tracker */
+  .pt-tabs {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 0.4rem;
+    padding: 0.25rem;
+    background: oklch(13% 0.015 255);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+
+    & > button {
+      min-block-size: 44px;
+      min-inline-size: 0;
+      padding-block: 0.4rem;
+      background: transparent;
+      border-color: transparent;
+      box-shadow: none;
+
+      &[aria-selected='true'] {
+        background: var(--surface-3);
+        border-color: var(--accent-bright);
+        color: var(--accent-bright);
+      }
+    }
+  }
+
+  .pt-crumbs {
+    min-block-size: 38px;
+    gap: 0.4rem;
+  }
+
+  .pt-prompt {
+    font-size: 0.88rem;
+    font-weight: 600;
+  }
+
+  .pt-teams {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.75rem;
+  }
+
+  .pt-team-btn {
+    min-block-size: 108px;
+    display: grid;
+    place-items: center;
+    gap: 0.2rem;
+    border-block-start: 6px solid var(--team, var(--line));
+    background:
+      radial-gradient(ellipse 80% 60% at 50% 0%, color-mix(in oklch, var(--team, var(--line)) 22%, transparent), transparent 72%),
+      var(--surface);
+
+    & strong {
+      font-family: var(--font-display);
+      font-size: 1.55rem;
+      text-transform: uppercase;
+    }
+  }
+
+  .pt-num-dots {
+    display: inline-flex;
+    gap: 0.25rem;
+  }
+
+  .pt-dot-pill {
+    inline-size: 0.9rem;
+    block-size: 0.9rem;
+    border-radius: 50%;
+    background: var(--team, var(--muted));
+    color: #0b0d12;
+    font-size: 0.65rem;
+    font-weight: 800;
+    display: inline-grid;
+    place-items: center;
+  }
+
+  .pt-codes {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0.45rem;
+  }
+
+  .pt-code-btn {
+    min-block-size: 58px;
+    min-inline-size: 0;
+    padding: 0.35rem 0.25rem;
+    display: grid;
+    place-items: center;
+    gap: 0.1rem;
+
+    & strong {
+      font-family: var(--font-display);
+      font-size: 1.45rem;
+      line-height: 1;
+    }
+    & small {
+      font-size: 0.68rem;
+      color: var(--muted);
+      line-height: 1.1;
+      text-align: center;
+    }
+  }
+
+  .pt-recorded {
+    margin: 0;
+    padding: 0.45rem 0.75rem;
+    border-radius: var(--radius-sm);
+    background: color-mix(in oklch, var(--ok) 14%, var(--surface));
+    border: 1px solid color-mix(in oklch, var(--ok) 45%, var(--line));
+    color: var(--ok);
+    font-weight: 600;
+    font-size: 0.9rem;
   }
 
   .fan-link {

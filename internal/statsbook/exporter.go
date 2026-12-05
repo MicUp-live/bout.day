@@ -49,7 +49,7 @@ var periodFirstRow = [2]int{4, 46}
 var igrfRole = map[string]string{
 	service.RoleSBO: "ScoreBoard Operator", service.RoleSK: "Scorekeeper", service.RoleSK1: "Scorekeeper", service.RoleSK2: "Scorekeeper",
 	service.RolePLT1: "Penalty Lineup Tracker", service.RolePLT2: "Penalty Lineup Tracker",
-	service.RolePT: "Penalty Tracker", service.RolePBT: "Penalty Box Timer",
+	service.RolePT: "Penalty Tracker", service.RolePT1: "Penalty Tracker", service.RolePT2: "Penalty Tracker", service.RolePBT: "Penalty Box Timer",
 }
 
 // Filename is the WFTDA naming convention, STATS-YYYY-MM-DD_Home_vs_Away.xlsx.
@@ -189,8 +189,8 @@ func fillIGRF(w *writer, d service.StatsbookData, names map[string][]string) {
 		w.set("Lineups", 15, row, first(names[service.RolePLT1]))
 		w.set("Lineups", 41, row, first(names[service.RolePLT2]))
 	}
-	w.set("Penalties", 13, 1, first(names[service.RolePT]))
-	w.set("Penalties", 41, 1, first(names[service.RolePT]))
+	w.set("Penalties", 13, 1, first(append(names[service.RolePT1], names[service.RolePT]...)))
+	w.set("Penalties", 41, 1, first(append(names[service.RolePT2], names[service.RolePT]...)))
 	w.set("Penalty Box", 11, 1, first(names[service.RolePBT]))
 	w.set("Penalty Box", 28, 1, first(names[service.RolePBT]))
 }

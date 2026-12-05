@@ -21,6 +21,7 @@ type PenaltyRecord struct {
 var (
 	ErrInvalidPenaltyCode   = errors.New("penalty code is not a valid WFTDA penalty code")
 	ErrInvalidPenaltyTarget = errors.New("captain-served penalty must target the team's designated captain")
+	ErrUnknownPenalty       = errors.New("penalty does not exist")
 )
 
 var validPenaltyCodes = map[string]bool{
@@ -134,4 +135,75 @@ func (g *Game) SkaterPenalties(team TeamSide) []PenaltyRecord {
 		return nil
 	}
 	return slices.Clone(g.penalties[team-Home])
+}
+
+func (g *Game) EditPenalty(serverNowMs int64, id PenaltyID, team TeamSide, skaterID, code string, jam JamID) error {
+	if serverNowMs < g.lastCommandMs {
+		return ErrStaleTransition
+	}
+	if team != Home && team != Away {
+		return ErrUnknownTeam
+	}
+	if g.state.Phase == PhaseScheduled || g.state.Phase == PhaseRegulationEnded {
+		return ErrInvalidTransition
+	}
+	if _, ok := g.jamScores[jam]; !ok {
+		return ErrUnknownJam
+	}
+	if skaterID == "" {
+		return ErrUnknownSkater
+	}
+	if !validPenaltyCodes[code] {
+		return ErrInvalidPenaltyCode
+	}
+	if len(g.rosters[team-Home]) > 0 {
+		if _, ok := g.findSkater(team, skaterID); !ok {
+			return ErrUnknownSkater
+		}
+	}
+	for sideIdx := 0; sideIdx < 2; sideIdx++ {
+		for i, rec := range g.penalties[sideIdx] {
+			if rec.ID != id {
+				continue
+			}
+			role := g.skaterRoleForJam(jam, team, skaterID)
+			if role == "" {
+				role = RoleBlocker
+			}
+			rec.Team = team
+			rec.SkaterID = skaterID
+			rec.Code = code
+			rec.Jam = jam
+			rec.Role = role
+			if sideIdx == int(team-Home) {
+				g.penalties[sideIdx][i] = rec
+			} else {
+				g.penalties[sideIdx] = append(g.penalties[sideIdx][:i], g.penalties[sideIdx][i+1:]...)
+				g.penalties[team-Home] = append(g.penalties[team-Home], rec)
+			}
+			g.lastCommandMs = serverNowMs
+			return nil
+		}
+	}
+	return ErrUnknownPenalty
+}
+
+func (g *Game) RemovePenalty(serverNowMs int64, id PenaltyID) error {
+	if serverNowMs < g.lastCommandMs {
+		return ErrStaleTransition
+	}
+	if g.state.Phase == PhaseScheduled || g.state.Phase == PhaseRegulationEnded {
+		return ErrInvalidTransition
+	}
+	for sideIdx := 0; sideIdx < 2; sideIdx++ {
+		for i, rec := range g.penalties[sideIdx] {
+			if rec.ID != id {
+				continue
+			}
+			g.penalties[sideIdx] = append(g.penalties[sideIdx][:i], g.penalties[sideIdx][i+1:]...)
+			g.lastCommandMs = serverNowMs
+			return nil
+		}
+	}
+	return ErrUnknownPenalty
 }

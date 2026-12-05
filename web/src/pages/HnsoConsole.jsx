@@ -2,15 +2,183 @@ import { useRef } from 'preact/hooks';
 import { useSignal, useSignalEffect } from '@preact/signals';
 import { get, post } from '../state/api.js';
 import { navigate } from '../main.jsx';
-import { StationFrame, useStation } from './nso/Station.jsx';
-import { AllRoles } from './nso/AllRoles.jsx';
+import { panels, StationFrame, useStation } from './nso/Station.jsx';
+import { penaltyCodes } from './nso/Pt.jsx';
 import { roleNames, stationGroups } from './nso/roles.js';
 
-function Crew({ boutId, code }) {
+function PenaltyAudit({ ctx, onBack }) {
+  const filter = useSignal('all');
+  const editing = useSignal(null);
+  const dialog = useRef(null);
+  const nso = ctx.nso.value;
+  if (!nso) return null;
+
+  const rosterOf = (t) => nso.teams[t]?.roster ?? [];
+  const numberOf = (t, id) => rosterOf(t).find((r) => r.id === id)?.number ?? '?';
+  const list = (nso.penalties ?? [])
+    .toReversed()
+    .filter((p) => filter.value === 'all' || p.team === filter.value);
+
+  const openEdit = (pen) => {
+    editing.value = { ...pen };
+    dialog.current?.showModal();
+  };
+
+  const saveEdit = (e) => {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const cur = editing.value;
+    ctx.send({
+      type: 'edit_penalty',
+      penalty_id: cur.penalty_id,
+      team: f.get('team'),
+      skater_id: f.get('skater_id'),
+      code: f.get('code'),
+      period: Number(f.get('period')),
+      jam: Number(f.get('jam')),
+    });
+    dialog.current?.close();
+  };
+
+  const remove = (pen) => {
+    ctx.send({ type: 'remove_penalty', penalty_id: pen.penalty_id });
+  };
+
+  return (
+    <section class="card stack" aria-label="all penalties">
+      <div class="row crew-head">
+        <button class="btn-compact" type="button" onClick={onBack}>← Crew</button>
+        <h2>All Penalties ({list.length})</h2>
+        <div class="row">
+          <button class="btn-compact" type="button" aria-pressed={filter.value === 'all'} onClick={() => (filter.value = 'all')}>All</button>
+          <button class="btn-compact" type="button" aria-pressed={filter.value === 'home'} onClick={() => (filter.value = 'home')}>{nso.teams.home.name}</button>
+          <button class="btn-compact" type="button" aria-pressed={filter.value === 'away'} onClick={() => (filter.value = 'away')}>{nso.teams.away.name}</button>
+        </div>
+      </div>
+
+      {list.length === 0 ? (
+        <p class="muted">No penalties recorded yet.</p>
+      ) : (
+        <ul class="stack list-reset penalty-audit-list">
+          {list.map((p) => (
+            <li key={p.penalty_id} class="row penalty-audit-row" style={{ '--team': nso.teams[p.team]?.color_hex }}>
+              <div class="row">
+                <strong class="mono">#{numberOf(p.team, p.skater_id)}</strong>
+                <span>{nso.teams[p.team]?.name}</span>
+                <span class="badge">{p.code}</span>
+                <span class="muted">P{p.period} · J{p.jam}</span>
+              </div>
+              <div class="row">
+                <button class="btn-compact" type="button" onClick={() => openEdit(p)}>Edit</button>
+                <button class="btn-compact danger" type="button" onClick={() => remove(p)}>Delete</button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <dialog ref={dialog} aria-label="edit penalty">
+        {editing.value && (
+          <form class="stack" onSubmit={saveEdit}>
+            <h2>Edit Penalty</h2>
+            <label class="stack">Team
+              <select
+                name="team"
+                value={editing.value.team}
+                onChange={(e) => {
+                  const t = e.currentTarget.value;
+                  const firstSkater = rosterOf(t)[0]?.id ?? '';
+                  editing.value = { ...editing.value, team: t, skater_id: firstSkater };
+                }}
+              >
+                <option value="home">{nso.teams.home.name}</option>
+                <option value="away">{nso.teams.away.name}</option>
+              </select>
+            </label>
+            <label class="stack">Skater
+              <select name="skater_id" value={editing.value.skater_id}>
+                {rosterOf(editing.value.team).map((sk) => (
+                  <option key={sk.id} value={sk.id}>#{sk.number} {sk.name}</option>
+                ))}
+              </select>
+            </label>
+            <label class="stack">Penalty code
+              <select name="code" value={editing.value.code}>
+                {penaltyCodes.map(([c, label]) => (
+                  <option key={c} value={c}>{c} — {label}</option>
+                ))}
+              </select>
+            </label>
+            <div class="row">
+              <label class="stack">Period<input name="period" type="number" min={1} max={9} value={editing.value.period} /></label>
+              <label class="stack">Jam<input name="jam" type="number" min={1} max={99} value={editing.value.jam} /></label>
+            </div>
+            <div class="row">
+              <button type="button" onClick={() => dialog.current?.close()}>Cancel</button>
+              <button class="primary" type="submit">Save</button>
+            </div>
+          </form>
+        )}
+      </dialog>
+    </section>
+  );
+}
+
+function RolePeek({ ctx, role, holder, boutId, onBack, onRefresh }) {
+  const locked = useSignal(false);
+  const busy = useSignal(false);
+  const Panel = panels[role];
+
+  const toggleLock = async () => {
+    if (locked.value) {
+      locked.value = false;
+      return;
+    }
+    busy.value = true;
+    try {
+      if (holder) {
+        await post(`/api/bouts/${boutId}/role-locks/revoke`, { role });
+        await onRefresh();
+      }
+      locked.value = true;
+    } finally {
+      busy.value = false;
+    }
+  };
+
+  return (
+    <section class="stack" aria-label={`peek ${role}`}>
+      <div class="card peek-bar row">
+        <button class="btn-compact" type="button" onClick={onBack}>← Crew</button>
+        <div class="peek-title">
+          <strong>{roleNames[role] ?? role}</strong>
+          <span class="muted">{locked.value ? 'Control active (station locked out)' : holder ? `Read-only · held by ${holder}` : 'Read-only · station open'}</span>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={locked.value}
+          class={locked.value ? 'btn-compact danger' : 'btn-compact primary'}
+          disabled={busy.value}
+          onClick={toggleLock}
+        >
+          {locked.value ? 'Release control' : 'Take control'}
+        </button>
+      </div>
+      <fieldset class="peek-fieldset" disabled={!locked.value}>
+        <Panel ctx={ctx} role={role} />
+      </fieldset>
+    </section>
+  );
+}
+
+function CrewHub({ ctx, boutId, code }) {
   const locks = useSignal(null);
   const statsbook = useSignal(null);
   const error = useSignal('');
+  const view = useSignal('hub'); // 'hub' | 'penalties' | <role>
   const confirmFinal = useRef(null);
+
   const load = async () => {
     try {
       locks.value = await get(`/api/bouts/${boutId}/role-locks`);
@@ -37,14 +205,36 @@ function Crew({ boutId, code }) {
       error.value = `${err.code ?? 'ERROR'}: ${err.message}`;
     }
   };
+
   const l = locks.value;
   if (!l) return null;
+
+  if (view.value === 'penalties') {
+    return <PenaltyAudit ctx={ctx} onBack={() => (view.value = 'hub')} />;
+  }
+
+  const byRole = new Map(l.stations.map((st) => [st.role, st]));
+  if (view.value !== 'hub' && panels[view.value]) {
+    return (
+      <RolePeek
+        ctx={ctx}
+        role={view.value}
+        holder={byRole.get(view.value)?.official_name ?? ''}
+        boutId={boutId}
+        onBack={() => (view.value = 'hub')}
+        onRefresh={load}
+      />
+    );
+  }
+
   const joinUrl = `${location.origin}/b/${code}/nso/join?pin=${l.join_pin}`;
   const pending = l.requests.filter((r) => r.status === 'pending');
+  const penCount = ctx.nso.value?.penalties?.length ?? 0;
+
   return (
     <section class="card stack crew-card" aria-label="crew">
       <div class="row crew-head">
-        <h2>Crew</h2>
+        <h2>Head NSO Hub</h2>
         <div class="pin-box row">
           <span class="muted">PIN</span>
           <strong class="mono pin-code" data-testid="join-pin">{l.join_pin}</strong>
@@ -62,6 +252,7 @@ function Crew({ boutId, code }) {
         <a class="chip-link" href={`/b/${code}?mode=led`} target="_blank" rel="noopener">Low-res LED</a>
         <a class="chip-link" href={`/b/${code}?mode=overlay&sponsors=1&lower-third`} target="_blank" rel="noopener">OBS overlay</a>
       </div>
+
       {pending.length > 0 && (
         <div class="stack">
           <h3>Waiting for approval</h3>
@@ -78,46 +269,44 @@ function Crew({ boutId, code }) {
           </ul>
         </div>
       )}
-      <h3>Stations</h3>
+
       <div class="station-groups stack">
-        {(() => {
-          const byRole = new Map(l.stations.map((st) => [st.role, st]));
-          const known = new Set(stationGroups.flatMap((g) => g.roles));
-          const extra = l.stations.filter((st) => !known.has(st.role)).map((st) => st.role);
-          const groups = extra.length ? [...stationGroups, { label: 'Other', roles: extra }] : stationGroups;
-          return groups.map((g) => {
-            const items = g.roles.map((r) => byRole.get(r)).filter(Boolean);
-            if (!items.length) return null;
-            return (
-              <div key={g.label} class="station-group stack">
-                <span class="station-group-label">{g.label}</span>
-                <ul class="station-grid list-reset">
-                  {items.map((st) => (
-                    <li key={st.role} class={`station-tile ${st.official_name ? 'occupied' : 'open'}`}>
-                      <div class="station-info">
-                        <span class={`station-dot ${st.official_name ? 'live' : ''}`} aria-hidden="true" />
-                        <div class="station-text">
-                          <span class="station-role">{roleNames[st.role] ?? st.role}</span>
-                          <span class={st.official_name ? 'station-holder' : 'muted'}>{st.official_name || 'open'}</span>
-                        </div>
-                      </div>
-                      {st.official_name && (
-                        <button class="btn-compact danger" type="button" onClick={act(() => post(`/api/bouts/${boutId}/role-locks/revoke`, { role: st.role }))}>Revoke</button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            );
-          });
-        })()}
+        {stationGroups.map((g) => {
+          const items = g.roles.map((r) => byRole.get(r)).filter(Boolean);
+          if (!items.length) return null;
+          return (
+            <div key={g.label} class="station-group stack">
+              <span class="station-group-label">{g.label}</span>
+              <ul class="station-grid list-reset">
+                {items.map((st) => (
+                  <li key={st.role} class={`station-tile ${st.official_name ? 'occupied' : 'open'}`}>
+                    <button type="button" class="station-jump" onClick={() => (view.value = st.role)}>
+                      <span class={`station-dot ${st.official_name ? 'live' : ''}`} aria-hidden="true" />
+                      <span class="station-text">
+                        <span class="station-role">{roleNames[st.role] ?? st.role}</span>
+                        <span class={st.official_name ? 'station-holder' : 'muted'}>{st.official_name || 'open'}</span>
+                      </span>
+                    </button>
+                    {st.official_name && (
+                      <button class="btn-compact danger" type="button" onClick={act(() => post(`/api/bouts/${boutId}/role-locks/revoke`, { role: st.role }))}>Revoke</button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })}
       </div>
+
       <div class="row crew-actions">
+        <button class="btn-compact" type="button" onClick={() => (view.value = 'penalties')}>
+          All Penalties ({penCount})
+        </button>
         {l.status !== 'final' && (
-          <button class="danger" type="button" onClick={() => confirmFinal.current.showModal()}>Finalize bout</button>
+          <button class="btn-compact danger" type="button" onClick={() => confirmFinal.current.showModal()}>Finalize bout</button>
         )}
         {l.status === 'final' && (
-          <button class="primary" type="button" onClick={act(async () => (statsbook.value = await post(`/api/bouts/${boutId}/statsbook`)))}>Export StatsBook</button>
+          <button class="btn-compact primary" type="button" onClick={act(async () => (statsbook.value = await post(`/api/bouts/${boutId}/statsbook`)))}>Export StatsBook</button>
         )}
         {statsbook.value && <span class="badge">StatsBook {statsbook.value.status}</span>}
         {statsbook.value?.url && <a class="chip-link" href={statsbook.value.url}>Download StatsBook</a>}
@@ -141,13 +330,12 @@ function Console({ code, boutId, token }) {
   const ctx = useStation(code, 'hnso', token);
   return (
     <StationFrame ctx={ctx} role="hnso">
-      <Crew boutId={boutId} code={code} />
-      <AllRoles ctx={ctx} />
+      <CrewHub ctx={ctx} boutId={boutId} code={code} />
     </StationFrame>
   );
 }
 
-// HnsoConsole signs the owner's session into a bout-scoped hnso token, then runs every station plus crew management.
+// HnsoConsole signs the owner's session into a bout-scoped hnso token, then shows the zero-scroll HNSO Mission Control hub.
 export function HnsoConsole({ code }) {
   const grant = useSignal(null);
   const error = useSignal('');
