@@ -26,7 +26,7 @@ self.addEventListener('fetch', (event) => {
           fetch(event.request).then((res) => {
             if (res.ok || res.type === 'opaque') {
               const copy = res.clone();
-              caches.open(CACHE).then((c) => c.put(event.request, copy));
+              void caches.open(CACHE).then((c) => c.put(event.request, copy)).catch(() => {});
             }
             return res;
           }),
@@ -49,7 +49,7 @@ self.addEventListener('fetch', (event) => {
         fetch(event.request).then((res) => {
           if (res.ok && (url.pathname.startsWith('/assets/') || PRECACHE.includes(url.pathname))) {
             const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(event.request, copy));
+            void caches.open(CACHE).then((c) => c.put(event.request, copy)).catch(() => {});
           }
           return res;
         }),

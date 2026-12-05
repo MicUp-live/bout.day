@@ -198,8 +198,8 @@ function CrewHub({ ctx, boutId, code }) {
     }
   };
   useSignalEffect(() => {
-    load();
-    const id = setInterval(load, 3000);
+    void load();
+    const id = setInterval(() => { void load(); }, 3000);
     return () => clearInterval(id);
   });
   useSignalEffect(() => {

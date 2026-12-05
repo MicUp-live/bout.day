@@ -1,7 +1,8 @@
 import { defineConfig } from '@playwright/test';
 
 const port = process.env.JAMLINE_VIGNETTE_PORT ?? '18080';
-const liveUrl = process.env.JAMLINE_BASE_URL?.replace(/\/+$/, '');
+const trimSlash = (s) => { while (s?.endsWith('/')) s = s.slice(0, -1); return s; };
+const liveUrl = trimSlash(process.env.JAMLINE_BASE_URL);
 
 // When JAMLINE_BASE_URL is set (e.g. https://jamline.micup.live), run against the live deployment without booting
 // a local Go API server. Otherwise Playwright owns the local Go server for the run and stops it afterwards.
@@ -28,7 +29,7 @@ export default defineConfig({
           stderr: 'pipe',
           env: {
             JAMLINE_LISTEN: `127.0.0.1:${port}`,
-            JAMLINE_DATABASE_URL: process.env.JAMLINE_DATABASE_URL ?? 'postgres://jamline:jamline@127.0.0.1:5432/jamline',
+            JAMLINE_DATABASE_URL: process.env.JAMLINE_DATABASE_URL ?? 'postgres://jamline@127.0.0.1:5432/jamline?sslmode=disable',
             JAMLINE_TOKEN_KEY: 'vignette-only-token-key-not-a-secret-0123456789',
             JAMLINE_WEB_DIR: 'web/dist',
             JAMLINE_LOCAL_OBJECTS: 'web/test-results/objects',

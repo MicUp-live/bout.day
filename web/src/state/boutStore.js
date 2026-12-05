@@ -66,7 +66,7 @@ export function connectBout({ boutId, code, realtime, token, store, isBusy }) {
     onEvent: (delta) => { if (!isBusy?.()) ingest(store, delta); },
     onState: (s) => {
       store.connection.value = s === 'resync' ? 'live' : s;
-      if ((s === 'live' || s === 'resync') && !isBusy?.()) catchUp();
+      if ((s === 'live' || s === 'resync') && !isBusy?.()) void catchUp();
     },
   });
 }

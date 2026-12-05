@@ -1,6 +1,6 @@
 // AppSync Events WebSocket client: one socket, one subscription, reconnect with backoff. Auth is either the public
 // API key (spectators) or a role token checked by the appsync-auth Lambda (NSO and Head NSO consoles).
-const b64url = (obj) => btoa(JSON.stringify(obj)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+const b64url = (obj) => btoa(JSON.stringify(obj)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 
 export function subscribe({ realtime, channel, token, onEvent, onState }) {
   let ws;

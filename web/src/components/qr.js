@@ -136,7 +136,8 @@ export function encodeQrMatrix(text) {
   // Place codewords in upward/downward 2-column zigzag with Mask 0 ((r + c) % 2 === 0)
   let bitIdx = 0;
   let up = true;
-  for (let right = n - 1; right >= 1; right -= 2) {
+  let right = n - 1;
+  while (right >= 1) {
     if (right === 6) right = 5;
     for (let step = 0; step < n; step++) {
       const r = up ? n - 1 - step : step;
@@ -148,6 +149,7 @@ export function encodeQrMatrix(text) {
       }
     }
     up = !up;
+    right -= 2;
   }
   return grid;
 }

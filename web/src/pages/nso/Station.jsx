@@ -89,7 +89,7 @@ export function useStation(code, role, tokenOverride) {
         store.state.value = applyOptimistic(s, full, at);
         return outbox.enqueue(full).finally(() => (pending.value = outbox.count.value));
       };
-      outbox.flush();
+      void outbox.flush();
       const stopConn = connectBout({ boutId: pub.bout_id, code, realtime: pub.realtime, token, store, isBusy: () => outbox.count.value > 0 });
       const stopRoster = store.lastEvent.subscribe((ev) => {
         if (ev?.type === 'set_team_roster') hydrate().catch(() => {});

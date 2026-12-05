@@ -56,5 +56,5 @@ function App() {
 render(<App />, document.getElementById('app'));
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js');
+  void navigator.serviceWorker.register('/sw.js').catch(() => {});
 }

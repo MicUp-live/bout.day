@@ -7,11 +7,11 @@ export function useWakeLock(active) {
     let lock;
     const take = () => navigator.wakeLock.request('screen').then((l) => (lock = l)).catch(() => {});
     const onVis = () => document.visibilityState === 'visible' && take();
-    take();
+    void take();
     document.addEventListener('visibilitychange', onVis);
     return () => {
       document.removeEventListener('visibilitychange', onVis);
-      lock?.release();
+      void lock?.release().catch(() => {});
     };
   }, [active]);
 }

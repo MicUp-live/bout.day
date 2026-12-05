@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import { expect } from '../../../web/node_modules/@playwright/test/index.mjs';
 
 export const VIEWPORTS = {
@@ -25,7 +26,7 @@ export async function setupBout(browser, { title = 'Bout Night' } = {}) {
     await hnso.getByRole('button', { name: 'Sign in' }).click();
   } else {
     await hnso.getByRole('button', { name: 'Create an account' }).click();
-    await hnso.getByLabel('Email').fill(`hnso-${Date.now()}-${Math.floor(Math.random() * 1e4)}@example.test`);
+    await hnso.getByLabel('Email').fill(`hnso-${Date.now()}-${randomInt(1e4)}@example.test`);
     await hnso.getByLabel('Password').fill('correct horse battery');
     await hnso.getByRole('button', { name: 'Create account' }).click();
   }
