@@ -103,7 +103,7 @@ export function useStation(code, role, tokenOverride) {
   return ctx;
 }
 
-export const panels = { sbo: Sbo, sk1: Sk, sk2: Sk, plt1: Plt, plt2: Plt, pt: Pt, pbt: Pbt };
+export const panels = { sbo: Sbo, sk: Sk, sk1: Sk, sk2: Sk, plt1: Plt, plt2: Plt, pt: Pt, pbt: Pbt };
 
 export function StationFrame({ ctx, role, children }) {
   const { status, notice, store, nso, pending } = ctx;

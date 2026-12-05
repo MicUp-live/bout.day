@@ -124,8 +124,8 @@ func TestBoutCreationSeedsStationsRostersAndRuleset(t *testing.T) {
 	if len(bout.ShortCode) != 6 || len(bout.JoinPIN) != 6 || bout.Status != "scheduled" {
 		t.Fatalf("bout view: %+v", bout)
 	}
-	if n := b.count(t, `SELECT COUNT(*) FROM bout_role_leases WHERE bout_id = $1 AND active_device_id IS NULL AND lease_epoch = 1`, bout.ID); n != 7 {
-		t.Fatalf("want 7 unlocked epoch-1 station leases, got %d", n)
+	if n := b.count(t, `SELECT COUNT(*) FROM bout_role_leases WHERE bout_id = $1 AND active_device_id IS NULL AND lease_epoch = 1`, bout.ID); n != len(service.LeaseRoles) {
+		t.Fatalf("want %d unlocked epoch-1 station leases, got %d", len(service.LeaseRoles), n)
 	}
 	if n := b.count(t, `SELECT COUNT(*) FROM bout_teams WHERE bout_id = $1`, bout.ID); n != 2 {
 		t.Fatalf("want 2 bout_teams rows, got %d", n)

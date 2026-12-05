@@ -4,7 +4,7 @@ import { get, post } from '../state/api.js';
 import { navigate } from '../main.jsx';
 import { StationFrame, useStation } from './nso/Station.jsx';
 import { AllRoles } from './nso/AllRoles.jsx';
-import { roleNames } from './nso/roles.js';
+import { roleNames, stationGroups } from './nso/roles.js';
 
 function Crew({ boutId, code }) {
   const locks = useSignal(null);
@@ -79,22 +79,39 @@ function Crew({ boutId, code }) {
         </div>
       )}
       <h3>Stations</h3>
-      <ul class="station-grid list-reset">
-        {l.stations.map((st) => (
-          <li key={st.role} class={`station-tile ${st.official_name ? 'occupied' : 'open'}`}>
-            <div class="station-info">
-              <span class={`station-dot ${st.official_name ? 'live' : ''}`} aria-hidden="true" />
-              <div class="station-text">
-                <span class="station-role">{roleNames[st.role]}</span>
-                <span class={st.official_name ? 'station-holder' : 'muted'}>{st.official_name || 'open'}</span>
+      <div class="station-groups stack">
+        {(() => {
+          const byRole = new Map(l.stations.map((st) => [st.role, st]));
+          const known = new Set(stationGroups.flatMap((g) => g.roles));
+          const extra = l.stations.filter((st) => !known.has(st.role)).map((st) => st.role);
+          const groups = extra.length ? [...stationGroups, { label: 'Other', roles: extra }] : stationGroups;
+          return groups.map((g) => {
+            const items = g.roles.map((r) => byRole.get(r)).filter(Boolean);
+            if (!items.length) return null;
+            return (
+              <div key={g.label} class="station-group stack">
+                <span class="station-group-label">{g.label}</span>
+                <ul class="station-grid list-reset">
+                  {items.map((st) => (
+                    <li key={st.role} class={`station-tile ${st.official_name ? 'occupied' : 'open'}`}>
+                      <div class="station-info">
+                        <span class={`station-dot ${st.official_name ? 'live' : ''}`} aria-hidden="true" />
+                        <div class="station-text">
+                          <span class="station-role">{roleNames[st.role] ?? st.role}</span>
+                          <span class={st.official_name ? 'station-holder' : 'muted'}>{st.official_name || 'open'}</span>
+                        </div>
+                      </div>
+                      {st.official_name && (
+                        <button class="btn-compact danger" type="button" onClick={act(() => post(`/api/bouts/${boutId}/role-locks/revoke`, { role: st.role }))}>Revoke</button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
               </div>
-            </div>
-            {st.official_name && (
-              <button class="btn-compact danger" type="button" onClick={act(() => post(`/api/bouts/${boutId}/role-locks/revoke`, { role: st.role }))}>Revoke</button>
-            )}
-          </li>
-        ))}
-      </ul>
+            );
+          });
+        })()}
+      </div>
       <div class="row crew-actions">
         {l.status !== 'final' && (
           <button class="danger" type="button" onClick={() => confirmFinal.current.showModal()}>Finalize bout</button>

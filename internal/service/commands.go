@@ -248,6 +248,9 @@ func authorize(role string, cmd *Command) (permission, string, error) {
 		}
 	}
 	lease := leaseRole(p.domain, cmd.Team)
+	if role == RoleSK && p.domain == domainScore {
+		lease = RoleSK
+	}
 	if role != RoleHNSO && (lease == "" || lease != role) {
 		return permission{}, "", ErrRoleNotPermitted
 	}

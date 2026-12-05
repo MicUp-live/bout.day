@@ -13,6 +13,7 @@ import (
 const (
 	RoleSBO  = "sbo"
 	RoleJT   = "jt"
+	RoleSK   = "sk"
 	RoleSK1  = "sk1"
 	RoleSK2  = "sk2"
 	RolePLT1 = "plt1"

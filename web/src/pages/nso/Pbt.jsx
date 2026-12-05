@@ -45,8 +45,9 @@ export function Pbt({ ctx }) {
   return (
     <section class="stack" aria-label="penalty box">
       <label class="row"><input type="checkbox" checked={sound.value} onChange={(e) => (sound.value = e.currentTarget.checked)} /> Beep at Stand and Done</label>
+      <div class="box-pair">
       {['home', 'away'].map((t) => (
-        <div key={t} class="card">
+        <div key={t} class="card box-card" style={{ '--team': nso.teams[t].color_hex }}>
           <h2>{nso.teams[t].name} box</h2>
           {(s.teams?.[t]?.box ?? []).map((b) => (
             <div key={b.box_trip_id} class="row box-trip">
@@ -61,6 +62,7 @@ export function Pbt({ ctx }) {
           ))}
         </div>
       ))}
+      </div>
       <h2>Seat a skater</h2>
       <div class="row" role="radiogroup" aria-label="team">
         {['home', 'away'].map((t) => (

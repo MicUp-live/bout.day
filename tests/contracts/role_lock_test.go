@@ -37,7 +37,7 @@ func TestNamedRoleClaimFlowsThroughHeadNSOApproval(t *testing.T) {
 	}
 	var locks service.RoleLocksView
 	o.into(o.get("/api/bouts/"+bout.ID+"/role-locks"), &locks)
-	if len(locks.Requests) != 1 || locks.Requests[0].OfficialName != "Ben" || locks.JoinPIN != bout.JoinPIN || len(locks.Stations) != 7 {
+	if len(locks.Requests) != 1 || locks.Requests[0].OfficialName != "Ben" || locks.JoinPIN != bout.JoinPIN || len(locks.Stations) != len(service.LeaseRoles) {
 		t.Fatalf("role-locks view: %+v", locks)
 	}
 	if a := o.post("/api/bouts/"+bout.ID+"/role-locks/approve", map[string]string{"request_id": created.RequestID}); a.status != http.StatusOK || a.body["lease_epoch"].(float64) != 2 {
@@ -152,8 +152,8 @@ func TestFinalizeBumpsEveryLeaseAndClosesTheBout(t *testing.T) {
 	if r := o.post("/api/bouts/"+bout.ID+"/finalize", map[string]string{}); r.status != http.StatusOK {
 		t.Fatalf("finalize: %d %s", r.status, r.raw)
 	}
-	if after := b.count(t, `SELECT COALESCE(SUM(lease_epoch), 0) FROM bout_role_leases WHERE bout_id = $1`, bout.ID); after != epochs+7 {
-		t.Fatalf("finalize must bump all 7 lease epochs: %d -> %d", epochs, after)
+	if after := b.count(t, `SELECT COALESCE(SUM(lease_epoch), 0) FROM bout_role_leases WHERE bout_id = $1`, bout.ID); after != epochs+len(service.LeaseRoles) {
+		t.Fatalf("finalize must bump all %d lease epochs: %d -> %d", len(service.LeaseRoles), epochs, after)
 	}
 	for tok, cmd := range map[string]service.Command{
 		c.sbo: {Type: "start_jam"},

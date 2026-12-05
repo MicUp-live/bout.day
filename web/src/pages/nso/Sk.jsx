@@ -1,46 +1,86 @@
 import { pinnedTeam } from './roles.js';
 
-// Sk is one team's scoresheet for the current jam: lead/lost/call, trip points, and star pass.
-export function Sk({ ctx, role }) {
-  const s = ctx.store.state.value;
-  if (!s) return null;
-  const team = pinnedTeam[role];
+function TeamScorer({ ctx, s, team, info, compact }) {
   const jam = s.teams?.[team]?.jam;
-  if (!jam || s.jam === 0) return <p class="muted">Waiting for the first jam.</p>;
+  if (!jam || s.jam === 0) {
+    return (
+      <div class={`card scorer-card ${team}`} style={{ '--team': info?.color_hex }}>
+        <div class="scorer-head row">
+          <h2>{info?.name ?? team}</h2>
+          <span class="muted">Waiting for the first jam.</span>
+        </div>
+      </div>
+    );
+  }
   const trips = jam.trips ?? [];
   const trip = Math.max(1, trips.length);
   const at = { team, period: s.period, jam: s.jam };
   const send = (type, extra = {}) => ctx.send({ type, ...at, ...extra });
   const afterStar = jam.star_pass_trip > 0 && trip >= jam.star_pass_trip;
   const current = trips[trip - 1] ?? { before_star_pass: 0, after_star_pass: 0 };
+  const tripPts = (current.before_star_pass ?? 0) + (current.after_star_pass ?? 0);
   const setPoints = (n) =>
     send('set_trip_score', {
       trip,
-      points: afterStar ? { before_star_pass: current.before_star_pass, after_star_pass: n } : { before_star_pass: n, after_star_pass: current.after_star_pass },
+      points: afterStar
+        ? { before_star_pass: current.before_star_pass, after_star_pass: n }
+        : { before_star_pass: n, after_star_pass: current.after_star_pass },
     });
   const toggle = (type, value) => send(type, { value: !value });
+
   return (
-    <section class="stack" aria-label="scoring">
-      <div class="nso-grid">
+    <div class={compact ? `card scorer-card ${team}` : 'stack'} style={compact ? { '--team': info?.color_hex } : undefined}>
+      {compact ? (
+        <div class="scorer-head row">
+          <h2>{info?.name ?? team}</h2>
+          <span class="badge">Trip {trip}{afterStar ? ' ★' : ''}: {tripPts} pts</span>
+          <span class="badge jam-pts">Jam {jam.points}</span>
+        </div>
+      ) : (
+        <h2>Trip {trip}{afterStar ? ' (after star pass)' : ''}: {tripPts} pts</h2>
+      )}
+      <div class="nso-grid scorer-flags">
         <button type="button" aria-pressed={jam.lead} onClick={() => toggle('set_lead', jam.lead)}>Lead</button>
         <button type="button" aria-pressed={jam.lost} onClick={() => toggle('set_lost', jam.lost)}>Lost</button>
         <button type="button" aria-pressed={jam.calloff} onClick={() => toggle('set_calloff', jam.calloff)}>Call off</button>
         <button type="button" aria-pressed={jam.injury} onClick={() => toggle('set_scoresheet_injury', jam.injury)}>Injury</button>
       </div>
-      <h2>Trip {trip}{afterStar ? ' (after star pass)' : ''}: {(current.before_star_pass ?? 0) + (current.after_star_pass ?? 0)} pts</h2>
       <div class="nso-grid points">
         {[0, 1, 2, 3, 4].map((n) => (
-          <button key={n} type="button" onClick={() => setPoints(n)}>{n}</button>
+          <button key={n} type="button" aria-pressed={tripPts === n} onClick={() => setPoints(n)}>{n}</button>
         ))}
       </div>
-      <div class="nso-grid">
+      <div class="nso-grid scorer-actions">
         <button class="primary" type="button" onClick={() => send('advance_trip', { trip })}>Next trip</button>
         <button type="button" onClick={() => send('remove_scoring_trip', { trip })}>Remove trip</button>
         {jam.star_pass_trip > 0
           ? <button type="button" onClick={() => send('clear_star_pass')}>Clear star pass</button>
           : <button type="button" onClick={() => send('record_star_pass', { trip })}>Star pass</button>}
       </div>
-      <p class="muted">Jam total {jam.points}</p>
+      {!compact && <p class="muted">Jam total {jam.points}</p>}
+    </div>
+  );
+}
+
+// Sk handles either a single-team scoresheet (sk1/sk2) or a dual-team quick-score console (sk) for solo scorekeepers.
+export function Sk({ ctx, role }) {
+  const s = ctx.store.state.value;
+  if (!s) return null;
+  const team = pinnedTeam[role];
+  if (team) {
+    const jam = s.teams?.[team]?.jam;
+    if (!jam || s.jam === 0) return <p class="muted">Waiting for the first jam.</p>;
+    return (
+      <section class="stack" aria-label="scoring">
+        <TeamScorer ctx={ctx} s={s} team={team} info={ctx.nso.value?.teams?.[team]} compact={false} />
+      </section>
+    );
+  }
+  const teams = ctx.nso.value?.teams;
+  return (
+    <section class="dual-scorer" aria-label="scoring">
+      <TeamScorer ctx={ctx} s={s} team="home" info={teams?.home} compact />
+      <TeamScorer ctx={ctx} s={s} team="away" info={teams?.away} compact />
     </section>
   );
 }

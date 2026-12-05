@@ -47,7 +47,7 @@ const (
 var periodFirstRow = [2]int{4, 46}
 
 var igrfRole = map[string]string{
-	service.RoleSBO: "ScoreBoard Operator", service.RoleSK1: "Scorekeeper", service.RoleSK2: "Scorekeeper",
+	service.RoleSBO: "ScoreBoard Operator", service.RoleSK: "Scorekeeper", service.RoleSK1: "Scorekeeper", service.RoleSK2: "Scorekeeper",
 	service.RolePLT1: "Penalty Lineup Tracker", service.RolePLT2: "Penalty Lineup Tracker",
 	service.RolePT: "Penalty Tracker", service.RolePBT: "Penalty Box Timer",
 }
@@ -184,8 +184,8 @@ func fillIGRF(w *writer, d service.StatsbookData, names map[string][]string) {
 	}
 	// Sheet headers that CRG fills from its officials roster: scorekeepers, lineup trackers, penalty and box trackers.
 	for _, row := range []int{1, 43} {
-		w.set("Score", 11, row, first(names[service.RoleSK1]))
-		w.set("Score", 30, row, first(names[service.RoleSK2]))
+		w.set("Score", 11, row, first(append(names[service.RoleSK1], names[service.RoleSK]...)))
+		w.set("Score", 30, row, first(append(names[service.RoleSK2], names[service.RoleSK]...)))
 		w.set("Lineups", 15, row, first(names[service.RolePLT1]))
 		w.set("Lineups", 41, row, first(names[service.RolePLT2]))
 	}

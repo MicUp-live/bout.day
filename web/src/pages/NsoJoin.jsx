@@ -1,7 +1,7 @@
 import { useSignal, useSignalEffect } from '@preact/signals';
 import { deviceId, get, post, api, roleToken } from '../state/api.js';
 import { navigate } from '../main.jsx';
-import { roleNames, stationRoles } from './nso/roles.js';
+import { roleNames, stationGroups } from './nso/roles.js';
 
 // NsoJoin requests a station with the bout PIN, then polls with the claim secret until the Head NSO approves.
 export function NsoJoin({ code, query }) {
@@ -63,7 +63,7 @@ export function NsoJoin({ code, query }) {
         <form class="card stack" onSubmit={submit}>
           <label class="stack">Station
             <select name="role" value={query.get('role') ?? 'sbo'}>
-              {stationRoles.map((r) => <option key={r} value={r}>{roleNames[r]}</option>)}
+              {stationGroups.map((g) => <optgroup key={g.label} label={g.label}>{g.roles.map((r) => <option key={r} value={r}>{roleNames[r]}</option>)}</optgroup>)}
             </select>
           </label>
           <label class="stack">Your name<input name="name" required maxLength={64} value={localStorage.getItem('jamline.official') ?? ''} autocomplete="nickname" /></label>
