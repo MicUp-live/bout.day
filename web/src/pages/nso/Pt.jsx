@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
 import { pinnedTeam } from './roles.js';
 
@@ -8,14 +9,28 @@ export const penaltyCodes = [
   ['C', 'Illegal contact'], ['N', 'Insubord.'], ['I', 'Interference'], ['G', 'Gross misc.'],
 ];
 
-// Pt supports zero-scroll ref-call-order entry: By Team (Team->#->Code), By Number (#->Team->Code), By Penalty (Code->#->Team).
+const EDIT_WINDOW_MS = 20_000;
+
+// Pt supports zero-scroll ref-call-order entry: By Team (Team->#->Code), By Number (#->Team->Code), By Penalty (Code->#->Team),
+// plus a 20-second quick Undo / Edit window on the penalty just entered.
 export function Pt({ ctx, role }) {
   const lockedTeam = pinnedTeam[role] ?? null;
   const tab = useSignal(lockedTeam ? 'number' : 'team');
   const pickedTeam = useSignal(lockedTeam);
   const pickedNumber = useSignal(null);
   const pickedCode = useSignal(null);
-  const lastRecorded = useSignal('');
+  const lastLocal = useSignal(null);
+  const statusMsg = useSignal('');
+  const editDialog = useRef(null);
+
+  useEffect(() => {
+    const cur = lastLocal.value;
+    if (!cur) return;
+    const id = setTimeout(() => {
+      if (lastLocal.value?.at === cur.at) lastLocal.value = null;
+    }, EDIT_WINDOW_MS);
+    return () => clearTimeout(id);
+  }, [lastLocal.value?.at]);
 
   const s = ctx.store.state.value;
   const nso = ctx.nso.value;
@@ -45,7 +60,6 @@ export function Pt({ ctx, role }) {
     })),
   );
 
-  // Deduplicated sorted jersey numbers across both teams (or pinned team)
   const scopedSkaters = activeTeam ? allSkaters.filter((sk) => sk.team === activeTeam) : allSkaters;
   const uniqueNumbers = [...new Set(scopedSkaters.map((sk) => sk.number))].sort((a, b) =>
     a.localeCompare(b, undefined, { numeric: true }),
@@ -53,8 +67,54 @@ export function Pt({ ctx, role }) {
 
   const commit = (team, skater, code) => {
     ctx.send({ type: 'record_penalty', team, skater_id: skater.id, code, ...jam });
-    lastRecorded.value = `${nso.teams[team].name} #${skater.number} ${code} · P${jam.period} J${jam.jam}`;
+    const text = `${nso.teams[team].name} #${skater.number} ${code} · P${jam.period} J${jam.jam}`;
+    lastLocal.value = { team, skaterId: skater.id, number: skater.number, code, period: jam.period, jam: jam.jam, at: Date.now() };
+    statusMsg.value = `Recorded: ${text}`;
     reset();
+  };
+
+  // Resolve the server-assigned penalty_id for the just-recorded penalty once nso-snapshot hydrates.
+  const recent = lastLocal.value;
+  const recentMatch = recent
+    ? (nso.penalties ?? [])
+        .toReversed()
+        .find(
+          (p) =>
+            p.team === recent.team &&
+            p.skater_id === recent.skaterId &&
+            p.code === recent.code &&
+            p.period === recent.period &&
+            p.jam === recent.jam,
+        )
+    : null;
+
+  const undoRecent = () => {
+    if (!recentMatch) return;
+    ctx.send({ type: 'remove_penalty', penalty_id: recentMatch.penalty_id });
+    statusMsg.value = `Undone: ${nso.teams[recent.team].name} #${recent.number} ${recent.code}`;
+    lastLocal.value = null;
+  };
+
+  const saveEdit = (e) => {
+    e.preventDefault();
+    if (!recentMatch || !recent) return;
+    const f = new FormData(e.currentTarget);
+    const skaterId = f.get('skater_id');
+    const code = f.get('code');
+    const sk = (nso.teams[recent.team].roster ?? []).find((r) => r.id === skaterId);
+    ctx.send({
+      type: 'edit_penalty',
+      penalty_id: recentMatch.penalty_id,
+      team: recent.team,
+      skater_id: skaterId,
+      code,
+      period: recent.period,
+      jam: recent.jam,
+    });
+    const num = sk?.number ?? recent.number;
+    lastLocal.value = { ...recent, skaterId, number: num, code, at: Date.now() };
+    statusMsg.value = `Recorded: ${nso.teams[recent.team].name} #${num} ${code} · P${recent.period} J${recent.jam}`;
+    editDialog.current?.close();
   };
 
   const selectTeam = (t) => {
@@ -90,7 +150,6 @@ export function Pt({ ctx, role }) {
     pickedCode.value = code;
   };
 
-  // Determine which step to render right now based on active tab & what's already picked
   let step = 'team';
   if (tab.value === 'team') {
     if (!activeTeam) step = 'team';
@@ -189,9 +248,43 @@ export function Pt({ ctx, role }) {
         </div>
       )}
 
-      {lastRecorded.value && (
-        <p class="pt-recorded" role="status">Recorded: {lastRecorded.value}</p>
+      {statusMsg.value && (
+        <div class="pt-recorded row" role="status">
+          <span>{statusMsg.value}</span>
+          {recent && (
+            <span class="row">
+              <button type="button" class="btn-compact" disabled={!recentMatch} onClick={() => editDialog.current?.showModal()}>Edit</button>
+              <button type="button" class="btn-compact danger" disabled={!recentMatch} onClick={undoRecent}>Undo</button>
+            </span>
+          )}
+        </div>
       )}
+
+      <dialog ref={editDialog} aria-label="edit recent penalty">
+        {recent && (
+          <form class="stack" onSubmit={saveEdit}>
+            <h2>Edit Penalty</h2>
+            <label class="stack">Skater
+              <select name="skater_id" value={recent.skaterId}>
+                {(nso.teams[recent.team].roster ?? []).map((sk) => (
+                  <option key={sk.id} value={sk.id}>#{sk.number} {sk.name}</option>
+                ))}
+              </select>
+            </label>
+            <label class="stack">Penalty code
+              <select name="code" value={recent.code}>
+                {penaltyCodes.map(([c, label]) => (
+                  <option key={c} value={c}>{c} — {label}</option>
+                ))}
+              </select>
+            </label>
+            <div class="row">
+              <button type="button" onClick={() => editDialog.current?.close()}>Cancel</button>
+              <button class="primary" type="submit">Save</button>
+            </div>
+          </form>
+        )}
+      </dialog>
     </section>
   );
 }

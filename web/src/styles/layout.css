@@ -1126,6 +1126,7 @@
 
   .pt-recorded {
     margin: 0;
+    justify-content: space-between;
     padding: 0.45rem 0.75rem;
     border-radius: var(--radius-sm);
     background: color-mix(in oklch, var(--ok) 14%, var(--surface));

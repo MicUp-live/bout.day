@@ -37,7 +37,13 @@ test('HNSO safe takeover, 7-penalty foul-out, penalty box controls, and penalty 
   });
   await hnso.getByRole('button', { name: '← Crew' }).click();
 
-  // 2. Multi-seat Penalty Trackers: pt2 logs Away #7 B, pt1 logs 7 penalties on Home #3 -> Foul-out!
+  // 2. Multi-seat Penalty Trackers: pt2 tests quick Undo on a misclick, then logs Away #7 B; pt1 logs 7 penalties on Home #3 -> Foul-out!
+  await pt2.page.getByRole('button', { name: /^21/ }).click();
+  await pt2.page.getByRole('button', { name: /^F Forearm$/ }).click();
+  await expect(pt2.page.getByText(/Track Titans #21 F/)).toBeVisible();
+  await pt2.page.getByRole('button', { name: 'Undo' }).click();
+  await expect(pt2.page.getByText(/Undone: Track Titans #21 F/)).toBeVisible();
+
   await pt2.page.getByRole('button', { name: /^7/ }).click();
   await pt2.page.getByRole('button', { name: /^B Back block$/ }).click();
   await expect(pt2.page.getByText(/Track Titans #7 B/)).toBeVisible();
