@@ -13,9 +13,10 @@ test('solo scorekeeper, star pass, team timeouts, official review, and undo', as
     summary: 'Solo scorekeeper scoring both teams live, recording a Star Pass and Lost Lead, Team Timeouts, retained Official Reviews, and SBO Undo.',
   });
 
-  const { hnso, code, claim, device } = await setupBout(browser, { title: 'Star Pass & Timeouts' });
+  const { hnso, code, claim, device } = await setupBout(browser, { title: 'Star Pass & Timeouts', homeColor: '#000000', awayColor: '#ffffff' });
   const arena = (await device(VIEWPORTS.wide, `/b/${code}?mode=arena`)).page;
   const fan = (await device(VIEWPORTS.phone, `/b/${code}`)).page;
+  const projector = (await device({ width: 1280, height: 720 }, `/b/${code}?mode=projector`)).page;
   const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
   const sk = await claim(VIEWPORTS.tablet, 'sk', 'Casey');
 
@@ -39,8 +40,9 @@ test('solo scorekeeper, star pass, team timeouts, official review, and undo', as
   await expect(arena.getByTestId('score-home')).toHaveText('7');
   await expect(arena.getByTestId('score-away')).toHaveText('2');
   await expect(arena.getByText('Star pass', { exact: true })).toBeVisible();
-  await wt.step('Solo Scorekeeper scores both teams with Star Pass (Home 7) and Lost Lead (Away 2)', {
-    'sk-both-live': sk.page, arena, phone: fan,
+  await expect(projector.getByTestId('score-home')).toHaveText('7');
+  await wt.step('Black vs. White jerseys: Solo Scorekeeper, Arena TV, Projector (light), and Fan Phone', {
+    'sk-both-live': sk.page, arena, projector, phone: fan,
   });
 
   // Accidental End Jam -> SBO hits Undo -> Jam resumes cleanly

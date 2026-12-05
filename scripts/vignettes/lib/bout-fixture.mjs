@@ -10,7 +10,7 @@ export const VIEWPORTS = {
 const roster = (prefix) => ['3', '7', '12', '21', '33', '45', '58', '90'].map((n) => `${n} ${prefix} ${n}`).join('\n');
 
 // Creates an isolated HNSO account (or signs in with JAMLINE_HNSO_EMAIL), seeds two colored teams + bout, and opens the HNSO Hub.
-export async function setupBout(browser, { title = 'Bout Night' } = {}) {
+export async function setupBout(browser, { title = 'Bout Night', homeColor = '#e94b5a', awayColor = '#3fa7ff' } = {}) {
   const device = async (viewport, path) => {
     const context = await browser.newContext({ viewport });
     const page = await context.newPage();
@@ -32,7 +32,7 @@ export async function setupBout(browser, { title = 'Bout Night' } = {}) {
   }
   await expect(hnso).toHaveURL(/\/dashboard$/);
 
-  for (const [name, prefix, color] of [['Rink Rockets', 'Rocket', '#e94b5a'], ['Track Titans', 'Titan', '#3fa7ff']]) {
+  for (const [name, prefix, color] of [['Rink Rockets', 'Rocket', homeColor], ['Track Titans', 'Titan', awayColor]]) {
     const form = hnso.locator('form', { has: hnso.getByRole('heading', { name: 'New team' }) });
     await form.getByLabel('Name', { exact: true }).fill(name);
     await form.getByLabel('Color').fill(color);

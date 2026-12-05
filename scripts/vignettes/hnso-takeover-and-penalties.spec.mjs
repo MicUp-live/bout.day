@@ -13,7 +13,7 @@ test('HNSO safe takeover, 7-penalty foul-out, penalty box controls, and penalty 
     summary: 'HNSO read-only peek and lockout takeover, multi-seat Penalty Trackers recording a 7-penalty foul-out, PBT controls, and HNSO penalty edit/delete.',
   });
 
-  const { hnso, code, claim, device } = await setupBout(browser, { title: 'Penalties & Takeover' });
+  const { hnso, code, claim, device } = await setupBout(browser, { title: 'Penalties & Takeover' , homeColor: '#facc15', awayColor: '#4c1d95' });
   const fan = (await device(VIEWPORTS.phone, `/b/${code}`)).page;
   const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
   const pt1 = await claim(VIEWPORTS.phone, 'pt1', 'Morgan');

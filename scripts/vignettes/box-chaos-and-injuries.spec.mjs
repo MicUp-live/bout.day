@@ -13,7 +13,7 @@ test('jammer swap, 3rd blocker queue, box pause and substitution, injury sit-3, 
     summary: 'WFTDA 3rd-blocker Queue, Jammer Swap shortening/release, Penalty Box Pause & Substitution between jams, PLT 3-jam Injury Sit-Out, and HNSO Expulsion.',
   });
 
-  const { hnso, code, claim, device } = await setupBout(browser, { title: 'Box Chaos & Injuries' });
+  const { hnso, code, claim, device } = await setupBout(browser, { title: 'Box Chaos & Injuries' , homeColor: '#ec4899', awayColor: '#15803d' });
   const arena = (await device(VIEWPORTS.wide, `/b/${code}?mode=arena`)).page;
   const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
   const plt1 = await claim(VIEWPORTS.phone, 'plt1', 'Taylor');

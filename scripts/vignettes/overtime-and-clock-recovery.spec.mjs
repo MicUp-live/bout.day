@@ -13,7 +13,7 @@ test('clock undo on early start, timeout guard, call-off, clear star pass, and o
     summary: 'Recovering from an accidental early Jam Start with Undo, preventing jam starts during timeouts, Lead Jammer Call-Off, clearing an illegal Star Pass, and playing a WFTDA Overtime tiebreaker.',
   });
 
-  const { code, claim, device } = await setupBout(browser, { title: 'Overtime & Recovery' });
+  const { code, claim, device } = await setupBout(browser, { title: 'Overtime & Recovery' , homeColor: '#f97316', awayColor: '#06b6d4' });
   const arena = (await device(VIEWPORTS.wide, `/b/${code}?mode=arena`)).page;
   const fan = (await device(VIEWPORTS.phone, `/b/${code}`)).page;
   const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
