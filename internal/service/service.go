@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"jamline/internal/pubsub"
@@ -124,9 +125,11 @@ func (s *Service) publish(ctx context.Context, channel string, delta any) {
 }
 
 // Channels are /{namespace}/{bout_id} across the public, nso, and hnso AppSync namespaces.
-func PublicChannel(boutID string) string { return "/public/" + boutID }
-func NSOChannel(boutID string) string    { return "/nso/" + boutID }
-func HNSOChannel(boutID string) string   { return "/hnso/" + boutID }
+// AppSync Events channel segments allow [A-Za-z0-9-] only (no underscores), so b_... maps to b-... on the wire.
+func ChannelSegment(boutID string) string { return strings.ReplaceAll(boutID, "_", "-") }
+func PublicChannel(boutID string) string  { return "/public/" + ChannelSegment(boutID) }
+func NSOChannel(boutID string) string     { return "/nso/" + ChannelSegment(boutID) }
+func HNSOChannel(boutID string) string    { return "/hnso/" + ChannelSegment(boutID) }
 
 func randomHex(n int) string {
 	buf := make([]byte, n)

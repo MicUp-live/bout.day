@@ -35,7 +35,7 @@ func (s *Service) AuthorizeRealtime(req RealtimeRequest) RealtimeDecision {
 		return allow
 	case "EVENT_SUBSCRIBE":
 		parts := strings.Split(req.Channel, "/")
-		if len(parts) != 3 || parts[0] != "" || parts[2] != claims.BoutID {
+		if len(parts) != 3 || parts[0] != "" || (parts[2] != ChannelSegment(claims.BoutID) && parts[2] != claims.BoutID) {
 			return deny
 		}
 		switch parts[1] {

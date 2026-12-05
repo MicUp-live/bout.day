@@ -61,7 +61,7 @@ export function connectBout({ boutId, code, realtime, token, store }) {
   }
   return subscribe({
     realtime,
-    channel: `/public/${boutId}`,
+    channel: `/public/${boutId.replaceAll('_', '-')}`,
     token,
     onEvent: (delta) => ingest(store, delta),
     onState: (s) => {
