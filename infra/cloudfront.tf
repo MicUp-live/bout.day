@@ -85,7 +85,7 @@ resource "aws_cloudfront_response_headers_policy" "site_security" {
       override        = true
     }
     content_security_policy {
-      content_security_policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://${aws_appsync_api.jamline.dns["HTTP"]} wss://${aws_appsync_api.jamline.dns["REALTIME"]} https://${aws_s3_bucket.site.bucket_regional_domain_name}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+      content_security_policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com https://${aws_appsync_api.jamline.dns["HTTP"]} wss://${aws_appsync_api.jamline.dns["REALTIME"]} https://${aws_s3_bucket.site.bucket_regional_domain_name}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
       override                = true
     }
   }
