@@ -121,3 +121,9 @@ variable "disable_registration" {
   type        = bool
   default     = false
 }
+
+variable "activate_cost_allocation_tag" {
+  description = "Activate the account-wide 'Project' Cost Explorer tag (enable ~24h after first deploy once Cost Explorer discovers the tag)"
+  type        = bool
+  default     = false
+}

@@ -130,7 +130,7 @@ resource "aws_appsync_channel_namespace" "bout" {
 
     export function onSubscribe(ctx) {
       const segments = ctx.info.channel.segments;
-      if (segments.length !== 2 || segments[0] !== '${each.key}' || !/^b_[0-9a-f]{20}$/.test(segments[1])) {
+      if (segments.length !== 2 || segments[0] !== '${each.key}' || !util.matches('^b_[0-9a-f]{20}$', segments[1])) {
         util.unauthorized();
       }
     }

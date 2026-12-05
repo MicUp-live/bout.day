@@ -5,7 +5,7 @@ set -euo pipefail
 
 cd infra
 tofu init -input=false
-tofu apply "$@"
+tofu apply "$@" -auto-approve
 endpoint="$(tofu output -raw dsql_endpoint)"
 bucket="$(tofu output -raw site_bucket)"
 distribution="$(tofu output -raw cloudfront_distribution_id)"

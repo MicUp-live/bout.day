@@ -1,9 +1,9 @@
 # Cost Explorer tag activation is account-wide in us-east-1; manage only from prod to avoid multi-env state conflicts.
 # AWS Cost Explorer takes up to 24h after first resource tagging to discover a new tag key.
-resource "aws_ce_cost_allocation_tag" "service" {
-  count    = var.environment == "prod" ? 1 : 0
+resource "aws_ce_cost_allocation_tag" "project" {
+  count    = var.environment == "prod" && var.activate_cost_allocation_tag ? 1 : 0
   provider = aws.us_east_1
-  tag_key  = "service"
+  tag_key  = "Project"
   status   = "Active"
 }
 
@@ -16,7 +16,7 @@ resource "aws_budgets_budget" "jamline_monthly" {
 
   cost_filter {
     name   = "TagKeyValue"
-    values = ["user:service$jamline"]
+    values = ["user:Project$JamLine"]
   }
 
   notification {
