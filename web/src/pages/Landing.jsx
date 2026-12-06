@@ -5,13 +5,13 @@ function TrackMark() {
     <svg class="brand-mark" viewBox="0 0 512 380" width="56" height="42" aria-hidden="true">
       <rect width="512" height="380" rx="72" fill="#0b0b10" />
       <g transform="translate(256, 190) rotate(-35)">
-        <path d="M -76.05 -101.83 L 63.95 -109.83 A 106.00 106.00 0 0 1 76.05 101.83 L -63.95 109.83 A 106.00 106.00 0 0 1 -76.05 -101.83 Z" fill="#14141f" />
-        <path d="M -70.00 -50.00 L 70.00 -50.00 A 50.00 50.00 0 0 1 70.00 50.00 L -70.00 50.00 A 50.00 50.00 0 0 1 -70.00 -50.00 Z" fill="#ff4d4d" />
-        <polygon points="0.00,-34.00 8.23,-11.33 32.34,-10.51 13.31,4.33 19.98,27.51 0.00,14.00 -19.98,27.51 -13.31,4.33 -32.34,-10.51 -8.23,-11.33" fill="#0b0b10" />
-        <line x1="70.00" y1="50.00" x2="70.00" y2="100.00" stroke="#ffb800" stroke-width="8" stroke-linecap="butt" />
-        <line x1="-50.00" y1="50.00" x2="-50.00" y2="106.50" stroke="#f8fafc" stroke-width="6" stroke-linecap="butt" opacity="0.9" />
-        <path d="M -63.95 109.83 A 106.00 106.00 0 0 1 -76.05 -101.83 L 63.95 -109.83" fill="none" stroke="#f8fafc" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" />
-        <path d="M 63.95 -109.83 A 106.00 106.00 0 0 1 76.05 101.83 L -63.95 109.83" fill="none" stroke="#ffb800" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M -76.05 -101.83 L 63.95 -109.83 A 106.00 106.00 0 0 1 76.05 101.83 L -63.95 109.83 A 106.00 106.00 0 0 1 -76.05 -101.83 Z" fill="#14141f"/>
+      <path d="M -70.00 -50.00 L 70.00 -50.00 A 50.00 50.00 0 0 1 70.00 50.00 L -70.00 50.00 A 50.00 50.00 0 0 1 -70.00 -50.00 Z" fill="#ff4d4d"/>
+      <polygon points="0.00,-34.00 8.23,-11.33 32.34,-10.51 13.31,4.33 19.98,27.51 0.00,14.00 -19.98,27.51 -13.31,4.33 -32.34,-10.51 -8.23,-11.33" fill="#0b0b10"/>
+      <line x1="70.00" y1="50.00" x2="70.00" y2="100.00" stroke="#ffb800" stroke-width="8" stroke-linecap="butt"/>
+      <line x1="-50.00" y1="50.00" x2="-50.00" y2="106.50" stroke="#f8fafc" stroke-width="6" stroke-linecap="butt"/>
+      <path d="M 66.00 102.40 L -63.95 109.83 A 106.00 106.00 0 0 1 -76.05 -101.83 L -66.00 -102.40" fill="none" stroke="#f8fafc" stroke-width="11" stroke-linecap="butt" stroke-linejoin="round"/>
+      <path d="M -66.00 -102.40 L 63.95 -109.83 A 106.00 106.00 0 0 1 76.05 101.83 L 66.00 102.40" fill="none" stroke="#ffb800" stroke-width="11" stroke-linecap="butt" stroke-linejoin="round"/>
       </g>
     </svg>
   );

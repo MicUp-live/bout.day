@@ -13,13 +13,13 @@
     <!-- 5-Point Jammer Star Cutout -->
     <polygon points="0.00,-34.00 8.23,-11.33 32.34,-10.51 13.31,4.33 19.98,27.51 0.00,14.00 -19.98,27.51 -13.31,4.33 -32.34,-10.51 -8.23,-11.33" fill="#0b0b10"/>
 
-    <!-- Pivot Line (x = +17.5 ft) & Jammer Line (x = -12.5 ft), contained cleanly inside the track lane -->
+    <!-- Pivot Line (x = +17.5 ft, amber) & Jammer Line (x = -12.5 ft, white), contained cleanly inside the track lane -->
     <line x1="70.00" y1="50.00" x2="70.00" y2="100.00" stroke="#ffb800" stroke-width="8" stroke-linecap="butt"/>
-    <line x1="-50.00" y1="50.00" x2="-50.00" y2="106.50" stroke="#f8fafc" stroke-width="6" stroke-linecap="butt" opacity="0.9"/>
+    <line x1="-50.00" y1="50.00" x2="-50.00" y2="106.50" stroke="#f8fafc" stroke-width="6" stroke-linecap="butt"/>
 
-    <!-- Outer Track Boundary: White (Turn 3/4 + Top Straightaway) & Amber-Gold (Turn 1/2 + Bottom Straightaway) -->
-    <path d="M -63.95 109.83 A 106.00 106.00 0 0 1 -76.05 -101.83 L 63.95 -109.83" fill="none" stroke="#f8fafc" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M 63.95 -109.83 A 106.00 106.00 0 0 1 76.05 101.83 L -63.95 109.83" fill="none" stroke="#ffb800" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Outer Track Boundary: 50/50 split starting at the Pivot Line (66, 102.40) and opposite point (-66, -102.40) -->
+    <path d="M 66.00 102.40 L -63.95 109.83 A 106.00 106.00 0 0 1 -76.05 -101.83 L -66.00 -102.40" fill="none" stroke="#f8fafc" stroke-width="11" stroke-linecap="butt" stroke-linejoin="round"/>
+    <path d="M -66.00 -102.40 L 63.95 -109.83 A 106.00 106.00 0 0 1 76.05 101.83 L 66.00 102.40" fill="none" stroke="#ffb800" stroke-width="11" stroke-linecap="butt" stroke-linejoin="round"/>
   </g>
 
   <!-- Wordmark -->
