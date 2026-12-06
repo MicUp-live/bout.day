@@ -8,11 +8,11 @@ Inspired by the upstream [CRG ScoreBoard (`rollerderby/scoreboard`)](https://git
 
 ## Key Features
 
-* **Zero-Account Volunteer Onboarding:** Only the Head NSO signs in to manage teams, sponsors, and bouts. Volunteer NSOs scan a bout join link, enter their name and 6-digit PIN, pick a station, and wait for 1-tap HNSO approval.
+* **Zero-Account Volunteer Onboarding:** Only the Head NSO signs in to manage teams (with reusable **Edit roster**), sponsors, and bouts. Volunteer NSOs scan the HNSO Hub's inline QR code or join link, enter their name and 6-digit PIN, pick a station, and wait for 1-tap HNSO approval.
 * **Flexible Crew Staffing:** Supports both full officiating crews and small-league solo operators across phone, tablet, and laptop layouts:
-  * **Score & Clocks:** Scoreboard Operator (`sbo`), Jam Timer (`jt`, read-only), Solo Both-Teams Scorekeeper (`sk`), Home/Away Scorekeepers (`sk1`, `sk2`).
-  * **Penalties & Lineup:** Zero-scroll 3-tab Penalty Trackers (`pt`, `pt1`, `pt2`) supporting ref-call-order entry (**By Team**, **By Number**, or **By Penalty**), plus Home/Away Penalty Lineup Trackers (`plt1`, `plt2`).
-  * **Penalty Box & Head NSO:** Side-by-side Penalty Box Timer (`pbt`) with Stand/Done cues, and a zero-scroll Head NSO Hub (`hnso`) with safe read-only station peek, explicit lockout control, and an inline **All Penalties** audit/editor.
+  * **Score & Clocks:** Scoreboard Operator (`sbo`, with Overtime, Additional Jam & timeout start guard), configurable Jam Timer (`jt`: default Read-only with 5-second lineup cues or opt-in Active eJT), Solo Both-Teams Scorekeeper (`sk`), Home/Away Scorekeepers (`sk1`, `sk2`).
+  * **Penalties & Lineup:** Zero-scroll 3-tab Penalty Trackers (`pt`, `pt1`, `pt2`) supporting ref-call-order entry (**By Team**, **By Number**, or **By Penalty**) with a 20-second quick **Edit/Undo** bar, plus Home/Away Penalty Lineup Trackers (`plt1`, `plt2`) with **Injury (Sit 3)** and forfeit warnings.
+  * **Penalty Box & Head NSO:** Side-by-side Penalty Box Timer (`pbt`) with Stand/Done cues, 3rd-blocker Queue, Jammer Swap shortening, Pause/Resume, and between-jams Substitution; plus a zero-scroll Head NSO Hub (`hnso`) with **Show QR**, safe read-only station peek, explicit lockout control, **All Penalties** audit/editor, **Edit rosters**, and **Remove skater**.
 * **Venue & Broadcast Display Modes (`/b/:code`):**
   * **Fans:** Zero-scroll phone/tablet scoreboard with an optional Penalties modal.
   * **Arena TV (`?mode=arena`):** Full-viewport broadcast jumbotron with live jam progress bar and automatic intermission/timeout sponsor takeovers.
@@ -26,7 +26,7 @@ Inspired by the upstream [CRG ScoreBoard (`rollerderby/scoreboard`)](https://git
 
 * **Frontend (`web/`):** Preact + Signals + Vite + Modern CSS (`@layer`, OKLCH, `color-mix()`, Container Queries), hosted on S3 behind CloudFront.
 * **Backend (`cmd/`, `internal/`):** Pure-Go zero-dependency rules engine (`internal/engine`), ARM64 Go 1.26 AWS Lambdas (`api`, `appsync-auth`, `worker`, `migrate`), API Gateway HTTP API v2, Aurora DSQL (PostgreSQL 16 locally), AppSync Events WebSockets, and SQS.
-* **Infrastructure (`infra/`):** OpenTofu IaC with S3 native lockfile state and `service = "jamline"` cost-allocation tags.
+* **Infrastructure (`infra/`):** OpenTofu IaC with S3 native lockfile state and `Project = "JamLine"` cost-allocation tags.
 * **Help Center & Vignettes (`scripts/vignettes/`, `web/public/docs/help/`):** Multi-device Playwright vignettes serve double duty as end-to-end QA tests (with automated overflow, broken-image, and console/runtime error checks) and a published multi-page Help Center.
 
 ## Local Development

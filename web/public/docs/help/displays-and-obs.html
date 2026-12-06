@@ -40,11 +40,11 @@
         <p>Exact URLs and modes for TVs, gym projectors, low-res rink LED walls, and OBS streams.</p>
       </header>
       <article class="guide-body">
-      <p>Every spectator and venue display shares one route—<code>/b/:code</code>—with opt-in display modes:</p>
+      <p>Every spectator and venue display shares one route—<code>/b/:code</code>—with opt-in display modes and high-contrast jersey support (including Black vs. White scrimmages):</p>
       <ul class="guide-list">
-        <li><strong>Fans (Phone &amp; Tablet):</strong> <code>/b/:code</code> — Zero-scroll live scoreboard with crimson/blue team glows, live momentum bar, sponsor banner, and an optional <em>Penalties</em> modal button.</li>
-        <li><strong>Arena TV (1080p / 4K):</strong> <code>/b/:code?mode=arena</code> — Full-viewport obsidian jumbotron with live jam progress bar, 60-foot condensed typography, and automatic intermission/timeout sponsor takeovers.</li>
-        <li><strong>Gym Projector:</strong> <code>/b/:code?mode=projector</code> — Pure <code>#ffffff</code> bright canvas with bold <code>#000000</code> type and thick borders so overhead gym lights never wash out the wall.</li>
+        <li><strong>Fans (Phone &amp; Tablet):</strong> <code>/b/:code</code> — Zero-scroll live scoreboard with team-colored glows, live momentum bar, sponsor banner, and an optional <em>Penalties</em> modal button.</li>
+        <li><strong>Arena TV (1080p / 4K):</strong> <code>/b/:code?mode=arena</code> — Full-viewport obsidian jumbotron with live jam progress bar, 60-foot condensed typography, a <em>Follow live</em> QR footer, and automatic intermission/timeout sponsor takeovers.</li>
+        <li><strong>Gym Projector:</strong> <code>/b/:code?mode=projector</code> — Pure <code>#ffffff</code> bright canvas with bold <code>#000000</code> type, framed color bars (keeping even white jerseys clearly visible), and a <em>Follow live</em> QR footer so overhead gym lights never wash out the wall.</li>
         <li><strong>Low-Res LED Matrix (640×360 / 800×480):</strong> <code>/b/:code?mode=led</code> — Pure black, oversized digits, zero secondary clutter, no sponsor ads.</li>
         <li><strong>OBS Lower-Third:</strong> <code>/b/:code?mode=overlay&amp;sponsors=1&amp;lower-third</code> — Transparent Browser Source with a sleek floating glass scorebug and optional top-right sponsor bug.</li>
         <li><strong>OBS Corner Bug:</strong> <code>/b/:code?mode=overlay&amp;sponsors=1&amp;corner-bug</code> — Compact stacked TV-style corner scorebug (Home row, Away row, compact clock bar).</li>

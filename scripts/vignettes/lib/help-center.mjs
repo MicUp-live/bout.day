@@ -35,9 +35,9 @@ export const REFERENCE_GUIDES = [
       <p>bout.day runs entirely in modern browsers—no local server installs or LAN IP configuration required.</p>
       <ol class="guide-list">
         <li><strong>Sign in as Head NSO:</strong> Go to <code>/login</code>, create an account or sign in, and open your Dashboard.</li>
-        <li><strong>Create Teams &amp; Sponsors:</strong> Add Home and Away teams with distinct hex colors and skater rosters (<code>number name</code> per line). Optionally upload PNG/WebP/JPEG sponsor banners or intermission slides.</li>
-        <li><strong>Create the Bout:</strong> Pick Home/Away, venue, and ruleset overrides, then open the <strong>Head NSO Hub</strong>.</li>
-        <li><strong>Onboard Your Crew:</strong> Share the join link or 6-digit PIN from the HNSO Hub. Volunteers pick their station—no accounts needed—and tap <em>Request station</em>. Approve them in one tap.</li>
+        <li><strong>Create &amp; Edit Teams &amp; Sponsors:</strong> Add Home and Away teams with hex colors and skater rosters (<code>number name</code> per line)—use <strong>Edit roster</strong> anytime to update saved teams. Optionally upload PNG/WebP/JPEG sponsor banners or intermission slides.</li>
+        <li><strong>Create the Bout:</strong> Pick Home/Away, venue, and sanctioning body, then open the <strong>Head NSO Hub</strong>. Need a last-minute skater added before Jam 1? Tap <strong>Edit rosters</strong> right inside the Hub.</li>
+        <li><strong>Onboard Your Crew:</strong> Tap <strong>Show QR</strong> or share the join link and 6-digit PIN from the HNSO Hub. Volunteers pick their station—no accounts needed—and tap <em>Request station</em>. Approve them in one tap.</li>
         <li><strong>Launch Venue Displays:</strong> Click any Display chip (<strong>Arena TV</strong>, <strong>Projector</strong>, <strong>Low-res LED</strong>, or <strong>OBS overlay</strong>) to open full-screen displays in a new tab.</li>
       </ol>
     `,
@@ -46,24 +46,24 @@ export const REFERENCE_GUIDES = [
     slug: 'nso-roles',
     title: 'NSO Roles & Alternate Views',
     category: 'Reference Guides',
-    summary: 'How bout.day maps official flat-track NSO positions, split vs. solo consoles, and HNSO safe peek.',
+    summary: 'How bout.day maps official flat-track NSO positions, split vs. solo consoles, optional eJT, and HNSO safe peek.',
     body: `
       <p>bout.day supports both full-crew staffing and small-league solo operators, organized into the three official flat-track officiating categories:</p>
       <h3>Score &amp; Clocks</h3>
       <ul class="guide-list">
-        <li><strong>Scoreboard Operator (<code>sbo</code>):</strong> Holds the Master Clock lease—runs Start/End Jam (<code>Space</code>), Timeouts (<code>T</code>), Official Reviews, Undo (<code>Z</code>), and Period Clock edits (<code>↑/↓</code> while stopped).</li>
-        <li><strong>Jam Timer (<code>jt</code>):</strong> Read-only live clock view for the infield official with whistles and stopwatches.</li>
-        <li><strong>Scorekeeper — Home (<code>sk1</code>), Away (<code>sk2</code>), or Both Teams (<code>sk</code>):</strong> Run two dedicated scorekeepers or a single solo scorekeeper with side-by-side/stacked <code>0–4</code> quick-score decks under both teams.</li>
+        <li><strong>Scoreboard Operator (<code>sbo</code>):</strong> Holds the Master Clock lease—runs Start/End Jam (<code>Space</code>, guarded while a timeout is active), Official &amp; Team Timeouts (<code>T</code>), Official Reviews, Undo (<code>Z</code>), Period Clock edits (<code>↑/↓</code> while stopped), <strong>Overtime</strong>, and <strong>Additional Jam</strong>.</li>
+        <li><strong>Jam Timer (<code>jt</code> — Read-only or Active eJT):</strong> Defaults to a zero-login <strong>Read-only</strong> infield clock with synced 5-second lineup cues (visual + optional beep/vibrate). Crews that prefer CRG-style infield control can claim &amp; approve <strong>Jam Timer (eJT)</strong> to unlock thumb-friendly Start/End Jam, Official Timeout, and Undo buttons on their phone.</li>
+        <li><strong>Scorekeeper — Home (<code>sk1</code>), Away (<code>sk2</code>), or Both Teams (<code>sk</code>):</strong> Run two dedicated scorekeepers or a single solo scorekeeper with side-by-side/stacked <code>0–4</code> quick-score decks, Lead/Lost/Call-off/Injury toggles, Star Pass (and Clear Star Pass), and Remove Trip.</li>
       </ul>
       <h3>Penalties &amp; Lineup</h3>
       <ul class="guide-list">
-        <li><strong>Penalty Tracker — Both Teams (<code>pt</code>), Home (<code>pt1</code>), or Away (<code>pt2</code>):</strong> Zero-scroll 3-tab entry matching ref call order—<strong>By Team</strong> (<em>Team → # → Code</em>), <strong>By Number</strong> (<em># → Team → Code</em>), or <strong>By Penalty</strong> (<em>Code → # → Team</em>). Team step auto-skips when pinned or when a jersey number is unique.</li>
-        <li><strong>Penalty Lineup Trackers (<code>plt1</code>, <code>plt2</code>):</strong> Track jammer/pivot/blocker lineups and box entries per team.</li>
+        <li><strong>Penalty Tracker — Both Teams (<code>pt</code>), Home (<code>pt1</code>), or Away (<code>pt2</code>):</strong> Zero-scroll 3-tab entry matching ref call order—<strong>By Team</strong> (<em>Team → # → Code</em>), <strong>By Number</strong> (<em># → Team → Code</em>), or <strong>By Penalty</strong> (<em>Code → # → Team</em>). Includes a <strong>20-second quick Edit &amp; Undo</strong> bar right after each entry.</li>
+        <li><strong>Penalty Lineup Trackers (<code>plt1</code>, <code>plt2</code>):</strong> Track jammer/pivot/blocker lineups per team, record jam-stopping <strong>Injury (Sit 3)</strong> sit-outs, and display an automatic <strong>Forfeit warning</strong> if fewer than 6 eligible skaters remain.</li>
       </ul>
       <h3>Penalty Box &amp; Head NSO</h3>
       <ul class="guide-list">
-        <li><strong>Penalty Box Timer (<code>pbt</code>):</strong> Side-by-side Home/Away boxes with live 30-second countdowns, audio Stand/Done cues, +1/−1 penalties, and one-tap Release.</li>
-        <li><strong>Head NSO (<code>hnso</code>):</strong> Zero-scroll Mission Control Hub. Jumping into any station opens it <strong>read-only first</strong>; toggle <strong>Take control</strong> to explicitly lock out the active device before making edits. Includes a dedicated <strong>All Penalties</strong> audit screen to edit or delete called penalties.</li>
+        <li><strong>Penalty Box Timer (<code>pbt</code>):</strong> Side-by-side Home/Away boxes with live 30-second countdowns, audio Stand/Done cues, +1/−1 penalties, <strong>Pause/Resume</strong>, <strong>3rd-Blocker In Queue (<code>Queued</code>)</strong>, automatic <strong>Jammer Swap</strong> shortening/release, between-jams <strong>Box Substitution (<code>Sub</code>)</strong>, and one-tap Release.</li>
+        <li><strong>Head NSO (<code>hnso</code>):</strong> Zero-scroll Mission Control Hub with <strong>Show QR</strong> onboarding, <strong>Read-only peek</strong> + explicit <strong>Take control</strong> lockout switch, <strong>All Penalties</strong> inline audit/editor, <strong>Edit rosters</strong> (pre-bout or live), and <strong>Remove skater</strong> (expulsion, safety/medical, or foul-out).</li>
       </ul>
     `,
   },
@@ -73,11 +73,11 @@ export const REFERENCE_GUIDES = [
     category: 'Reference Guides',
     summary: 'Exact URLs and modes for TVs, gym projectors, low-res rink LED walls, and OBS streams.',
     body: `
-      <p>Every spectator and venue display shares one route—<code>/b/:code</code>—with opt-in display modes:</p>
+      <p>Every spectator and venue display shares one route—<code>/b/:code</code>—with opt-in display modes and high-contrast jersey support (including Black vs. White scrimmages):</p>
       <ul class="guide-list">
-        <li><strong>Fans (Phone &amp; Tablet):</strong> <code>/b/:code</code> — Zero-scroll live scoreboard with crimson/blue team glows, live momentum bar, sponsor banner, and an optional <em>Penalties</em> modal button.</li>
-        <li><strong>Arena TV (1080p / 4K):</strong> <code>/b/:code?mode=arena</code> — Full-viewport obsidian jumbotron with live jam progress bar, 60-foot condensed typography, and automatic intermission/timeout sponsor takeovers.</li>
-        <li><strong>Gym Projector:</strong> <code>/b/:code?mode=projector</code> — Pure <code>#ffffff</code> bright canvas with bold <code>#000000</code> type and thick borders so overhead gym lights never wash out the wall.</li>
+        <li><strong>Fans (Phone &amp; Tablet):</strong> <code>/b/:code</code> — Zero-scroll live scoreboard with team-colored glows, live momentum bar, sponsor banner, and an optional <em>Penalties</em> modal button.</li>
+        <li><strong>Arena TV (1080p / 4K):</strong> <code>/b/:code?mode=arena</code> — Full-viewport obsidian jumbotron with live jam progress bar, 60-foot condensed typography, a <em>Follow live</em> QR footer, and automatic intermission/timeout sponsor takeovers.</li>
+        <li><strong>Gym Projector:</strong> <code>/b/:code?mode=projector</code> — Pure <code>#ffffff</code> bright canvas with bold <code>#000000</code> type, framed color bars (keeping even white jerseys clearly visible), and a <em>Follow live</em> QR footer so overhead gym lights never wash out the wall.</li>
         <li><strong>Low-Res LED Matrix (640×360 / 800×480):</strong> <code>/b/:code?mode=led</code> — Pure black, oversized digits, zero secondary clutter, no sponsor ads.</li>
         <li><strong>OBS Lower-Third:</strong> <code>/b/:code?mode=overlay&amp;sponsors=1&amp;lower-third</code> — Transparent Browser Source with a sleek floating glass scorebug and optional top-right sponsor bug.</li>
         <li><strong>OBS Corner Bug:</strong> <code>/b/:code?mode=overlay&amp;sponsors=1&amp;corner-bug</code> — Compact stacked TV-style corner scorebug (Home row, Away row, compact clock bar).</li>
@@ -91,9 +91,10 @@ export const REFERENCE_GUIDES = [
     summary: 'How bout.day handles Wi-Fi hiccups, dead SBO batteries, and post-bout StatsBook .xlsx export.',
     body: `
       <ul class="guide-list">
+        <li><strong>Installable Offline-Ready PWA:</strong> Install bout.day to any phone or tablet home screen. The app shell and broadcast fonts are cached locally so venue Wi-Fi blips never white-screen a console.</li>
         <li><strong>Brief Wi-Fi Drops:</strong> Every NSO console buffers taps in an IndexedDB FIFO outbox with idempotency keys and displays a <code>N queued</code> badge until connectivity returns, then flushes automatically in order.</li>
         <li><strong>Master Clock Transfer:</strong> If the SBO's tablet dies, a spare device scans the join link and requests <em>Scoreboard Operator</em>. Approving it bumps the station lease epoch—immediately demoting the old device to read-only <em>Standby</em> so two clocks can never conflict.</li>
-        <li><strong>StatsBook Export:</strong> Once Regulation ends, tap <strong>Finalize bout</strong> in the HNSO Hub to lock all stations, then tap <strong>Export StatsBook</strong> to generate and download the populated <code>.xlsx</code> workbook.</li>
+        <li><strong>StatsBook Export:</strong> Once Regulation (or Overtime) ends, tap <strong>Finalize bout</strong> in the HNSO Hub to lock all stations, then tap <strong>Export StatsBook</strong> to generate and download the populated <code>.xlsx</code> workbook.</li>
       </ul>
     `,
   },
@@ -101,10 +102,12 @@ export const REFERENCE_GUIDES = [
     slug: 'faq',
     title: 'Frequently Asked Questions',
     category: 'Reference Guides',
-    summary: 'Quick answers on accounts, ad-free officiating, simultaneous bouts, and device support.',
+    summary: 'Quick answers on accounts, ad-free officiating, rules flexibility, offline support, and simultaneous bouts.',
     body: `
       <h3>Do volunteer NSOs need accounts?</h3>
-      <p>No. Only the Head NSO signs in to create teams and bouts. Volunteers scan the bout link, enter their name and 6-digit PIN, pick a station, and wait for 1-tap HNSO approval.</p>
+      <p>No. Only the Head NSO signs in to create teams and bouts. Volunteers scan the bout QR code or link, enter their name and 6-digit PIN, pick a station, and wait for 1-tap HNSO approval.</p>
+      <h3>Does bout.day work for scrimmages, non-WFTDA leagues, or future rule changes?</h3>
+      <p>Yes. Human officials enforce the rules—bout.day records what officials decided using configurable ruleset defaults and visual cues rather than locking out NSOs on early whistles, call-offs, or star passes.</p>
       <h3>Do sponsor ads ever appear on NSO screens?</h3>
       <p>Never. All <code>/b/:code/nso/*</code> routes and <code>?mode=led</code> are strictly ad-free.</p>
       <h3>Can we run multiple bouts at the same time?</h3>

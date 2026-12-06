@@ -1305,8 +1305,8 @@
     & .team-card {
       background: #fff;
       border: 3px solid #000;
-      border-block-start: 16px solid var(--team, #000);
-      box-shadow: inset 0 2px 0 #000;
+      padding-block-start: calc(1.1rem + 18px);
+      box-shadow: inset 0 16px 0 var(--team, #000), inset 0 18px 0 #000;
     }
     & .team-card[data-lead='true'] {
       box-shadow: 0 0 0 3px #15803d;
