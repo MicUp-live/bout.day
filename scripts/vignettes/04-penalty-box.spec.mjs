@@ -87,10 +87,11 @@ test('penalty box timing, +1 pen/stand/release, 3rd blocker queue, pause/resume,
 
   // 3. WFTDA Jammer Swap (4.4.2): Home Jammer #3 sits, then Away Jammer #3 sits -> Home #3 released immediately
   await homeBox.locator('.nso-grid.skaters').getByRole('button', { name: /^3\b/ }).click();
-  await expect(homeBox.locator('.box-trip').filter({ hasText: '#3' })).toBeVisible();
-  await pbt.page.waitForTimeout(1200);
+  const homeJammerTrip = homeBox.locator('.box-trip').filter({ hasText: '#3' });
+  await expect(homeJammerTrip).toBeVisible();
+  await expect(homeJammerTrip.locator('.box-timer')).not.toHaveText('0:30');
   await awayBox.locator('.nso-grid.skaters').getByRole('button', { name: /^3\b/ }).click();
-  await expect(homeBox.locator('.box-trip').filter({ hasText: '#3' })).toHaveCount(0);
+  await expect(homeJammerTrip).toHaveCount(0);
   await expect(awayBox.locator('.box-trip').filter({ hasText: '#3' })).toBeVisible();
   await wt.step(
     'WFTDA Jammer Swap: opposing Jammer sits and first Jammer is released immediately',

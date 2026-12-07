@@ -1,7 +1,10 @@
 import { randomInt } from 'node:crypto';
 import { accessSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { expect } from '../../../web/node_modules/@playwright/test/index.mjs';
+
+const require = createRequire(new URL('../../../web/package.json', import.meta.url));
+const { expect } = require('@playwright/test');
 
 export const VIEWPORTS = {
   laptop: { width: 1280, height: 800 },
@@ -86,6 +89,24 @@ export function assertNoQaFindings(wt) {
   expect(failing, `Automated UI QA findings:\n${JSON.stringify(failing, null, 2)}`).toEqual([]);
 }
 
+export async function openDevice(browser, viewport, path) {
+  const context = await browser.newContext({ viewport });
+  const page = await context.newPage();
+  if (path) await page.goto(path);
+  return { context, page };
+}
+
+export async function claimStation(browser, hnso, code, pin, viewport, role, name) {
+  const d = await openDevice(browser, viewport, `/b/${code}/nso/join?role=${role}&pin=${pin}`);
+  await d.page.getByLabel('Your name').fill(name);
+  await d.page.getByRole('button', { name: 'Request station' }).click();
+  await expect(d.page.getByRole('status')).toContainText('Waiting for the Head NSO');
+  await hnso.getByRole('listitem').filter({ hasText: `${name} wants` }).getByRole('button', { name: 'Approve' }).click();
+  await expect(d.page).toHaveURL(new RegExp(`/b/${code}/nso/${role}$`));
+  await expect(d.page.locator('.scoreboard-shell, .board-grid').first()).toBeVisible();
+  return d;
+}
+
 // Creates an isolated HNSO account (or signs in with JAMLINE_HNSO_EMAIL), seeds two colored teams + bout, and opens the HNSO Hub.
 export async function setupBout(
   browser,
@@ -101,12 +122,7 @@ export async function setupBout(
     openHub = true,
   } = {},
 ) {
-  const device = async (viewport, path) => {
-    const context = await browser.newContext({ viewport });
-    const page = await context.newPage();
-    if (path) await page.goto(path);
-    return { context, page };
-  };
+  const device = (viewport, path) => openDevice(browser, viewport, path);
 
   const owner = await device(VIEWPORTS.tablet, '/login');
   const hnso = owner.page;
@@ -142,7 +158,7 @@ export async function setupBout(
   await boutForm.getByLabel('Away').selectOption({ label: awayName });
   await boutForm.getByLabel('Title').fill(title);
   await boutForm.getByLabel('Venue').fill('Roller Dome');
-  await boutForm.getByLabel('Sanctioning body').selectOption('WFTDA');
+  await boutForm.getByLabel('Sanctioning body').fill('WFTDA');
   if (withSponsors) {
     await boutForm.getByLabel(/Derby Diner/).check();
     await boutForm.getByLabel(/Skate Shack/).check();
@@ -163,16 +179,16 @@ export async function setupBout(
     await openHnsoHub();
   }
 
-  const claim = async (viewport, role, name) => {
-    const d = await device(viewport, `/b/${code}/nso/join?role=${role}&pin=${pin}`);
-    await d.page.getByLabel('Your name').fill(name);
-    await d.page.getByRole('button', { name: 'Request station' }).click();
-    await expect(d.page.getByRole('status')).toContainText('Waiting for the Head NSO');
-    await hnso.getByRole('listitem').filter({ hasText: `${name} wants` }).getByRole('button', { name: 'Approve' }).click();
-    await expect(d.page).toHaveURL(new RegExp(`/b/${code}/nso/${role}$`));
-    await expect(d.page.locator('.scoreboard-shell, .board-grid').first()).toBeVisible();
-    return d;
-  };
+  const claim = (viewport, role, name) => claimStation(browser, hnso, code, pin, viewport, role, name);
 
   return { owner, hnso, code, get pin() { return pin; }, openHnsoHub, claim, device };
+}
+
+export async function setupChapterBout(browser, wt, slug, chapterMeta, boutOpts) {
+  wt.chapter(slug, chapterMeta);
+  const ctx = await setupBout(browser, boutOpts);
+  const arena = (await ctx.device(VIEWPORTS.wide, `/b/${ctx.code}?mode=arena`)).page;
+  const fan = (await ctx.device(VIEWPORTS.phone, `/b/${ctx.code}`)).page;
+  const sbo = await ctx.claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  return { ...ctx, arena, fan, sbo };
 }

@@ -13,11 +13,14 @@ self.onmessage = (e) => {
 };
 
 setInterval(() => {
-  if (!state || state.phase !== 'jam') return;
+  if (state?.phase !== 'jam') {
+    reported = '';
+    return;
+  }
   const c = state.jam_clock;
   if (!c?.running || !c.count_down) return;
   const expiresAt = c.started_at_server_ms + c.base_ms;
-  const key = `${state.period}:${state.jam}`;
+  const key = `${state.period}:${state.jam}:${c.started_at_server_ms}:${c.base_ms}`;
   if (serverNow() >= expiresAt && reported !== key) {
     reported = key;
     self.postMessage({ type: 'jam_expired', period: state.period, jam: state.jam, at_ms: expiresAt });

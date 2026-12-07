@@ -18,6 +18,32 @@ export function formatClock(ms) {
 const run = (anchor, at) => ({ ...anchor, running: true, started_at_server_ms: at });
 const stop = (anchor, at) => ({ ...anchor, running: false, base_ms: computeDisplayMs(anchor, at) });
 
+function ensureTrips(jam, count) {
+  jam.trips ??= [];
+  while (jam.trips.length < count) jam.trips.push({ before_star_pass: 0, after_star_pass: 0 });
+}
+
+function applyScoreOptimistic(state, cmd) {
+  // Scorekeeper taps made offline must build on each other (the next trip, then its points), so the sheet is
+  // previewed locally; anything the engine would reject is corrected by the server echo.
+  const jam = state.teams?.[cmd.team]?.jam;
+  if (!jam || cmd.period !== state.period || cmd.jam !== state.jam) return null;
+  if (cmd.type === 'set_lead') jam.lead = cmd.value;
+  else if (cmd.type === 'set_lost') jam.lost = cmd.value;
+  else if (cmd.type === 'set_calloff') jam.calloff = cmd.value;
+  else if (cmd.type === 'advance_trip') {
+    ensureTrips(jam, Math.max(1, jam.trips?.length ?? 0));
+    if (cmd.trip === jam.trips.length) jam.trips.push({ before_star_pass: 0, after_star_pass: 0 });
+  } else if (cmd.type === 'set_trip_score' && cmd.trip >= 1) {
+    ensureTrips(jam, cmd.trip);
+    jam.trips[cmd.trip - 1] = { ...cmd.points };
+    const points = jam.trips.reduce((n, t) => n + (t.before_star_pass ?? 0) + (t.after_star_pass ?? 0), 0);
+    state.score[cmd.team] += points - jam.points;
+    jam.points = points;
+  }
+  return state;
+}
+
 // applyOptimistic previews the SBO's own clock transitions until the server echo replaces the snapshot. Only the
 // transitions whose outcome is certain are previewed; anything rules-dependent waits for the authoritative state.
 export function applyOptimistic(state, cmd, at) {
@@ -46,28 +72,8 @@ export function applyOptimistic(state, cmd, at) {
     case 'set_lost':
     case 'set_calloff':
     case 'advance_trip':
-    case 'set_trip_score': {
-      // Scorekeeper taps made offline must build on each other (the next trip, then its points), so the sheet is
-      // previewed locally; anything the engine would reject is corrected by the server echo.
-      const jam = s.teams?.[cmd.team]?.jam;
-      if (!jam || cmd.period !== s.period || cmd.jam !== s.jam) return state;
-      if (cmd.type === 'set_lead') jam.lead = cmd.value;
-      if (cmd.type === 'set_lost') jam.lost = cmd.value;
-      if (cmd.type === 'set_calloff') jam.calloff = cmd.value;
-      jam.trips ??= [];
-      if (cmd.type === 'advance_trip' && cmd.trip === Math.max(1, jam.trips.length)) {
-        while (jam.trips.length < cmd.trip) jam.trips.push({ before_star_pass: 0, after_star_pass: 0 });
-        jam.trips.push({ before_star_pass: 0, after_star_pass: 0 });
-      }
-      if (cmd.type === 'set_trip_score' && cmd.trip >= 1) {
-        while (jam.trips.length < cmd.trip) jam.trips.push({ before_star_pass: 0, after_star_pass: 0 });
-        jam.trips[cmd.trip - 1] = { ...cmd.points };
-        const points = jam.trips.reduce((n, t) => n + (t.before_star_pass ?? 0) + (t.after_star_pass ?? 0), 0);
-        s.score[cmd.team] += points - jam.points;
-        jam.points = points;
-      }
-      return s;
-    }
+    case 'set_trip_score':
+      return applyScoreOptimistic(s, cmd) ?? state;
     default:
       return state;
   }

@@ -4,19 +4,16 @@ import { Walkthrough } from './walkthrough.mjs';
 import {
   addDefaultSponsors,
   assertNoQaFindings,
+  claimStation,
   defaultRoster,
+  openDevice,
   VIEWPORTS,
   WALKTHROUGH_DIR,
 } from './lib/bout-fixture.mjs';
 
 test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover', async ({ browser }) => {
   const wt = new Walkthrough(WALKTHROUGH_DIR);
-  const device = async (viewport, path) => {
-    const context = await browser.newContext({ viewport });
-    const page = await context.newPage();
-    if (path) await page.goto(path);
-    return { context, page };
-  };
+  const device = (viewport, path) => openDevice(browser, viewport, path);
 
   // =========================================================================
   // CHAPTER 1: Pre-Bout Setup & Rosters
@@ -90,7 +87,7 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
   await boutForm.getByLabel('Away').selectOption({ label: 'Track Titans' });
   await boutForm.getByLabel('Title').fill('Season Opener');
   await boutForm.getByLabel('Venue').fill('Roller Dome');
-  await boutForm.getByLabel('Sanctioning body').selectOption('WFTDA');
+  await boutForm.getByLabel('Sanctioning body').fill('WFTDA');
   await boutForm.getByLabel(/Derby Diner/).check();
   await boutForm.getByLabel(/Skate Shack/).check();
   await boutForm.getByRole('button', { name: 'Create bout' }).click();
@@ -172,16 +169,7 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
   );
   await joinPreview.context.close();
 
-  const claim = async (viewport, role, name) => {
-    const d = await device(viewport, `/b/${code}/nso/join?role=${role}&pin=${pin}`);
-    await d.page.getByLabel('Your name').fill(name);
-    await d.page.getByRole('button', { name: 'Request station' }).click();
-    await expect(d.page.getByRole('status')).toContainText('Waiting for the Head NSO');
-    await hnso.getByRole('listitem').filter({ hasText: `${name} wants` }).getByRole('button', { name: 'Approve' }).click();
-    await expect(d.page).toHaveURL(new RegExp(`/b/${code}/nso/${role}$`));
-    await expect(d.page.locator('.scoreboard-shell, .board-grid').first()).toBeVisible();
-    return d;
-  };
+  const claim = (viewport, role, name) => claimStation(browser, hnso, code, pin, viewport, role, name);
 
   const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
   const sk1 = await claim(VIEWPORTS.phone, 'sk1', 'Sam');

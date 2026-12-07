@@ -89,7 +89,8 @@ function PenaltyAudit({ ctx, onBack }) {
         {editing.value && (
           <form class="stack" onSubmit={saveEdit}>
             <h2>Edit Penalty</h2>
-            <label class="stack">Team
+            <label class="stack">
+              <span>Team</span>
               <select
                 name="team"
                 value={editing.value.team}
@@ -103,14 +104,16 @@ function PenaltyAudit({ ctx, onBack }) {
                 <option value="away" selected={editing.value.team === 'away'}>{nso.teams.away.name}</option>
               </select>
             </label>
-            <label class="stack">Skater
+            <label class="stack">
+              <span>Skater</span>
               <select name="skater_id" value={editing.value.skater_id} onChange={(e) => (editing.value = { ...editing.value, skater_id: e.currentTarget.value })}>
                 {rosterOf(editing.value.team).map((sk) => (
                   <option key={sk.id} value={sk.id} selected={sk.id === editing.value.skater_id}>#{sk.number} {sk.name}</option>
                 ))}
               </select>
             </label>
-            <label class="stack">Penalty code
+            <label class="stack">
+              <span>Penalty code</span>
               <select name="code" value={editing.value.code} onChange={(e) => (editing.value = { ...editing.value, code: e.currentTarget.value })}>
                 {[...penaltyCodes, ['?', 'Unknown']].map(([c, label]) => (
                   <option key={c} value={c} selected={c === editing.value.code}>{c} — {label}</option>
@@ -118,8 +121,8 @@ function PenaltyAudit({ ctx, onBack }) {
               </select>
             </label>
             <div class="row">
-              <label class="stack">Period<input name="period" type="number" min={1} max={9} value={editing.value.period} onInput={(e) => (editing.value = { ...editing.value, period: Number(e.currentTarget.value) })} /></label>
-              <label class="stack">Jam<input name="jam" type="number" min={1} max={99} value={editing.value.jam} onInput={(e) => (editing.value = { ...editing.value, jam: Number(e.currentTarget.value) })} /></label>
+              <label class="stack"><span>Period</span><input name="period" type="number" min={1} max={9} value={editing.value.period} onInput={(e) => (editing.value = { ...editing.value, period: Number(e.currentTarget.value) })} /></label>
+              <label class="stack"><span>Jam</span><input name="jam" type="number" min={1} max={99} value={editing.value.jam} onInput={(e) => (editing.value = { ...editing.value, jam: Number(e.currentTarget.value) })} /></label>
             </div>
             <div class="row">
               <button type="button" onClick={() => dialog.current?.close()}>Cancel</button>
@@ -144,6 +147,12 @@ function PenaltyAudit({ ctx, onBack }) {
   );
 }
 
+function peekStatusLabel(locked, holder) {
+  if (locked) return 'Control active (station locked out)';
+  if (holder) return `Read-only · held by ${holder}`;
+  return 'Read-only · station open';
+}
+
 function RolePeek({ ctx, role, holder, boutId, onBack, onRefresh }) {
   const locked = useSignal(false);
   const busy = useSignal(false);
@@ -160,6 +169,8 @@ function RolePeek({ ctx, role, holder, boutId, onBack, onRefresh }) {
         await onRefresh();
       }
       locked.value = true;
+    } catch (err) {
+      ctx.notice.value = `${err.code ?? 'ERROR'}: ${err.message}`;
     } finally {
       busy.value = false;
     }
@@ -170,6 +181,8 @@ function RolePeek({ ctx, role, holder, boutId, onBack, onRefresh }) {
     try {
       await post(`/api/bouts/${boutId}/role-locks/revoke`, { role });
       await onRefresh();
+    } catch (err) {
+      ctx.notice.value = `${err.code ?? 'ERROR'}: ${err.message}`;
     } finally {
       busy.value = false;
     }
@@ -193,7 +206,7 @@ function RolePeek({ ctx, role, holder, boutId, onBack, onRefresh }) {
         <button class="btn-compact" type="button" onClick={onBack}>← Crew</button>
         <div class="peek-title">
           <strong>{roleNames[role] ?? role}</strong>
-          <span class="muted">{locked.value ? 'Control active (station locked out)' : holder ? `Read-only · held by ${holder}` : 'Read-only · station open'}</span>
+          <span class="muted">{peekStatusLabel(locked.value, holder)}</span>
         </div>
         <div class="row">
           {holder && !locked.value && (
@@ -256,14 +269,14 @@ const masterPanels = [
 ];
 const validMasterIds = new Set(masterPanels.map((p) => p.id));
 
-function readInitialView() {
-  const v = new URLSearchParams(window.location.search).get('view');
+function readInitialView(search = window.location.search) {
+  const v = new URLSearchParams(search).get('view');
   if (v === 'master' || v === 'penalties' || (v && panels[v])) return v;
   return 'hub';
 }
 
-function readInitialPanels() {
-  const raw = new URLSearchParams(window.location.search).get('panels');
+function readInitialPanels(search = window.location.search) {
+  const raw = new URLSearchParams(search).get('panels');
   if (raw === null) return { sbo: true, sk: true, pt: false, plt: false, pbt: false };
   const chosen = new Set(raw.split(',').map((s) => s.trim()).filter((id) => validMasterIds.has(id)));
   return Object.fromEntries(masterPanels.map((p) => [p.id, chosen.has(p.id)]));
@@ -286,12 +299,16 @@ function syncViewUrl(nextView, nextPanels) {
   history.replaceState(null, '', url.pathname + url.search);
 }
 
-function MasterControl({ ctx, byRole, boutId, onBack, onRefresh }) {
-  const enabled = useSignal(readInitialPanels());
+function MasterControl({ ctx, byRole, boutId, search, onBack, onRefresh }) {
+  const enabled = useSignal(readInitialPanels(search));
   const overrides = useSignal({});
   const busy = useSignal(false);
   const pendingTake = useSignal(null);
   const confirmTake = useRef(null);
+
+  useEffect(() => {
+    enabled.value = readInitialPanels(search);
+  }, [search]);
 
   useSignalEffect(() => {
     syncViewUrl('master', enabled.value);
@@ -314,6 +331,8 @@ function MasterControl({ ctx, byRole, boutId, onBack, onRefresh }) {
       }
       await onRefresh();
       overrides.value = { ...overrides.value, [p.id]: true };
+    } catch (err) {
+      ctx.notice.value = `${err.code ?? 'ERROR'}: ${err.message}`;
     } finally {
       busy.value = false;
       pendingTake.value = null;
@@ -337,7 +356,7 @@ function MasterControl({ ctx, byRole, boutId, onBack, onRefresh }) {
       <div class="card row master-bar">
         <button class="btn-compact" type="button" onClick={onBack}>← Crew</button>
         <strong>Master Control</strong>
-        <div class="row master-toggles" role="group" aria-label="desk panels">
+        <fieldset class="row master-toggles" aria-label="desk panels">
           {masterPanels.map((p) => {
             const holders = holdersOf(p);
             const isOn = !!enabled.value[p.id];
@@ -355,7 +374,7 @@ function MasterControl({ ctx, byRole, boutId, onBack, onRefresh }) {
               </button>
             );
           })}
-        </div>
+        </fieldset>
       </div>
 
       {activePanels.length === 0 ? (
@@ -416,11 +435,14 @@ function MasterControl({ ctx, byRole, boutId, onBack, onRefresh }) {
   );
 }
 
-function CrewHub({ ctx, boutId, code }) {
+function CrewHub({ ctx, boutId, code, search }) {
   const locks = useSignal(null);
   const statsbook = useSignal(null);
   const error = useSignal('');
-  const view = useSignal(readInitialView());
+  const view = useSignal(readInitialView(search));
+  useEffect(() => {
+    view.value = readInitialView(search);
+  }, [search]);
   const setView = (next) => {
     view.value = next;
     if (next !== 'master') syncViewUrl(next);
@@ -461,8 +483,19 @@ function CrewHub({ ctx, boutId, code }) {
   });
   useSignalEffect(() => {
     if (statsbook.value?.status !== 'queued') return;
-    const id = setInterval(async () => (statsbook.value = await get(`/api/bouts/${boutId}/statsbook`)), 3000);
-    return () => clearInterval(id);
+    let cancelled = false;
+    const id = setInterval(async () => {
+      try {
+        const next = await get(`/api/bouts/${boutId}/statsbook`);
+        if (!cancelled) statsbook.value = next;
+      } catch (err) {
+        if (!cancelled) error.value = `${err.code ?? 'ERROR'}: ${err.message}`;
+      }
+    }, 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
   });
   const act = (fn) => async () => {
     error.value = '';
@@ -483,7 +516,7 @@ function CrewHub({ ctx, boutId, code }) {
 
   const byRole = new Map(l.stations.map((st) => [st.role, st]));
   if (view.value === 'master') {
-    return <MasterControl ctx={ctx} byRole={byRole} boutId={boutId} onBack={() => setView('hub')} onRefresh={load} />;
+    return <MasterControl ctx={ctx} byRole={byRole} boutId={boutId} search={search} onBack={() => setView('hub')} onRefresh={load} />;
   }
   if (view.value !== 'hub' && panels[view.value]) {
     return (
@@ -724,7 +757,7 @@ function CrewHub({ ctx, boutId, code }) {
         {ctx.nso.value && (
           <form
             class="stack"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
               const t = rosterTeam.value;
               const existing = ctx.nso.value.teams[t]?.roster ?? [];
@@ -744,12 +777,19 @@ function CrewHub({ ctx, boutId, code }) {
                     alternate: !!prev?.alternate,
                   };
                 });
-              ctx.send({ type: 'set_team_roster', team: t, roster }).then(() => ctx.refresh?.());
-              rosterDialog.current?.close();
+              error.value = '';
+              try {
+                await ctx.send({ type: 'set_team_roster', team: t, roster });
+                await ctx.refresh?.();
+                rosterDialog.current?.close();
+              } catch (err) {
+                error.value = `${err.code ?? 'ERROR'}: ${err.message}`;
+              }
             }}
           >
             <h2>Edit Bout Roster</h2>
-            <label class="stack">Team
+            <label class="stack">
+              <span>Team</span>
               <select
                 name="team"
                 value={rosterTeam.value}
@@ -763,7 +803,8 @@ function CrewHub({ ctx, boutId, code }) {
                 <option value="away">{ctx.nso.value.teams.away.name}</option>
               </select>
             </label>
-            <label class="stack">Roster (one skater per line: number name)
+            <label class="stack">
+              <span>Roster (one skater per line: number name)</span>
               <textarea
                 name="roster"
                 rows={9}
@@ -795,22 +836,25 @@ function CrewHub({ ctx, boutId, code }) {
             }}
           >
             <h2>Remove Skater from Play</h2>
-            <label class="stack">Team
+            <label class="stack">
+              <span>Team</span>
               <select name="team" value={removeTeam.value} onChange={(e) => (removeTeam.value = e.currentTarget.value)}>
                 <option value="home">{ctx.nso.value.teams.home.name}</option>
                 <option value="away">{ctx.nso.value.teams.away.name}</option>
               </select>
             </label>
-            <label class="stack">Skater
+            <label class="stack">
+              <span>Skater</span>
               <select name="skater_id">
                 {(ctx.nso.value.teams[removeTeam.value]?.roster ?? []).map((sk) => (
                   <option key={sk.id} value={sk.id}>#{sk.number} {sk.name}</option>
                 ))}
               </select>
             </label>
-            <label class="stack">Reason
-              <select name="reason" defaultValue="expulsion">
-                <option value="expulsion">Expulsion (Gross Misconduct)</option>
+            <label class="stack">
+              <span>Reason</span>
+              <select name="reason">
+                <option value="expulsion" selected>Expulsion (Gross Misconduct)</option>
                 <option value="safety">Safety / Medical removal</option>
                 <option value="foul_out">Foul-out</option>
               </select>
@@ -854,26 +898,36 @@ function CrewHub({ ctx, boutId, code }) {
   );
 }
 
-function Console({ code, boutId, token }) {
+function Console({ code, boutId, token, search }) {
   const ctx = useStation(code, 'hnso', token);
   return (
     <StationFrame ctx={ctx} role="hnso">
-      <CrewHub ctx={ctx} boutId={boutId} code={code} />
+      <CrewHub ctx={ctx} boutId={boutId} code={code} search={search} />
     </StationFrame>
   );
 }
 
 // HnsoConsole signs the owner's session into a bout-scoped hnso token, then shows the zero-scroll HNSO Mission Control hub.
-export function HnsoConsole({ code }) {
+export function HnsoConsole({ code, search = '' }) {
   const grant = useSignal(null);
   const error = useSignal('');
   useSignalEffect(() => {
+    let cancelled = false;
     (async () => {
       const pub = await get(`/api/bouts/${code}/public-snapshot`);
+      if (cancelled) return;
       const g = await post(`/api/bouts/${pub.bout_id}/hnso-token`);
+      if (cancelled) return;
       grant.value = { boutId: pub.bout_id, token: g.token };
-    })().catch((err) => (err.status === 401 ? navigate('/login') : (error.value = `${err.code ?? 'ERROR'}: ${err.message}`)));
+    })().catch((err) => {
+      if (cancelled) return;
+      if (err.status === 401) navigate('/login');
+      else error.value = `${err.code ?? 'ERROR'}: ${err.message}`;
+    });
+    return () => {
+      cancelled = true;
+    };
   });
   if (!grant.value) return <main class="page">{error.value ? <p class="error">{error.value}</p> : <p class="muted">Loading…</p>}</main>;
-  return <Console code={code} boutId={grant.value.boutId} token={grant.value.token} />;
+  return <Console code={code} boutId={grant.value.boutId} token={grant.value.token} search={search} />;
 }

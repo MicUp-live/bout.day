@@ -14,7 +14,12 @@ export function subscribe({ realtime, channel, token, onEvent, onState }) {
     ws = new WebSocket(`wss://${realtime.realtime_domain}/event/realtime`, ['aws-appsync-event-ws', `header-${b64url(auth)}`]);
     ws.onopen = () => ws.send(JSON.stringify({ type: 'connection_init' }));
     ws.onmessage = (m) => {
-      const msg = JSON.parse(m.data);
+      let msg;
+      try {
+        msg = JSON.parse(m.data);
+      } catch {
+        return;
+      }
       if (msg.type === 'connection_ack') {
         ws.send(JSON.stringify({ type: 'subscribe', id: crypto.randomUUID(), channel, authorization: auth }));
       } else if (msg.type === 'subscribe_success') {
@@ -22,7 +27,11 @@ export function subscribe({ realtime, channel, token, onEvent, onState }) {
         onState?.(attempt > 0 ? 'resync' : 'live');
         attempt = 0;
       } else if (msg.type === 'data') {
-        onEvent(JSON.parse(msg.event));
+        try {
+          onEvent(JSON.parse(msg.event));
+        } catch {
+          // Ignore malformed event payloads.
+        }
       } else if (msg.type === 'subscribe_error' || msg.type === 'error') {
         onState?.('denied');
       }

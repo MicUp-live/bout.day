@@ -44,7 +44,10 @@ export function Dashboard() {
         me.value = u;
         return Promise.all([reloadTeams(), reloadBouts(), reloadSponsors()]);
       })
-      .catch((err) => (err.status === 401 ? navigate('/login') : (error.value = err.message)));
+      .catch((err) => {
+        if (err.status === 401) navigate('/login');
+        else error.value = err.message;
+      });
   });
 
   const guard = (fn) => async (e) => {
@@ -107,8 +110,13 @@ export function Dashboard() {
   });
 
   const deleteSponsor = async (id) => {
-    await api(`/api/sponsors/${id}`, { method: 'DELETE' });
-    await reloadSponsors();
+    error.value = '';
+    try {
+      await api(`/api/sponsors/${id}`, { method: 'DELETE' });
+      await reloadSponsors();
+    } catch (err) {
+      error.value = `${err.code ?? 'ERROR'}: ${err.message}`;
+    }
   };
 
   const logout = async () => {
@@ -159,12 +167,20 @@ export function Dashboard() {
         <form class="stack dash-form" onSubmit={createBout}>
           <h3>New bout</h3>
           <div class="dash-fields">
-            <label class="stack">Home<select name="home" required>{teams.value.map((t) => <option key={t.team_id} value={t.team_id}>{t.name}</option>)}</select></label>
-            <label class="stack">Away<select name="away" required>{teams.value.map((t) => <option key={t.team_id} value={t.team_id}>{t.name}</option>)}</select></label>
-            <label class="stack">Title<input name="title" maxLength={120} placeholder="e.g. Spring Showdown" /></label>
-            <label class="stack">Venue<input name="venue" maxLength={120} placeholder="e.g. Roller Dome" /></label>
-            <label class="stack">Date<input name="date" type="date" /></label>
-            <label class="stack">Sanctioning body<select name="body"><option value="">None</option><option>WFTDA</option><option>MRDA</option><option>JRDA</option></select></label>
+            <label class="stack"><span>Home</span><select name="home" required>{teams.value.map((t) => <option key={t.team_id} value={t.team_id}>{t.name}</option>)}</select></label>
+            <label class="stack"><span>Away</span><select name="away" required>{teams.value.map((t) => <option key={t.team_id} value={t.team_id}>{t.name}</option>)}</select></label>
+            <label class="stack"><span>Title</span><input name="title" maxLength={120} placeholder="e.g. Spring Showdown" /></label>
+            <label class="stack"><span>Venue</span><input name="venue" maxLength={120} placeholder="e.g. Roller Dome" /></label>
+            <label class="stack"><span>Date</span><input name="date" type="date" /></label>
+            <label class="stack">
+              <span>Sanctioning body</span>
+              <input name="body" list="sanctioning-bodies" maxLength={64} placeholder="Optional (e.g. WFTDA)" />
+              <datalist id="sanctioning-bodies">
+                <option value="WFTDA" />
+                <option value="MRDA" />
+                <option value="JRDA" />
+              </datalist>
+            </label>
           </div>
           {sponsors.value.length > 0 && (
             <fieldset class="dash-sponsors-pick">
@@ -206,15 +222,16 @@ export function Dashboard() {
           <form class="stack dash-form" onSubmit={createTeam}>
             <h3>New team</h3>
             <div class="dash-fields">
-              <label class="stack">Name<input name="name" required maxLength={60} placeholder="e.g. Rink Rockets" /></label>
-              <label class="stack">Color
+              <label class="stack"><span>Name</span><input name="name" required maxLength={60} placeholder="e.g. Rink Rockets" /></label>
+              <label class="stack">
+                <span>Color</span>
                 <span class="color-picker-wrap row">
                   <input name="color" type="color" value={teamColor.value} onInput={(e) => (teamColor.value = e.currentTarget.value)} />
                   <span class="mono muted">{teamColor.value}</span>
                 </span>
               </label>
             </div>
-            <label class="stack">Roster (one skater per line: number name)<textarea name="roster" rows={6} placeholder={'12 Jamma Lamma\n404 Not Found'} /></label>
+            <label class="stack"><span>Roster (one skater per line: number name)</span><textarea name="roster" rows={6} placeholder={'12 Jamma Lamma\n404 Not Found'} /></label>
             <button class="primary" type="submit">Create team</button>
           </form>
         </section>
@@ -241,11 +258,11 @@ export function Dashboard() {
           <form class="stack dash-form" onSubmit={createSponsor}>
             <h3>New sponsor</h3>
             <div class="dash-fields">
-              <label class="stack">Name<input name="name" required maxLength={80} placeholder="e.g. Derby Diner" /></label>
-              <label class="stack">Tier<select name="tier">{tiers.map((t) => <option key={t}>{t}</option>)}</select></label>
+              <label class="stack"><span>Name</span><input name="name" required maxLength={80} placeholder="e.g. Derby Diner" /></label>
+              <label class="stack"><span>Tier</span><select name="tier">{tiers.map((t) => <option key={t}>{t}</option>)}</select></label>
             </div>
-            <label class="stack">Image (PNG, JPEG or WebP, up to 2 MB)<input name="asset" type="file" required accept="image/png,image/jpeg,image/webp" /></label>
-            <label class="stack">Link<input name="click" type="url" placeholder="https://example.com" /></label>
+            <label class="stack"><span>Image (PNG, JPEG or WebP, up to 2 MB)</span><input name="asset" type="file" required accept="image/png,image/jpeg,image/webp" /></label>
+            <label class="stack"><span>Link</span><input name="click" type="url" placeholder="https://example.com" /></label>
             <button class="primary" type="submit">Add sponsor</button>
           </form>
         </section>
@@ -255,7 +272,8 @@ export function Dashboard() {
         {editingTeam.value && (
           <form class="stack" onSubmit={saveTeamRoster}>
             <h2>Edit {editingTeam.value.name} Roster</h2>
-            <label class="stack">Roster (one skater per line: number name)
+            <label class="stack">
+              <span>Roster (one skater per line: number name)</span>
               <textarea
                 name="roster"
                 rows={8}

@@ -22,11 +22,26 @@ function useRotation(list, fallbackMs = 8000) {
 function Sponsor({ sponsor, class: cls }) {
   if (!sponsor) return null;
   const img = <img src={sponsor.asset_url} alt={sponsor.name} decoding="async" />;
+  const safeClickUrl = /^https?:\/\//i.test(sponsor.click_url ?? '') ? sponsor.click_url : '';
   return (
     <div class={`sponsor ${cls}`} data-testid={`sponsor-${cls}`}>
-      {sponsor.click_url ? <a href={sponsor.click_url} target="_blank" rel="noopener sponsored">{img}</a> : img}
+      {safeClickUrl ? <a href={safeClickUrl} target="_blank" rel="noopener sponsored">{img}</a> : img}
     </div>
   );
+}
+
+function formatJamSummary(jam) {
+  if (!jam) return '–';
+  const flags = [jam.lead ? ', lead' : '', jam.lost ? ', lost lead' : ''].join('');
+  return `${jam.points} pts, ${jam.trips?.length ?? 0} trips${flags}`;
+}
+
+function boardConnectionLabel(conn, isFinal) {
+  if (isFinal) return 'Final';
+  if (conn === 'denied') return 'Access denied';
+  if (conn === 'offline') return 'Reconnecting';
+  if (conn === 'connecting') return 'Connecting';
+  return 'Live';
 }
 
 function PenaltiesModal({ state, teams }) {
@@ -59,14 +74,11 @@ function PenaltiesModal({ state, teams }) {
             );
           })}
           <h3>Jam {s.jam || '–'}</h3>
-          {sides.map((side) => {
-            const jam = s.teams?.[side]?.jam;
-            return (
-              <p key={side} class="team-stat-row" style={{ '--team': teams[side].color_hex }}>
-                <strong>{teams[side].name}:</strong> {jam ? `${jam.points} pts, ${jam.trips?.length ?? 0} trips${jam.lead ? ', lead' : ''}${jam.lost ? ', lost lead' : ''}` : '–'}
-              </p>
-            );
-          })}
+          {sides.map((side) => (
+            <p key={side} class="team-stat-row" style={{ '--team': teams[side].color_hex }}>
+              <strong>{teams[side].name}:</strong> {formatJamSummary(s.teams?.[side]?.jam)}
+            </p>
+          ))}
         </div>
       </dialog>
     </div>
@@ -80,18 +92,26 @@ export function BoutView({ code, mode, query }) {
   const snap = store.snapshot.value;
 
   useEffect(() => {
+    let cancelled = false;
     let stop = () => {};
     startTicker();
     syncClock().catch(() => {});
     get(`/api/bouts/${code}/public-snapshot`)
       .then((s) => {
+        if (cancelled) return;
         store.snapshot.value = s;
         ingest(store, { state: s.state, last_event_ts: s.last_event_ts });
         if (s.status === 'final') store.final.value = true;
         stop = connectBout({ boutId: s.bout_id, code, realtime: s.realtime, store });
+        if (cancelled) stop();
       })
-      .catch((err) => (error.value = err.status === 404 ? 'No bout with that code.' : err.message));
-    return () => stop();
+      .catch((err) => {
+        if (!cancelled) error.value = err.status === 404 ? 'No bout with that code.' : err.message;
+      });
+    return () => {
+      cancelled = true;
+      stop();
+    };
   }, [code]);
 
   useWakeLock(mode !== 'overlay' && !!snap && !store.final.value);
@@ -121,7 +141,7 @@ export function BoutView({ code, mode, query }) {
           <Sponsor sponsor={presenting} class="presenting" />
           <span class={`badge status-pill conn-${store.final.value ? 'final' : store.connection.value}`}>
             <span class="status-dot" aria-hidden="true" />
-            {store.final.value ? 'Final' : store.connection.value === 'offline' ? 'Reconnecting' : store.connection.value === 'connecting' ? 'Connecting' : 'Live'}
+            {boardConnectionLabel(store.connection.value, store.final.value)}
           </span>
         </header>
       )}
@@ -135,9 +155,9 @@ export function BoutView({ code, mode, query }) {
         </div>
       )}
       {takeover && (
-        <div class="intermission" role="complementary" aria-label="sponsor">
+        <aside class="intermission" aria-label="sponsor">
           <Sponsor sponsor={slides} class="full" />
-        </div>
+        </aside>
       )}
     </main>
   );

@@ -49,6 +49,8 @@ function TeamLineupPanel({
 
   return (
     <div
+      role={dual ? 'tabpanel' : undefined}
+      aria-labelledby={dual ? `plt-tab-${team}` : undefined}
       class={dual ? `card plt-team-card ${team} stack` : 'stack'}
       style={dual ? { '--team': teamInfo?.color_hex } : undefined}
     >
@@ -112,6 +114,22 @@ function TeamLineupPanel({
   );
 }
 
+function applyLineupPick(cur, skaterId, pos) {
+  const next = { ...cur };
+  if (next[skaterId] === pos) {
+    delete next[skaterId];
+    return { next, nextMode: null };
+  }
+  if (pos !== 'blocker') {
+    for (const k of Object.keys(next)) if (next[k] === pos) delete next[k];
+  }
+  next[skaterId] = pos;
+  let nextMode = null;
+  if (pos === 'jammer') nextMode = Object.values(next).includes('pivot') ? 'blocker' : 'pivot';
+  else if (pos === 'pivot') nextMode = 'blocker';
+  return { next, nextMode };
+}
+
 // Plt records jam lineups (one team on plt1/plt2 or both teams on plt) via a 1-tap position brush that
 // auto-advances Jammer -> Pivot -> Blocker per team, plus jam-stopping Injury (Sit 3).
 export function Plt({ ctx, role }) {
@@ -137,22 +155,9 @@ export function Plt({ ctx, role }) {
   const tapSkater = (t, skaterId) => {
     const ineligible = new Set(s.teams?.[t]?.ineligible_skater_ids ?? []);
     if (ineligible.has(skaterId)) return;
-    const cur = { ...(picks.value[t] ?? {}) };
-    const pos = modes.value[t] ?? 'jammer';
-    if (cur[skaterId] === pos) {
-      delete cur[skaterId];
-    } else {
-      if (pos !== 'blocker') {
-        for (const k of Object.keys(cur)) if (cur[k] === pos) delete cur[k];
-      }
-      cur[skaterId] = pos;
-      if (pos === 'jammer') {
-        setTeamMode(t, Object.values(cur).includes('pivot') ? 'blocker' : 'pivot');
-      } else if (pos === 'pivot') {
-        setTeamMode(t, 'blocker');
-      }
-    }
-    picks.value = { ...picks.value, [t]: cur };
+    const { next, nextMode } = applyLineupPick(picks.value[t], skaterId, modes.value[t] ?? 'jammer');
+    if (nextMode) setTeamMode(t, nextMode);
+    picks.value = { ...picks.value, [t]: next };
   };
 
   const submitTeam = (t, jammerId, pivotId, blockerIds) => {
@@ -229,6 +234,7 @@ export function Plt({ ctx, role }) {
             {['home', 'away'].map((t) => (
               <button
                 key={t}
+                id={`plt-tab-${t}`}
                 type="button"
                 role="tab"
                 aria-selected={activeTeam.value === t}
@@ -271,7 +277,8 @@ export function Plt({ ctx, role }) {
           <p class="muted">
             Marks the {nso.teams[injuryTeam.value]?.name ?? injuryTeam.value} skater ineligible for the next 3 jams (and stops the jam if currently running).
           </p>
-          <label class="stack">Injured skater
+          <label class="stack">
+            <span>Injured skater</span>
             <select name="skater_id">
               {injuryRoster.map((sk) => (
                 <option key={sk.id} value={sk.id}>#{sk.number} {sk.name}</option>

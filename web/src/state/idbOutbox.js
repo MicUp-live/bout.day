@@ -1,3 +1,4 @@
+import { signal } from '@preact/signals';
 import { api, ApiError } from './api.js';
 
 // The outbox keeps NSO taps through Wi-Fi blips: commands persist in IndexedDB (keyed by bout_id so tabs on different
@@ -15,7 +16,10 @@ function db() {
       store.createIndex('bout', 'boutId');
     };
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onerror = () => {
+      dbPromise = undefined;
+      reject(req.error);
+    };
   });
   return dbPromise;
 }
@@ -32,27 +36,47 @@ async function tx(mode, fn) {
 
 const pending = (boutId) => tx('readonly', (s) => s.index('bout').getAll(boutId));
 const remove = (seq) => tx('readwrite', (s) => s.delete(seq));
-const clear = async (boutId) => {
-  for (const item of await pending(boutId)) await remove(item.seq);
-};
+const clear = (boutId) =>
+  tx('readwrite', (s) => {
+    const req = s.index('bout').openKeyCursor(boutId);
+    req.onsuccess = () => {
+      const cur = req.result;
+      if (!cur) return;
+      s.delete(cur.primaryKey);
+      cur.continue();
+    };
+  });
 
-export function createOutbox(boutId, { token, onResult, onDrop, onDemote, onResync }) {
+export function createOutbox(boutId, { token, onResult, onDrop, onDemote, onResync, onCountChange }) {
   let flushing = false;
+  let disposed = false;
   let retryTimer;
-  const count = { value: 0 };
+  const count = signal(0);
+
+  const setCount = (n) => {
+    count.value = n;
+    onCountChange?.(n);
+  };
+
+  void pending(boutId)
+    .then((items) => {
+      if (!disposed) setCount(items.length);
+    })
+    .catch(() => {});
 
   async function enqueue(cmd) {
     await tx('readwrite', (s) => s.add({ boutId, cmd, key: crypto.randomUUID(), queuedAt: Date.now() }));
-    count.value++;
+    setCount(count.value + 1);
     return flush();
   }
 
   async function flush() {
-    if (flushing) return;
+    if (flushing || disposed) return;
     flushing = true;
     clearTimeout(retryTimer);
     try {
       for (;;) {
+        if (disposed) break;
         const [next] = await pending(boutId);
         if (!next) break;
         try {
@@ -61,16 +85,17 @@ export function createOutbox(boutId, { token, onResult, onDrop, onDemote, onResy
           });
           await remove(next.seq);
           const rest = await pending(boutId);
-          count.value = rest.length;
+          setCount(rest.length);
           onResult?.(data, rest.length > 0);
         } catch (err) {
           if (!(err instanceof ApiError) || err.status >= 500 || err.status === 429) {
             // Network failure or transient server/rate-limit error: keep the queue and retry with the same Idempotency-Key.
-            retryTimer = setTimeout(flush, 1500);
+            if (!disposed) retryTimer = setTimeout(flush, 1500);
             break;
           }
           if (err.code === 'LEASE_STALE' || err.code === 'BOUT_FINAL' || err.status === 401) {
             await clear(boutId);
+            setCount(0);
             onDemote?.(err);
             break;
           }
@@ -81,10 +106,24 @@ export function createOutbox(boutId, { token, onResult, onDrop, onDemote, onResy
       }
     } finally {
       flushing = false;
-      count.value = (await pending(boutId)).length;
+      try {
+        const rest = await pending(boutId);
+        if (!disposed) setCount(rest.length);
+      } catch {
+        // Ignore IDB errors during teardown.
+      }
     }
   }
 
   addEventListener('online', flush);
-  return { enqueue, flush, count, dispose: () => removeEventListener('online', flush) };
+  return {
+    enqueue,
+    flush,
+    count,
+    dispose: () => {
+      disposed = true;
+      clearTimeout(retryTimer);
+      removeEventListener('online', flush);
+    },
+  };
 }

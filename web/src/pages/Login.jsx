@@ -23,11 +23,11 @@ export function Login() {
       <h1>{register ? 'Create a Head NSO account' : 'Head NSO sign-in'}</h1>
       <form class="card" onSubmit={submit}>
         <label class="stack">
-          Email
+          <span>Email</span>
           <input name="email" type="email" required autocomplete="username" />
         </label>
         <label class="stack">
-          Password
+          <span>Password</span>
           <input name="password" type="password" required minLength={register ? 12 : 1} autocomplete={register ? 'new-password' : 'current-password'} />
         </label>
         {error.value && <p class="error" role="alert">{error.value}</p>}

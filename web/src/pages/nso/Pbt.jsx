@@ -3,28 +3,44 @@ import { useComputed, useSignal } from '@preact/signals';
 import { now } from '../../state/clockSync.js';
 import { formatClock } from '../../state/optimisticReducer.js';
 import { onDialogLightDismiss } from '../../components/dialogLightDismiss.js';
+import { usePenaltyCountSync } from './usePenaltyCountSync.js';
 
 let audio;
 // A short square-wave chirp carries over crowd noise better than a sine; the context is created on the first toggle tap.
 function beep() {
-  audio ??= new AudioContext();
-  const osc = audio.createOscillator();
-  osc.type = 'square';
-  osc.frequency.value = 880;
-  osc.connect(audio.destination);
-  osc.start();
-  osc.stop(audio.currentTime + 0.15);
+  try {
+    audio ??= new AudioContext();
+    if (audio.state === 'suspended') void audio.resume?.();
+    const osc = audio.createOscillator();
+    osc.type = 'square';
+    osc.frequency.value = 880;
+    osc.connect(audio.destination);
+    osc.start();
+    osc.stop(audio.currentTime + 0.15);
+  } catch {
+    // Ignore autoplay or missing Web Audio restrictions.
+  }
+}
+
+function remainingCue(sec) {
+  if (sec === 0) return 'done';
+  if (sec <= 10) return 'stand';
+  return '';
 }
 
 function Remaining({ trip, sound }) {
-  const ms = useComputed(() => (trip.running ? Math.max(0, trip.remaining_ms - (now.value - trip.as_of_server_ms)) : trip.remaining_ms));
-  const cue = useComputed(() => (ms.value === 0 ? 'done' : ms.value <= 10000 ? 'stand' : ''));
+  const sec = useComputed(() => {
+    const raw = trip.running ? Math.max(0, trip.remaining_ms - (now.value - trip.as_of_server_ms)) : trip.remaining_ms;
+    return Math.ceil(raw / 1000);
+  });
+  const cue = useComputed(() => remainingCue(sec.value));
+  const text = useComputed(() => formatClock(sec.value * 1000));
   useEffect(() => {
     if (sound && cue.value) beep();
   }, [cue.value, sound]);
   return (
     <span class="box-timer mono" data-cue={cue.value}>
-      {formatClock(ms.value)}
+      {text}
       <span aria-live="polite">
         {cue.value === 'stand' && <strong> STAND</strong>}
         {cue.value === 'done' && <strong> DONE</strong>}
@@ -33,24 +49,19 @@ function Remaining({ trip, sound }) {
   );
 }
 
+function RosterSkaterMeta({ calledUnseated, jamCodes, total }) {
+  if (calledUnseated) return <small class="pbt-called-code">{jamCodes.join('+')}</small>;
+  if (total > 0) return <small class="muted">{total >= 7 ? 'FO' : `${total}p`}</small>;
+  return null;
+}
+
 // Pbt seats skaters directly inside each team's box card, adds served penalties, pauses/substitutes trips,
 // releases skaters, and surfaces a read-only feed of PT-recorded penalties as a soft cue.
 export function Pbt({ ctx }) {
   const sound = useSignal(false);
   const subTrip = useSignal(null);
   const subDialog = useRef(null);
-  const s = ctx.store.state.value;
-  const nso = ctx.nso.value;
-  const totalPenCount = ['home', 'away'].reduce(
-    (sum, t) => sum + Object.values(s?.teams?.[t]?.penalty_counts ?? {}).reduce((a, b) => a + b, 0),
-    0,
-  );
-  const loadedPenCount = nso?.penalties?.length ?? 0;
-  useEffect(() => {
-    if (s && nso && totalPenCount !== loadedPenCount) {
-      ctx.refresh?.();
-    }
-  }, [ctx, !!s, !!nso, totalPenCount, loadedPenCount]);
+  const { s, nso } = usePenaltyCountSync(ctx);
   if (!s || !nso) return null;
 
   const roster = (t) => nso.teams[t].roster ?? [];
@@ -96,7 +107,8 @@ export function Pbt({ ctx }) {
   return (
     <section class="stack" aria-label="penalty box">
       <label class="row pbt-beep-toggle">
-        <input type="checkbox" checked={sound.value} onChange={(e) => (sound.value = e.currentTarget.checked)} /> Beep at Stand and Done
+        <input type="checkbox" checked={sound.value} onChange={(e) => (sound.value = e.currentTarget.checked)} />
+        <span>Beep at Stand and Done</span>
       </label>
       <div class="box-pair">
         {['home', 'away'].map((t) => {
@@ -149,11 +161,7 @@ export function Pbt({ ctx }) {
                         onClick={() => send('start_box_trip', { team: t, skater_id: sk.id, penalties: 1 })}
                       >
                         <strong>{sk.number}</strong>
-                        {calledUnseated ? (
-                          <small class="pbt-called-code">{jamCodes.join('+')}</small>
-                        ) : total > 0 ? (
-                          <small class="muted">{total >= 7 ? 'FO' : `${total}p`}</small>
-                        ) : null}
+                        <RosterSkaterMeta calledUnseated={calledUnseated} jamCodes={jamCodes} total={total} />
                       </button>
                     );
                   })}
@@ -191,7 +199,8 @@ export function Pbt({ ctx }) {
             {subCandidates.length === 0 ? (
               <p class="muted">No eligible unseated teammates available.</p>
             ) : (
-              <label class="stack">Substitute skater
+              <label class="stack">
+                <span>Substitute skater</span>
                 <select name="skater_id">
                   {subCandidates.map((sk) => (
                     <option key={sk.id} value={sk.id}>#{sk.number} {sk.name}</option>

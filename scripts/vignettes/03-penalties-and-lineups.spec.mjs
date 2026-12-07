@@ -1,24 +1,25 @@
 import { test, expect } from '../../web/node_modules/@playwright/test/index.mjs';
 import { Walkthrough } from './walkthrough.mjs';
-import { assertNoQaFindings, setupBout, VIEWPORTS, WALKTHROUGH_DIR } from './lib/bout-fixture.mjs';
+import { assertNoQaFindings, setupChapterBout, VIEWPORTS, WALKTHROUGH_DIR } from './lib/bout-fixture.mjs';
 
 test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, injury sit-3, penalty audit, and expulsion', async ({ browser }) => {
   const wt = new Walkthrough(WALKTHROUGH_DIR);
-  wt.chapter('penalties-and-lineups', {
-    title: 'Penalties, Lineups & Injuries',
-    shortTitle: 'Penalties & Lineups',
-    phase: 'Live Bout',
-    summary: 'Zero-scroll 3-tab Penalty Trackers with quick Undo, 7-penalty Foul-Out, solo & split Lineup Trackers, Injury (Sit 3), HNSO Penalty Edit, and Expulsion.',
-  });
-
-  const { hnso, code, claim, device } = await setupBout(browser, {
-    title: 'Penalties & Lineups',
-    homeColor: '#facc15',
-    awayColor: '#4c1d95',
-  });
-  const arena = (await device(VIEWPORTS.wide, `/b/${code}?mode=arena`)).page;
-  const fan = (await device(VIEWPORTS.phone, `/b/${code}`)).page;
-  const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const { hnso, claim, arena, fan, sbo } = await setupChapterBout(
+    browser,
+    wt,
+    'penalties-and-lineups',
+    {
+      title: 'Penalties, Lineups & Injuries',
+      shortTitle: 'Penalties & Lineups',
+      phase: 'Live Bout',
+      summary: 'Zero-scroll 3-tab Penalty Trackers with quick Undo, 7-penalty Foul-Out, solo & split Lineup Trackers, Injury (Sit 3), HNSO Penalty Edit, and Expulsion.',
+    },
+    {
+      title: 'Penalties & Lineups',
+      homeColor: '#facc15',
+      awayColor: '#4c1d95',
+    },
+  );
   const pt = await claim(VIEWPORTS.tablet, 'pt', 'Pat');
   const pt1 = await claim(VIEWPORTS.phone, 'pt1', 'Morgan');
   const pt2 = await claim(VIEWPORTS.phone, 'pt2', 'Devon');

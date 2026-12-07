@@ -1,4 +1,5 @@
 import { render } from 'preact';
+import { useEffect } from 'preact/hooks';
 import { signal } from '@preact/signals';
 import './styles/tokens.css';
 import './styles/layout.css';
@@ -11,6 +12,7 @@ import { CoachJoin } from './pages/CoachJoin.jsx';
 import { CoachView } from './pages/CoachView.jsx';
 import { HnsoConsole } from './pages/HnsoConsole.jsx';
 import { Station } from './pages/nso/Station.jsx';
+import { roleNames } from './pages/nso/roles.js';
 
 const location = signal(new URL(window.location.href));
 addEventListener('popstate', () => {
@@ -33,23 +35,49 @@ addEventListener('click', (e) => {
   navigate(url.pathname + url.search);
 });
 
+function routeTitle(parts) {
+  if (parts.length === 0) return 'bout.day — Live Roller Derby Scoreboards';
+  if (parts[0] === 'login') return 'Sign In — bout.day';
+  if (parts[0] === 'dashboard') return 'Dashboard — bout.day';
+  if (parts[0] === 'b' && parts[1]) {
+    const code = parts[1].toUpperCase();
+    if (parts[2] === 'coach') {
+      return parts[3] === 'join' || !parts[3] ? `Join Bench Coach (${code}) — bout.day` : `${roleNames[parts[3]] ?? 'Bench Coach'} (${code}) — bout.day`;
+    }
+    if (parts[2] === 'nso') {
+      if (parts[3] === 'join' || !parts[3]) return `Join NSO Crew (${code}) — bout.day`;
+      if (parts[3] === 'hnso') return `Head NSO (${code}) — bout.day`;
+      return `${roleNames[parts[3]] ?? parts[3]} (${code}) — bout.day`;
+    }
+    return `${code} Scoreboard — bout.day`;
+  }
+  return 'Not Found — bout.day';
+}
+
+function BoutRoute({ code, parts, url }) {
+  const query = url.searchParams;
+  if (parts[2] === 'coach') {
+    if (parts[3] === 'join' || !parts[3]) return <CoachJoin key={code} code={code} query={query} />;
+    return <CoachView key={`${code}/${parts[3]}`} code={code} role={parts[3]} />;
+  }
+  if (parts[2] !== 'nso') return <BoutView key={code} code={code} mode={query.get('mode') ?? 'auto'} query={query} />;
+  if (parts[3] === 'join' || !parts[3]) return <NsoJoin key={code} code={code} query={query} />;
+  if (parts[3] === 'hnso') return <HnsoConsole key={code} code={code} search={url.search} />;
+  return <Station key={`${code}/${parts[3]}`} code={code} role={parts[3]} />;
+}
+
 function App() {
   const url = location.value;
   const parts = url.pathname.split('/').filter(Boolean);
-  const query = url.searchParams;
+  useEffect(() => {
+    document.title = routeTitle(parts);
+  }, [url.pathname]);
+
   if (parts.length === 0) return <Landing />;
   if (parts[0] === 'login') return <Login />;
   if (parts[0] === 'dashboard') return <Dashboard />;
   if (parts[0] === 'b' && parts[1]) {
-    const code = parts[1].toUpperCase();
-    if (parts[2] === 'coach') {
-      if (parts[3] === 'join' || !parts[3]) return <CoachJoin key={code} code={code} query={query} />;
-      return <CoachView key={`${code}/${parts[3]}`} code={code} role={parts[3]} />;
-    }
-    if (parts[2] !== 'nso') return <BoutView key={code} code={code} mode={query.get('mode') ?? 'auto'} query={query} />;
-    if (parts[3] === 'join' || !parts[3]) return <NsoJoin key={code} code={code} query={query} />;
-    if (parts[3] === 'hnso') return <HnsoConsole key={code} code={code} />;
-    return <Station key={`${code}/${parts[3]}`} code={code} role={parts[3]} />;
+    return <BoutRoute code={parts[1].toUpperCase()} parts={parts} url={url} />;
   }
   return (
     <main class="page">
@@ -61,6 +89,12 @@ function App() {
 
 render(<App />, document.getElementById('app'));
 
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  void navigator.serviceWorker.register('/sw.js').catch(() => {});
+async function registerServiceWorker() {
+  if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
+  try {
+    await navigator.serviceWorker.register('/sw.js');
+  } catch {
+    // Service worker registration failure is non-fatal.
+  }
 }
+void registerServiceWorker();

@@ -182,6 +182,9 @@
     &.conn-polling {
       border-color: color-mix(in oklch, var(--ok) 50%, var(--line));
     }
+    &.conn-denied {
+      border-color: color-mix(in oklch, var(--danger) 55%, var(--line));
+    }
     &.conn-final {
       border-color: var(--line-strong);
       color: var(--muted);
@@ -196,7 +199,8 @@
     box-shadow: 0 0 8px var(--ok);
   }
 
-  .conn-offline .status-dot {
+  .conn-offline .status-dot,
+  .conn-denied .status-dot {
     background: var(--danger);
     box-shadow: none;
   }
@@ -817,6 +821,7 @@
   }
 
   .standby {
+    display: block;
     background: var(--warn);
     color: var(--warn-ink);
     padding: 0.75rem 0.9rem;
@@ -857,20 +862,6 @@
 
   .box-trip {
     flex-wrap: wrap;
-  }
-
-  .swipe-tabs {
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: 88%;
-    gap: 0.75rem;
-    overflow-x: auto;
-    scroll-snap-type: inline mandatory;
-    margin-block-start: 1rem;
-
-    & > * {
-      scroll-snap-align: start;
-    }
   }
 
 
@@ -1060,6 +1051,10 @@
     gap: 0.6rem;
   }
   .master-toggles {
+    border: none;
+    margin: 0;
+    padding: 0;
+    min-inline-size: 0;
     margin-inline-start: auto;
     gap: 0.4rem;
   }
@@ -1383,16 +1378,6 @@
 }
 
 @layer modes {
-  /* Native Popover API: never let utility classes like .card/.stack override hidden state. */
-  [popover]:not(:popover-open) {
-    display: none;
-  }
-
-  [popover]:popover-open {
-    display: grid;
-    gap: 0.5rem;
-  }
-
   /* Home stays on the physical left in every writing direction: the arena and both benches read the board that way. */
   @scope (.scoreboard-shell) {
     @container board (width >= 600px) {
@@ -1416,9 +1401,6 @@
       }
       .clock-num {
         font-size: clamp(34px, 6.8cqi, 96px);
-      }
-      .swipe-tabs {
-        grid-auto-columns: 1fr;
       }
     }
   }
@@ -1559,7 +1541,7 @@
       font-size: clamp(16px, 1.7cqi, 30px);
     }
     & .badge.lead {
-      background: #16a34a;
+      background: #15803d;
       border-color: #000;
       color: #fff;
     }
@@ -2504,6 +2486,12 @@
       gap: 0.45rem;
       flex-wrap: wrap;
     }
+    .coach-sort-group {
+      border: none;
+      margin: 0;
+      padding: 0;
+      min-inline-size: 0;
+    }
     .coach-plan-modes .plt-mode-btn {
       &[data-pos='jammer'][aria-checked='true'] {
         border-color: var(--action);
@@ -2522,6 +2510,7 @@
       }
     }
     .coach-plan-warnings {
+      margin: 0;
       gap: 0.35rem;
     }
     .coach-warning-item {

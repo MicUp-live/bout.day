@@ -42,14 +42,22 @@ function compareSkaterNum(a, b) {
   return a.number.localeCompare(b.number, undefined, { numeric: true, sensitivity: 'base' });
 }
 
+function boxCue(sec) {
+  if (sec === 0) return 'done';
+  if (sec <= 10) return 'stand';
+  return '';
+}
+
 function BoxCountdown({ trip }) {
-  const ms = useComputed(() =>
-    trip.running ? Math.max(0, trip.remaining_ms - (now.value - trip.as_of_server_ms)) : trip.remaining_ms,
-  );
-  const cue = useComputed(() => (ms.value === 0 ? 'done' : ms.value <= 10000 ? 'stand' : ''));
+  const sec = useComputed(() => {
+    const raw = trip.running ? Math.max(0, trip.remaining_ms - (now.value - trip.as_of_server_ms)) : trip.remaining_ms;
+    return Math.ceil(raw / 1000);
+  });
+  const cue = useComputed(() => boxCue(sec.value));
+  const text = useComputed(() => formatClock(sec.value * 1000));
   return (
     <span class="coach-box-timer mono" data-cue={cue.value}>
-      {formatClock(ms.value)}
+      {text}
       {cue.value === 'stand' && <small> STAND</small>}
       {cue.value === 'done' && <small> DONE</small>}
     </span>
@@ -72,14 +80,7 @@ function skaterIneligibleReason(sk) {
   return '';
 }
 
-function computeRosterMetrics(snap, liveState) {
-  const roster = snap?.roster ?? [];
-  const lineups = snap?.lineups ?? [];
-  const penalties = snap?.penalties ?? [];
-  const state = liveState ?? snap?.state;
-  const jams = snap?.jams ?? [];
-
-  // Build sequential jam index across P1 -> P2 -> OT so rest count spans periods accurately.
+function buildJamIndex(jams, state, lineups) {
   const jamIndex = new Map();
   const orderedKeys = [];
   const addJamKey = (p, j) => {
@@ -95,38 +96,56 @@ function computeRosterMetrics(snap, liveState) {
     addJamKey(state.period, state.jam);
   }
   for (const lu of lineups) addJamKey(lu.period, lu.jam);
+  return { jamIndex, orderedKeys };
+}
 
-  const inJam = state?.phase === 'jam';
-  const curKey = state && state.phase !== 'scheduled' && state.period > 0 && state.jam > 0
-    ? `${state.period}:${state.jam}`
-    : '';
-  const nextKey = snap?.next_period && snap?.next_jam ? `${snap.next_period}:${snap.next_jam}` : '';
-
+function accumulateLineups(lineups, jamIndex, inJam, curKey, nextKey) {
   const counts = new Map();
   const lastIdx = new Map();
   const onNow = new Set();
-
+  const recordPos = (id, field, idx, isCurrent) => {
+    if (!id) return;
+    let c = counts.get(id);
+    if (!c) {
+      c = { j: 0, p: 0, b: 0, total: 0 };
+      counts.set(id, c);
+    }
+    c[field]++;
+    c.total++;
+    if (idx > (lastIdx.get(id) ?? -1)) lastIdx.set(id, idx);
+    if (isCurrent) onNow.add(id);
+  };
   for (const lu of lineups) {
     const key = `${lu.period}:${lu.jam}`;
     const idx = jamIndex.get(key) ?? -1;
     const isCurrent = (inJam && key === curKey) || (!inJam && key === nextKey);
-    const recordPos = (id, field) => {
-      if (!id) return;
-      let c = counts.get(id);
-      if (!c) {
-        c = { j: 0, p: 0, b: 0, total: 0 };
-        counts.set(id, c);
-      }
-      c[field]++;
-      c.total++;
-      if (idx > (lastIdx.get(id) ?? -1)) lastIdx.set(id, idx);
-      if (isCurrent) onNow.add(id);
-    };
-    recordPos(lu.lineup?.jammer, 'j');
-    recordPos(lu.lineup?.pivot, 'p');
-    for (const bid of lu.lineup?.blockers ?? []) recordPos(bid, 'b');
+    recordPos(lu.lineup?.jammer, 'j', idx, isCurrent);
+    recordPos(lu.lineup?.pivot, 'p', idx, isCurrent);
+    for (const bid of lu.lineup?.blockers ?? []) recordPos(bid, 'b', idx, isCurrent);
   }
+  return { counts, lastIdx, onNow };
+}
 
+function computeRestValue(isOn, last, refIdx) {
+  if (isOn) return 0;
+  if (last === undefined) return null;
+  return Math.max(1, refIdx - last);
+}
+
+function computeRosterMetrics(snap, liveState) {
+  const roster = snap?.roster ?? [];
+  const lineups = snap?.lineups ?? [];
+  const penalties = snap?.penalties ?? [];
+  const state = liveState ?? snap?.state;
+  const jams = snap?.jams ?? [];
+
+  // Build sequential jam index across P1 -> P2 -> OT so rest count spans periods accurately.
+  const { jamIndex, orderedKeys } = buildJamIndex(jams, state, lineups);
+  const inJam = state?.phase === 'jam';
+  const curKey = state && state.phase !== 'scheduled' && state.period > 0 && state.jam > 0 ? `${state.period}:${state.jam}` : '';
+  const nextKey = snap?.next_period && snap?.next_jam ? `${snap.next_period}:${snap.next_jam}` : '';
+
+  const { counts, lastIdx, onNow } = accumulateLineups(lineups, jamIndex, inJam, curKey, nextKey);
   const penCounts = new Map();
   for (const p of penalties) {
     if (p.skater_id) penCounts.set(p.skater_id, (penCounts.get(p.skater_id) ?? 0) + 1);
@@ -134,38 +153,242 @@ function computeRosterMetrics(snap, liveState) {
 
   // Reference jam index for "jams since last jam":
   // during a jam, count back from the current jam; between jams, count back from the upcoming jam.
-  const refIdx = inJam
-    ? (jamIndex.get(curKey) ?? orderedKeys.length - 1)
-    : (jamIndex.has(nextKey) ? jamIndex.get(nextKey) : orderedKeys.length);
+  let refIdx;
+  if (inJam) refIdx = jamIndex.get(curKey) ?? orderedKeys.length - 1;
+  else refIdx = jamIndex.has(nextKey) ? jamIndex.get(nextKey) : orderedKeys.length;
 
   return roster.map((sk) => {
     const c = counts.get(sk.id) ?? { j: 0, p: 0, b: 0, total: 0 };
-    const pen = penCounts.get(sk.id) ?? 0;
     const isOn = onNow.has(sk.id);
-    const last = lastIdx.get(sk.id);
-    let restValue = null;
-    if (isOn) {
-      restValue = 0;
-    } else if (last !== undefined) {
-      restValue = Math.max(1, refIdx - last);
-    }
     return {
       ...sk,
       j: c.j,
       p: c.p,
       b: c.b,
       total: c.total,
-      penalties: pen,
+      penalties: penCounts.get(sk.id) ?? 0,
       isOn,
-      restValue, // null = never skated, 0 = On, >=1 = jams since last
+      restValue: computeRestValue(isOn, lastIdx.get(sk.id), refIdx), // null = never skated, 0 = On, >=1 = jams since last
       ineligibleReason: skaterIneligibleReason(sk),
     };
   });
 }
 
+function computePlanChange(pos, id, current, curJ, curP, curB) {
+  let nextJ = curJ;
+  let nextP = curP;
+  let nextB = [...curB];
+  let nextMode = null;
+
+  if (current === pos) {
+    if (pos === 'jammer') nextJ = '';
+    else if (pos === 'pivot') nextP = '';
+    else nextB = nextB.filter((b) => b !== id);
+    return { nextJ, nextP, nextB, nextMode };
+  }
+  if (pos === 'blocker' && current !== 'blocker' && nextB.length >= 3) return null;
+  if (nextJ === id) nextJ = '';
+  if (nextP === id) nextP = '';
+  nextB = nextB.filter((b) => b !== id);
+  if (pos === 'jammer') {
+    nextJ = id;
+    nextMode = nextP ? 'blocker' : 'pivot';
+  } else if (pos === 'pivot') {
+    nextP = id;
+    nextMode = 'blocker';
+  } else {
+    nextB.push(id);
+  }
+  return { nextJ, nextP, nextB, nextMode };
+}
+
+function penaltyBadgeClass(sk) {
+  if (sk.ineligible || sk.penalties >= 6) return 'coach-pen-danger';
+  if (sk.penalties === 5) return 'coach-pen-warn';
+  return '';
+}
+
+function restCellContent(sk) {
+  if (sk.isOn) return <span class="badge coach-on-badge">On</span>;
+  return sk.restValue === null ? '—' : sk.restValue;
+}
+
+function collectPlanWarnings(pickedIds, byId, inBoxIds) {
+  const warnings = [];
+  for (const id of pickedIds) {
+    const sk = byId.get(id);
+    if (!sk) continue;
+    if (sk.ineligible) {
+      warnings.push(`#${sk.number} ${sk.name} is ineligible (${sk.ineligibleReason})`);
+    } else if (sk.penalties >= 6) {
+      warnings.push(`#${sk.number} ${sk.name} has ${sk.penalties} penalties (1 from fouling out)`);
+    } else if (sk.penalties === 5) {
+      warnings.push(`#${sk.number} ${sk.name} has 5 penalties`);
+    }
+    if (inBoxIds.has(id)) {
+      warnings.push(`#${sk.number} ${sk.name} is currently in the penalty box`);
+    }
+  }
+  return warnings;
+}
+
+function sortRosterList(rosterMetrics, mode) {
+  return rosterMetrics.toSorted((a, b) => {
+    if (mode === 'rest') {
+      if (a.ineligible !== b.ineligible) return a.ineligible ? 1 : -1;
+      const ra = a.restValue === null ? Number.POSITIVE_INFINITY : a.restValue;
+      const rb = b.restValue === null ? Number.POSITIVE_INFINITY : b.restValue;
+      if (ra !== rb) return rb - ra;
+    } else if (mode === 'penalties' && a.penalties !== b.penalties) {
+      return b.penalties - a.penalties;
+    }
+    return compareSkaterNum(a, b);
+  });
+}
+
+function CoachStatusScreen({ role, code, statusVal, noticeVal }) {
+  if (statusVal === 'loading') {
+    return <main class="page"><p class="muted">Connecting to bench…</p></main>;
+  }
+  if (statusVal === 'unclaimed' || statusVal === 'revoked') {
+    return (
+      <main class="page stack">
+        <h1>{roleNames[role]}</h1>
+        <output class="card stack">
+          <p>{statusVal === 'revoked' ? noticeVal : 'This device needs Head NSO approval to open the Bench Coach view.'}</p>
+          <a class="chip-link" href={`/b/${code}/coach/join?role=${role}`}>Request bench access</a>
+        </output>
+      </main>
+    );
+  }
+  if (statusVal === 'final') {
+    return (
+      <main class="page stack">
+        <h1>{roleNames[role]}</h1>
+        <output class="card stack">
+          <p>This bout is final. Bench Coach access is closed.</p>
+          <a class="chip-link" href={`/b/${code}`}>View final scoreboard</a>
+        </output>
+      </main>
+    );
+  }
+  return (
+    <main class="page stack">
+      <h1>{roleNames[role]}</h1>
+      <p class="error" role="alert">{noticeVal || 'Unable to load bench view.'}</p>
+    </main>
+  );
+}
+
+function CoachTopStrip({ data, side, ownMeta, liveState, ownTeamState, store }) {
+  const inJam = liveState.phase === 'jam';
+  const inLineup = liveState.phase === 'lineup' || liveState.phase === 'after_timeout';
+  const inTimeout = liveState.phase === 'official_timeout';
+  return (
+    <section class="card coach-top-strip" aria-label="scoreboard and clocks">
+      <div class="coach-score-row">
+        <div class={`coach-team-pill ${side === 'home' ? 'own' : ''}`} style={{ '--pill-team': data.teams.home.color_hex }}>
+          <span class="coach-team-name">{data.teams.home.name}</span>
+          <strong class="coach-team-score mono" data-testid="coach-score-home">{liveState.score?.home ?? 0}</strong>
+        </div>
+        <div class="coach-clock-center">
+          <div class="phase-line">
+            P{liveState.period || 1} · J{liveState.jam || 0} · {phaseLabel[liveState.phase] ?? liveState.phase}
+          </div>
+          <div class="coach-clocks-inline">
+            <div class="coach-clock-item">
+              <span class="clock-label">Period</span>
+              <ClockText state={store.state} clock="period_clock" />
+            </div>
+            {inJam && (
+              <div class="coach-clock-item">
+                <span class="clock-label">Jam</span>
+                <ClockText state={store.state} clock="jam_clock" />
+              </div>
+            )}
+            {inLineup && (
+              <div class="coach-clock-item">
+                <span class="clock-label">Lineup</span>
+                <ClockText state={store.state} clock="lineup_clock" />
+              </div>
+            )}
+            {inTimeout && (
+              <div class="coach-clock-item">
+                <span class="clock-label">Timeout</span>
+                <ClockText state={store.state} clock="timeout_clock" />
+              </div>
+            )}
+          </div>
+        </div>
+        <div class={`coach-team-pill ${side === 'away' ? 'own' : ''}`} style={{ '--pill-team': data.teams.away.color_hex }}>
+          <span class="coach-team-name">{data.teams.away.name}</span>
+          <strong class="coach-team-score mono" data-testid="coach-score-away">{liveState.score?.away ?? 0}</strong>
+        </div>
+      </div>
+      <div class="coach-timeouts-row row">
+        <span class="muted">{ownMeta.name} remaining:</span>
+        <span class="badge" data-testid="coach-timeouts">TO {ownTeamState?.timeouts_left ?? 0}</span>
+        <span class="badge" data-testid="coach-reviews">OR {ownTeamState?.reviews_left ?? 0}</span>
+        {ownTeamState?.review_retained && <span class="badge">OR retained</span>}
+      </div>
+    </section>
+  );
+}
+
+function CoachRosterRow({ sk, assignedPos, boxTrip, onTap }) {
+  return (
+    <tr
+      class={`coach-roster-row ${sk.ineligible ? 'coach-row-ineligible' : ''}`}
+      data-skater-num={sk.number}
+      data-plan-pos={assignedPos || undefined}
+      data-in-box={boxTrip ? 'true' : undefined}
+      onClick={(e) => {
+        if (e.target.closest('button')) return;
+        onTap(sk.id);
+      }}
+    >
+      <th scope="row" class="coach-skater-cell">
+        <button
+          type="button"
+          class="coach-skater-btn"
+          aria-pressed={!!assignedPos}
+          data-plan-pos={assignedPos || undefined}
+          onClick={() => onTap(sk.id)}
+        >
+          {assignedPos && (
+            <span class="badge coach-plan-pill" data-plan-pos={assignedPos}>
+              {planPosBadge[assignedPos]}
+            </span>
+          )}
+          <span class="mono coach-skater-num">#{sk.number}</span>
+          <span class="coach-skater-name">{sk.name}</span>
+          {sk.captain && <span class="badge">C</span>}
+          {sk.alternate && <span class="badge">A</span>}
+        </button>
+      </th>
+      <td class="mono">{sk.j}</td>
+      <td class="mono">{sk.p}</td>
+      <td class="mono">{sk.b}</td>
+      <td class="mono">{sk.total}</td>
+      <td class="mono" data-testid={`rest-${sk.number}`}>{restCellContent(sk)}</td>
+      <td>
+        <div class="row coach-pen-cell">
+          <span class={`badge mono ${penaltyBadgeClass(sk)}`} data-testid={`pen-${sk.number}`}>{sk.penalties}</span>
+          {sk.ineligibleReason && <span class="badge coach-pen-danger">{sk.ineligibleReason}</span>}
+          {boxTrip && (
+            <span class="coach-box-inline-wrap row" data-testid={`box-${sk.number}`}>
+              <span class="badge coach-box-inline">{boxTripStatus(boxTrip)}</span>
+              {!boxTrip.in_queue && <BoxCountdown trip={boxTrip} />}
+            </span>
+          )}
+        </div>
+      </td>
+    </tr>
+  );
+}
+
 // CoachView is the ad-free, read-only Bench Coach screen with a team-synced Next Jam planner.
 export function CoachView({ code, role }) {
-  useWakeLock();
   const validRole = coachRoles.includes(role);
   const store = useMemo(() => boutStore(`coach:${code}:${role}`), [code, role]);
   const snap = useSignal(null);
@@ -175,6 +398,8 @@ export function CoachView({ code, role }) {
   const sortAnnouncement = useSignal('');
   const savingPlan = useSignal(false);
   const planError = useSignal('');
+
+  useWakeLock(status.value === 'ready' && !store.final.value);
 
   // Controlled Next Jam plan synced to server; highlights skaters directly in the Roster Tracker.
   const planJammer = useSignal('');
@@ -187,7 +412,8 @@ export function CoachView({ code, role }) {
 
   const applyServerPlan = (data) => {
     const p = data.next_jam_plan;
-    const sig = `${data.next_period}:${data.next_jam}:${p ? `${p.updated_at_ms}:${p.jammer_id}:${p.pivot_id}:${(p.blocker_ids ?? []).join(',')}` : 'none'}`;
+    const planDesc = p ? `${p.updated_at_ms}:${p.jammer_id}:${p.pivot_id}:${(p.blocker_ids ?? []).join(',')}` : 'none';
+    const sig = `${data.next_period}:${data.next_jam}:${planDesc}`;
     if (sig === lastPlanSig.current) return;
     lastPlanSig.current = sig;
     if (!p) {
@@ -275,14 +501,19 @@ export function CoachView({ code, role }) {
   // Immediately refresh coach-snapshot when a public delta indicates jam/lineup/roster/penalty/box changes.
   const lastEvt = store.lastEvent.value;
   useEffect(() => {
-    if (!lastEvt || !refreshEvents.has(lastEvt.type)) return;
-    if (!boutIdRef.current || !tokenRef.current || status.value !== 'ready') return;
+    if (!lastEvt || !refreshEvents.has(lastEvt.type)) return undefined;
+    if (!boutIdRef.current || !tokenRef.current || status.value !== 'ready') return undefined;
+    let cancelled = false;
     get(`/api/bouts/${boutIdRef.current}/coach-snapshot`, { token: tokenRef.current })
       .then((data) => {
+        if (cancelled) return;
         snap.value = data;
-        applyServerPlan(data);
+        if (!savingPlan.value) applyServerPlan(data);
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [lastEvt]);
 
   if (!validRole) {
@@ -294,41 +525,8 @@ export function CoachView({ code, role }) {
     );
   }
 
-  if (status.value === 'loading') {
-    return <main class="page"><p class="muted">Connecting to bench…</p></main>;
-  }
-
-  if (status.value === 'unclaimed' || status.value === 'revoked') {
-    return (
-      <main class="page stack">
-        <h1>{roleNames[role]}</h1>
-        <div class="card stack" role="status">
-          <p>{status.value === 'revoked' ? notice.value : 'This device needs Head NSO approval to open the Bench Coach view.'}</p>
-          <a class="chip-link" href={`/b/${code}/coach/join?role=${role}`}>Request bench access</a>
-        </div>
-      </main>
-    );
-  }
-
-  if (status.value === 'final') {
-    return (
-      <main class="page stack">
-        <h1>{roleNames[role]}</h1>
-        <div class="card stack" role="status">
-          <p>This bout is final. Bench Coach access is closed.</p>
-          <a class="chip-link" href={`/b/${code}`}>View final scoreboard</a>
-        </div>
-      </main>
-    );
-  }
-
-  if (status.value === 'error' || !snap.value) {
-    return (
-      <main class="page stack">
-        <h1>{roleNames[role]}</h1>
-        <p class="error" role="alert">{notice.value || 'Unable to load bench view.'}</p>
-      </main>
-    );
+  if (status.value !== 'ready' || !snap.value) {
+    return <CoachStatusScreen role={role} code={code} statusVal={status.value} noticeVal={notice.value} />;
   }
 
   const data = snap.value;
@@ -345,21 +543,7 @@ export function CoachView({ code, role }) {
     if (trip.substituted_by) boxBySkater.set(trip.substituted_by, trip);
   }
   const inBoxIds = new Set(boxBySkater.keys());
-
-  const sortedRoster = rosterMetrics.toSorted((a, b) => {
-    if (sortBy.value === 'rest') {
-      if (a.ineligible !== b.ineligible) return a.ineligible ? 1 : -1;
-      const ra = a.restValue === null ? Number.POSITIVE_INFINITY : a.restValue;
-      const rb = b.restValue === null ? Number.POSITIVE_INFINITY : b.restValue;
-      if (ra !== rb) return rb - ra;
-      return compareSkaterNum(a, b);
-    }
-    if (sortBy.value === 'penalties') {
-      if (a.penalties !== b.penalties) return b.penalties - a.penalties;
-      return compareSkaterNum(a, b);
-    }
-    return compareSkaterNum(a, b);
-  });
+  const sortedRoster = sortRosterList(rosterMetrics, sortBy.value);
 
   const setSort = (mode) => {
     sortBy.value = mode;
@@ -407,56 +591,14 @@ export function CoachView({ code, role }) {
   };
 
   const tapSkater = (id) => {
-    const pos = planMode.value;
-    let nextJ = planJammer.value;
-    let nextP = planPivot.value;
-    let nextB = [...planBlockers.value];
-    const current = assignedPosOf(id);
-
-    if (current === pos) {
-      if (pos === 'jammer') nextJ = '';
-      else if (pos === 'pivot') nextP = '';
-      else nextB = nextB.filter((b) => b !== id);
-    } else {
-      if (pos === 'blocker' && current !== 'blocker' && nextB.length >= 3) {
-        return;
-      }
-      if (nextJ === id) nextJ = '';
-      if (nextP === id) nextP = '';
-      nextB = nextB.filter((b) => b !== id);
-      if (pos === 'jammer') {
-        nextJ = id;
-        planMode.value = nextP ? 'blocker' : 'pivot';
-      } else if (pos === 'pivot') {
-        nextP = id;
-        planMode.value = 'blocker';
-      } else {
-        nextB.push(id);
-      }
-    }
-    void savePlan(nextJ, nextP, nextB);
+    const res = computePlanChange(planMode.value, id, assignedPosOf(id), planJammer.value, planPivot.value, planBlockers.value);
+    if (!res) return;
+    if (res.nextMode) planMode.value = res.nextMode;
+    void savePlan(res.nextJ, res.nextP, res.nextB);
   };
 
   const pickedIds = [planJammer.value, planPivot.value, ...planBlockers.value].filter(Boolean);
-  const planWarnings = [];
-  for (const id of pickedIds) {
-    const sk = byId.get(id);
-    if (!sk) continue;
-    if (sk.ineligible) {
-      planWarnings.push(`#${sk.number} ${sk.name} is ineligible (${sk.ineligibleReason})`);
-    } else if (sk.penalties >= 6) {
-      planWarnings.push(`#${sk.number} ${sk.name} has ${sk.penalties} penalties (1 from fouling out)`);
-    } else if (sk.penalties === 5) {
-      planWarnings.push(`#${sk.number} ${sk.name} has 5 penalties`);
-    }
-    if (inBoxIds.has(id)) {
-      planWarnings.push(`#${sk.number} ${sk.name} is currently in the penalty box`);
-    }
-  }
-
-  const inJam = liveState.phase === 'jam';
-  const inLineup = liveState.phase === 'lineup' || liveState.phase === 'after_timeout';
-  const inTimeout = liveState.phase === 'official_timeout';
+  const planWarnings = collectPlanWarnings(pickedIds, byId, inBoxIds);
   const numOf = (id) => (id ? `#${byId.get(id)?.number ?? '?'}` : '');
   const modeMeta = (pos) => {
     if (pos === 'jammer') return planJammer.value ? numOf(planJammer.value) : '—';
@@ -475,53 +617,7 @@ export function CoachView({ code, role }) {
         <span class="badge" data-connection={store.connection.value}>{store.connection.value}</span>
       </header>
 
-      <section class="card coach-top-strip" aria-label="scoreboard and clocks">
-        <div class="coach-score-row">
-          <div class={`coach-team-pill ${side === 'home' ? 'own' : ''}`} style={{ '--pill-team': data.teams.home.color_hex }}>
-            <span class="coach-team-name">{data.teams.home.name}</span>
-            <strong class="coach-team-score mono" data-testid="coach-score-home">{liveState.score?.home ?? 0}</strong>
-          </div>
-          <div class="coach-clock-center">
-            <div class="phase-line">
-              P{liveState.period || 1} · J{liveState.jam || 0} · {phaseLabel[liveState.phase] ?? liveState.phase}
-            </div>
-            <div class="coach-clocks-inline">
-              <div class="coach-clock-item">
-                <span class="clock-label">Period</span>
-                <ClockText state={store.state} clock="period_clock" />
-              </div>
-              {inJam && (
-                <div class="coach-clock-item">
-                  <span class="clock-label">Jam</span>
-                  <ClockText state={store.state} clock="jam_clock" />
-                </div>
-              )}
-              {inLineup && (
-                <div class="coach-clock-item">
-                  <span class="clock-label">Lineup</span>
-                  <ClockText state={store.state} clock="lineup_clock" />
-                </div>
-              )}
-              {inTimeout && (
-                <div class="coach-clock-item">
-                  <span class="clock-label">Timeout</span>
-                  <ClockText state={store.state} clock="timeout_clock" />
-                </div>
-              )}
-            </div>
-          </div>
-          <div class={`coach-team-pill ${side === 'away' ? 'own' : ''}`} style={{ '--pill-team': data.teams.away.color_hex }}>
-            <span class="coach-team-name">{data.teams.away.name}</span>
-            <strong class="coach-team-score mono" data-testid="coach-score-away">{liveState.score?.away ?? 0}</strong>
-          </div>
-        </div>
-        <div class="coach-timeouts-row row">
-          <span class="muted">{ownMeta.name} remaining:</span>
-          <span class="badge" data-testid="coach-timeouts">TO {ownTeamState?.timeouts_left ?? 0}</span>
-          <span class="badge" data-testid="coach-reviews">OR {ownTeamState?.reviews_left ?? 0}</span>
-          {ownTeamState?.review_retained && <span class="badge">OR retained</span>}
-        </div>
-      </section>
+      <CoachTopStrip data={data} side={side} ownMeta={ownMeta} liveState={liveState} ownTeamState={ownTeamState} store={store} />
 
       <section class="card coach-roster stack" aria-labelledby="coach-roster-heading" data-testid="coach-next-jam">
         <div class="row coach-section-head">
@@ -530,32 +626,11 @@ export function CoachView({ code, role }) {
             <span class="badge">{pickedIds.length}/5</span>
           </div>
           <div class="row coach-roster-controls">
-            <div class="row coach-sort-group" role="group" aria-label="Sort roster">
-              <button
-                type="button"
-                class="btn-compact"
-                aria-pressed={sortBy.value === 'number'}
-                onClick={() => setSort('number')}
-              >
-                #
-              </button>
-              <button
-                type="button"
-                class="btn-compact"
-                aria-pressed={sortBy.value === 'rest'}
-                onClick={() => setSort('rest')}
-              >
-                Rest
-              </button>
-              <button
-                type="button"
-                class="btn-compact"
-                aria-pressed={sortBy.value === 'penalties'}
-                onClick={() => setSort('penalties')}
-              >
-                Penalties
-              </button>
-            </div>
+            <fieldset class="row coach-sort-group" aria-label="Sort roster">
+              <button type="button" class="btn-compact" aria-pressed={sortBy.value === 'number'} onClick={() => setSort('number')}>#</button>
+              <button type="button" class="btn-compact" aria-pressed={sortBy.value === 'rest'} onClick={() => setSort('rest')}>Rest</button>
+              <button type="button" class="btn-compact" aria-pressed={sortBy.value === 'penalties'} onClick={() => setSort('penalties')}>Penalties</button>
+            </fieldset>
             <button
               type="button"
               class="btn-compact"
@@ -588,16 +663,16 @@ export function CoachView({ code, role }) {
         </div>
 
         {planWarnings.length > 0 && (
-          <ul class="coach-plan-warnings stack list-reset" role="status">
+          <output class="coach-plan-warnings stack">
             {planWarnings.map((w) => (
-              <li key={w} class="coach-warning-item">{w}</li>
+              <span key={w} class="coach-warning-item">{w}</span>
             ))}
-          </ul>
+          </output>
         )}
         {planError.value && <p class="error" role="alert">{planError.value}</p>}
 
-        <p role="status" class="visually-hidden">{sortAnnouncement.value}</p>
-        <div tabindex={0} role="region" aria-labelledby="coach-roster-heading" class="coach-table-wrap">
+        <output class="visually-hidden">{sortAnnouncement.value}</output>
+        <section tabIndex={0} aria-labelledby="coach-roster-heading" class="coach-table-wrap">
           <table class="coach-table" data-testid="coach-roster-table">
             <thead>
               <tr>
@@ -611,70 +686,18 @@ export function CoachView({ code, role }) {
               </tr>
             </thead>
             <tbody>
-              {sortedRoster.map((sk) => {
-                const assignedPos = assignedPosOf(sk.id);
-                const boxTrip = boxBySkater.get(sk.id);
-                const penClass = sk.ineligible || sk.penalties >= 6
-                  ? 'coach-pen-danger'
-                  : sk.penalties === 5
-                    ? 'coach-pen-warn'
-                    : '';
-                return (
-                  <tr
-                    key={sk.id}
-                    class={`coach-roster-row ${sk.ineligible ? 'coach-row-ineligible' : ''}`}
-                    data-skater-num={sk.number}
-                    data-plan-pos={assignedPos || undefined}
-                    data-in-box={boxTrip ? 'true' : undefined}
-                    onClick={(e) => {
-                      if (e.target.closest('button')) return;
-                      tapSkater(sk.id);
-                    }}
-                  >
-                    <th scope="row" class="coach-skater-cell">
-                      <button
-                        type="button"
-                        class="coach-skater-btn"
-                        aria-pressed={!!assignedPos}
-                        data-plan-pos={assignedPos || undefined}
-                        onClick={() => tapSkater(sk.id)}
-                      >
-                        {assignedPos && (
-                          <span class="badge coach-plan-pill" data-plan-pos={assignedPos}>
-                            {planPosBadge[assignedPos]}
-                          </span>
-                        )}
-                        <span class="mono coach-skater-num">#{sk.number}</span>
-                        <span class="coach-skater-name">{sk.name}</span>
-                        {sk.captain && <span class="badge">C</span>}
-                        {sk.alternate && <span class="badge">A</span>}
-                      </button>
-                    </th>
-                    <td class="mono">{sk.j}</td>
-                    <td class="mono">{sk.p}</td>
-                    <td class="mono">{sk.b}</td>
-                    <td class="mono">{sk.total}</td>
-                    <td class="mono" data-testid={`rest-${sk.number}`}>
-                      {sk.isOn ? <span class="badge coach-on-badge">On</span> : sk.restValue === null ? '—' : sk.restValue}
-                    </td>
-                    <td>
-                      <div class="row coach-pen-cell">
-                        <span class={`badge mono ${penClass}`} data-testid={`pen-${sk.number}`}>{sk.penalties}</span>
-                        {sk.ineligibleReason && <span class="badge coach-pen-danger">{sk.ineligibleReason}</span>}
-                        {boxTrip && (
-                          <span class="coach-box-inline-wrap row" data-testid={`box-${sk.number}`}>
-                            <span class="badge coach-box-inline">{boxTripStatus(boxTrip)}</span>
-                            {!boxTrip.in_queue && <BoxCountdown trip={boxTrip} />}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
+              {sortedRoster.map((sk) => (
+                <CoachRosterRow
+                  key={sk.id}
+                  sk={sk}
+                  assignedPos={assignedPosOf(sk.id)}
+                  boxTrip={boxBySkater.get(sk.id)}
+                  onTap={tapSkater}
+                />
+              ))}
             </tbody>
           </table>
-        </div>
+        </section>
       </section>
     </main>
   );

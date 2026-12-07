@@ -2,7 +2,7 @@ import { test, expect } from '../../web/node_modules/@playwright/test/index.mjs'
 import { Walkthrough } from './walkthrough.mjs';
 import {
   assertNoQaFindings,
-  setupBout,
+  setupChapterBout,
   STATSBOOK_TEMPLATE_AVAILABLE,
   VIEWPORTS,
   WALKTHROUGH_DIR,
@@ -10,21 +10,22 @@ import {
 
 test('tied Period 2 overtime tiebreaker, HNSO finalize lock, and StatsBook .xlsx export', async ({ browser }) => {
   const wt = new Walkthrough(WALKTHROUGH_DIR);
-  wt.chapter('overtime-and-statsbook', {
-    title: 'Overtime, Final & StatsBook Export',
-    shortTitle: 'Overtime & StatsBook',
-    phase: 'Post-Bout',
-    summary: 'Tied Period 2 unlocking Overtime & Additional Jam, immediate Trip 1 Overtime scoring to Final, HNSO Finalize lock, and populated StatsBook .xlsx export.',
-  });
-
-  const { hnso, code, claim, device } = await setupBout(browser, {
-    title: 'Overtime & StatsBook',
-    homeColor: '#f97316',
-    awayColor: '#06b6d4',
-  });
-  const arena = (await device(VIEWPORTS.wide, `/b/${code}?mode=arena`)).page;
-  const fan = (await device(VIEWPORTS.phone, `/b/${code}`)).page;
-  const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const { hnso, claim, arena, fan, sbo } = await setupChapterBout(
+    browser,
+    wt,
+    'overtime-and-statsbook',
+    {
+      title: 'Overtime, Final & StatsBook Export',
+      shortTitle: 'Overtime & StatsBook',
+      phase: 'Post-Bout',
+      summary: 'Tied Period 2 unlocking Overtime & Additional Jam, immediate Trip 1 Overtime scoring to Final, HNSO Finalize lock, and populated StatsBook .xlsx export.',
+    },
+    {
+      title: 'Overtime & StatsBook',
+      homeColor: '#f97316',
+      awayColor: '#06b6d4',
+    },
+  );
   const sk = await claim(VIEWPORTS.tablet, 'sk', 'Casey');
 
   // Play Period 1 to a 4-4 tie

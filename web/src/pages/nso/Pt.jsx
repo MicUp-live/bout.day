@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
 import { pinnedTeam } from './roles.js';
 import { onDialogLightDismiss } from '../../components/dialogLightDismiss.js';
+import { usePenaltyCountSync } from './usePenaltyCountSync.js';
 
 export const penaltyCodes = [
   ['B', 'Back block'], ['A', 'High block'], ['L', 'Low block'], ['E', 'Leg block'],
@@ -11,6 +12,137 @@ export const penaltyCodes = [
 ];
 
 const EDIT_WINDOW_MS = 20_000;
+
+function resolveStep(isResolving, currentTab, activeTeam, pickedNumber, pickedCode) {
+  if (isResolving) return 'penalty';
+  if (currentTab === 'team') {
+    if (!activeTeam) return 'team';
+    return pickedNumber ? 'penalty' : 'number';
+  }
+  if (currentTab === 'number') {
+    if (!pickedNumber) return 'number';
+    return activeTeam ? 'penalty' : 'team';
+  }
+  if (!pickedCode) return 'penalty';
+  return pickedNumber ? 'team' : 'number';
+}
+
+function stepPrompt(step) {
+  if (step === 'team') return 'Select team';
+  if (step === 'number') return 'Select skater number';
+  return 'Select penalty';
+}
+
+function findRecentMatch(penalties, recent) {
+  if (!recent) return null;
+  return (penalties ?? [])
+    .toReversed()
+    .find(
+      (p) =>
+        p.team === recent.team &&
+        p.skater_id === recent.skaterId &&
+        p.code === recent.code &&
+        p.period === recent.period &&
+        p.jam === recent.jam,
+    );
+}
+
+function PtTeamStep({ nso, candidateTeams, lockedTeam, currentTab, allSkaters, onSelectTeam, onPickSkater }) {
+  return (
+    <>
+      <div class="pt-teams">
+        {candidateTeams.map((t) => (
+          <button
+            key={t}
+            type="button"
+            class="pt-team-btn"
+            style={{ '--team': nso.teams[t].color_hex }}
+            onClick={() => onSelectTeam(t)}
+          >
+            <strong>{nso.teams[t].name}</strong>
+            <small class="muted">{t === 'home' ? 'Home' : 'Away'}</small>
+          </button>
+        ))}
+      </div>
+      {!lockedTeam && currentTab === 'team' && (
+        <div class="dual-pt-panels">
+          {['home', 'away'].map((t) => {
+            const teamSkaters = allSkaters
+              .filter((sk) => sk.team === t)
+              .sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true }));
+            return (
+              <div key={t} class={`card pt-team-card ${t} stack`} style={{ '--team': nso.teams[t].color_hex }}>
+                <h3>{nso.teams[t].name}</h3>
+                <div class="nso-grid skaters pt-numbers">
+                  {teamSkaters.map((sk) => (
+                    <button key={sk.id} type="button" onClick={() => onPickSkater(t, sk.number)}>
+                      <strong>{sk.number}</strong>
+                      <span class="pt-num-dots">
+                        <span class="pt-dot-pill" style={{ '--team': sk.color }}>
+                          {sk.count > 0 ? sk.count : ''}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
+function PtNumberStep({ uniqueNumbers, scopedSkaters, onSelectNumber }) {
+  return (
+    <div class="nso-grid skaters pt-numbers">
+      {uniqueNumbers.map((num) => {
+        const matches = scopedSkaters.filter((sk) => sk.number === num);
+        return (
+          <button key={num} type="button" onClick={() => onSelectNumber(num)}>
+            <strong>{num}</strong>
+            <span class="pt-num-dots">
+              {matches.map((m) => (
+                <span key={m.team} class="pt-dot-pill" style={{ '--team': m.color }}>
+                  {m.count > 0 ? m.count : ''}
+                </span>
+              ))}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function PtPendingUnknown({ pendingUnknown, nso, resolvingId, numberOf, onPickPending }) {
+  if (pendingUnknown.length === 0) return null;
+  return (
+    <section class="card stack pt-pending" aria-label="penalties needing code">
+      <div class="row crew-head">
+        <h3>Needs code ({pendingUnknown.length})</h3>
+        <span class="muted">Tap to assign code</span>
+      </div>
+      <div class="row pt-pending-list">
+        {pendingUnknown.map((p) => (
+          <button
+            key={p.penalty_id}
+            type="button"
+            class="btn-compact pt-pending-chip"
+            style={{ '--team': nso.teams[p.team]?.color_hex }}
+            aria-pressed={resolvingId === p.penalty_id}
+            onClick={() => onPickPending(p)}
+          >
+            <strong class="mono">#{numberOf(p.team, p.skater_id)}</strong>
+            <span>?</span>
+            <small class="muted">P{p.period}·J{p.jam}</small>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
 
 // Pt supports zero-scroll ref-call-order entry: By Team (Team->#->Code), By Number (#->Team->Code), By Penalty (Code->#->Team),
 // an explicit '?' (Unknown) code with a persistent Needs-Code resolver list, plus a 20-second quick Undo / Edit window.
@@ -34,18 +166,7 @@ export function Pt({ ctx, role }) {
     return () => clearTimeout(id);
   }, [lastLocal.value?.at]);
 
-  const s = ctx.store.state.value;
-  const nso = ctx.nso.value;
-  const totalPenCount = ['home', 'away'].reduce(
-    (sum, t) => sum + Object.values(s?.teams?.[t]?.penalty_counts ?? {}).reduce((a, b) => a + b, 0),
-    0,
-  );
-  const loadedPenCount = nso?.penalties?.length ?? 0;
-  useEffect(() => {
-    if (s && nso && totalPenCount !== loadedPenCount) {
-      ctx.refresh?.();
-    }
-  }, [ctx, !!s, !!nso, totalPenCount, loadedPenCount]);
+  const { s, nso } = usePenaltyCountSync(ctx);
   if (!s || !nso) return null;
 
   const jam = s.jam > 0 ? { period: s.period, jam: s.jam } : { period: 1, jam: 1 };
@@ -120,18 +241,7 @@ export function Pt({ ctx, role }) {
 
   // Resolve the server-assigned penalty_id for the just-recorded penalty once nso-snapshot hydrates.
   const recent = lastLocal.value;
-  const recentMatch = recent
-    ? (nso.penalties ?? [])
-        .toReversed()
-        .find(
-          (p) =>
-            p.team === recent.team &&
-            p.skater_id === recent.skaterId &&
-            p.code === recent.code &&
-            p.period === recent.period &&
-            p.jam === recent.jam,
-        )
-    : null;
+  const recentMatch = findRecentMatch(nso.penalties, recent);
 
   const undoRecent = () => {
     if (!recentMatch) return;
@@ -144,8 +254,8 @@ export function Pt({ ctx, role }) {
     e.preventDefault();
     if (!recentMatch || !recent) return;
     const f = new FormData(e.currentTarget);
-    const skaterId = f.get('skater_id');
-    const code = f.get('code');
+    const skaterId = String(f.get('skater_id') ?? '');
+    const code = String(f.get('code') ?? '');
     const sk = (nso.teams[recent.team].roster ?? []).find((r) => r.id === skaterId);
     ctx
       .send({
@@ -178,9 +288,7 @@ export function Pt({ ctx, role }) {
       const sk = matches[0];
       pickedTeam.value = sk.team;
       pickedNumber.value = num;
-      if (pickedCode.value) {
-        commit(sk.team, sk, pickedCode.value);
-      }
+      if (pickedCode.value) commit(sk.team, sk, pickedCode.value);
       return;
     }
     pickedNumber.value = num;
@@ -201,27 +309,10 @@ export function Pt({ ctx, role }) {
     pickedCode.value = code;
   };
 
-  let step = 'team';
-  if (resolving.value) {
-    step = 'penalty';
-  } else if (tab.value === 'team') {
-    if (!activeTeam) step = 'team';
-    else if (!pickedNumber.value) step = 'number';
-    else step = 'penalty';
-  } else if (tab.value === 'number') {
-    if (!pickedNumber.value) step = 'number';
-    else if (!activeTeam) step = 'team';
-    else step = 'penalty';
-  } else {
-    if (!pickedCode.value) step = 'penalty';
-    else if (!pickedNumber.value) step = 'number';
-    else step = 'team';
-  }
-
+  const step = resolveStep(!!resolving.value, tab.value, activeTeam, pickedNumber.value, pickedCode.value);
   const candidateTeams = pickedNumber.value
     ? ['home', 'away'].filter((t) => (nso.teams[t].roster ?? []).some((sk) => sk.number === pickedNumber.value))
     : ['home', 'away'];
-
   const tabIds = lockedTeam ? ['number', 'penalty'] : ['team', 'number', 'penalty'];
 
   const onTabKeyDown = (e) => {
@@ -242,23 +333,23 @@ export function Pt({ ctx, role }) {
     <section class="stack pt-console" aria-label="penalties">
       <div class="pt-tabs" role="tablist" aria-label="penalty entry order" onKeyDown={onTabKeyDown}>
         {!lockedTeam && (
-          <button id="pt-tab-team" type="button" role="tab" aria-selected={tab.value === 'team'} tabIndex={tab.value === 'team' ? 0 : -1} aria-controls="pt-panel" onClick={() => switchTab('team')}>By Team</button>
+          <button id="pt-tab-team" type="button" role="tab" aria-selected={tab.value === 'team'} tabIndex={tab.value === 'team' ? 0 : -1} onClick={() => switchTab('team')}>By Team</button>
         )}
-        <button id="pt-tab-number" type="button" role="tab" aria-selected={tab.value === 'number'} tabIndex={tab.value === 'number' ? 0 : -1} aria-controls="pt-panel" onClick={() => switchTab('number')}>By Number</button>
-        <button id="pt-tab-penalty" type="button" role="tab" aria-selected={tab.value === 'penalty'} tabIndex={tab.value === 'penalty' ? 0 : -1} aria-controls="pt-panel" onClick={() => switchTab('penalty')}>By Penalty</button>
+        <button id="pt-tab-number" type="button" role="tab" aria-selected={tab.value === 'number'} tabIndex={tab.value === 'number' ? 0 : -1} onClick={() => switchTab('number')}>By Number</button>
+        <button id="pt-tab-penalty" type="button" role="tab" aria-selected={tab.value === 'penalty'} tabIndex={tab.value === 'penalty' ? 0 : -1} onClick={() => switchTab('penalty')}>By Penalty</button>
       </div>
 
       {resolving.value ? (
-        <div class="row pt-resolving" role="status">
+        <output class="row pt-resolving">
           <span>
             Resolving <strong>{nso.teams[resolving.value.team]?.name} #{numberOf(resolving.value.team, resolving.value.skater_id)}</strong>{' '}
             <small class="muted">P{resolving.value.period}·J{resolving.value.jam}</small> — pick penalty code
           </span>
-          <div class="row">
+          <span class="row">
             <button type="button" class="btn-compact danger" onClick={deletePending}>Delete</button>
             <button type="button" class="btn-compact" onClick={() => (resolving.value = null)}>Cancel</button>
-          </div>
-        </div>
+          </span>
+        </output>
       ) : (
         <div class="pt-crumbs row">
           {pickedTeam.value && !lockedTeam && (
@@ -276,140 +367,67 @@ export function Pt({ ctx, role }) {
               {pickedCode.value} ×
             </button>
           )}
-          <span class="muted pt-prompt">
-            {step === 'team' ? 'Select team' : step === 'number' ? 'Select skater number' : 'Select penalty'}
-          </span>
+          <span class="muted pt-prompt">{stepPrompt(step)}</span>
         </div>
       )}
 
-      <div id="pt-panel" role="tabpanel" class="stack dual-pt">
-      {step === 'team' && (
-        <>
-          <div class="pt-teams">
-            {candidateTeams.map((t) => (
-              <button
-                key={t}
-                type="button"
-                class="pt-team-btn"
-                style={{ '--team': nso.teams[t].color_hex }}
-                onClick={() => selectTeam(t)}
-              >
-                <strong>{nso.teams[t].name}</strong>
-                <small class="muted">{t === 'home' ? 'Home' : 'Away'}</small>
-              </button>
-            ))}
-          </div>
-          {!lockedTeam && tab.value === 'team' && (
-            <div class="dual-pt-panels">
-              {['home', 'away'].map((t) => {
-                const teamSkaters = allSkaters
-                  .filter((sk) => sk.team === t)
-                  .sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true }));
-                return (
-                  <div key={t} class={`card pt-team-card ${t} stack`} style={{ '--team': nso.teams[t].color_hex }}>
-                    <h3>{nso.teams[t].name}</h3>
-                    <div class="nso-grid skaters pt-numbers">
-                      {teamSkaters.map((sk) => (
-                        <button
-                          key={sk.id}
-                          type="button"
-                          onClick={() => {
-                            pickedTeam.value = t;
-                            pickedNumber.value = sk.number;
-                          }}
-                        >
-                          <strong>{sk.number}</strong>
-                          <span class="pt-num-dots">
-                            <span class="pt-dot-pill" style={{ '--team': sk.color }}>
-                              {sk.count > 0 ? sk.count : ''}
-                            </span>
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
+      <div id="pt-panel" role="tabpanel" aria-labelledby={`pt-tab-${tab.value}`} class="stack dual-pt">
+        {step === 'team' && (
+          <PtTeamStep
+            nso={nso}
+            candidateTeams={candidateTeams}
+            lockedTeam={lockedTeam}
+            currentTab={tab.value}
+            allSkaters={allSkaters}
+            onSelectTeam={selectTeam}
+            onPickSkater={(t, num) => {
+              pickedTeam.value = t;
+              pickedNumber.value = num;
+            }}
+          />
+        )}
+
+        {step === 'number' && (
+          <PtNumberStep uniqueNumbers={uniqueNumbers} scopedSkaters={scopedSkaters} onSelectNumber={selectNumber} />
+        )}
+
+        {step === 'penalty' && (
+          <>
+            <div class="pt-codes">
+              {penaltyCodes.map(([code, label]) => (
+                <button key={code} type="button" class="pt-code-btn" onClick={() => selectCode(code)} aria-label={`${code} ${label}`}>
+                  <strong>{code}</strong>
+                  <small>{label}</small>
+                </button>
+              ))}
             </div>
-          )}
-        </>
-      )}
-
-      {step === 'number' && (
-        <div class="nso-grid skaters pt-numbers">
-          {uniqueNumbers.map((num) => {
-            const matches = scopedSkaters.filter((sk) => sk.number === num);
-            return (
-              <button key={num} type="button" onClick={() => selectNumber(num)}>
-                <strong>{num}</strong>
-                <span class="pt-num-dots">
-                  {matches.map((m) => (
-                    <span key={m.team} class="pt-dot-pill" style={{ '--team': m.color }}>
-                      {m.count > 0 ? m.count : ''}
-                    </span>
-                  ))}
-                </span>
+            {!resolving.value && (
+              <button
+                type="button"
+                class="pt-unknown-btn"
+                aria-label="? Unknown"
+                onClick={() => selectCode('?')}
+              >
+                <strong>?</strong> Unknown code — log now, resolve later
               </button>
-            );
-          })}
-        </div>
-      )}
-
-      {step === 'penalty' && (
-        <>
-          <div class="pt-codes">
-            {penaltyCodes.map(([code, label]) => (
-              <button key={code} type="button" class="pt-code-btn" onClick={() => selectCode(code)} aria-label={`${code} ${label}`}>
-                <strong>{code}</strong>
-                <small>{label}</small>
-              </button>
-            ))}
-          </div>
-          {!resolving.value && (
-            <button
-              type="button"
-              class="pt-unknown-btn"
-              aria-label="? Unknown"
-              onClick={() => selectCode('?')}
-            >
-              <strong>?</strong> Unknown code — log now, resolve later
-            </button>
-          )}
-        </>
-      )}
-
+            )}
+          </>
+        )}
       </div>
 
-      {pendingUnknown.length > 0 && (
-        <section class="card stack pt-pending" aria-label="penalties needing code">
-          <div class="row crew-head">
-            <h3>Needs code ({pendingUnknown.length})</h3>
-            <span class="muted">Tap to assign code</span>
-          </div>
-          <div class="row pt-pending-list">
-            {pendingUnknown.map((p) => (
-              <button
-                key={p.penalty_id}
-                type="button"
-                class="btn-compact pt-pending-chip"
-                style={{ '--team': nso.teams[p.team]?.color_hex }}
-                aria-pressed={resolving.value?.penalty_id === p.penalty_id}
-                onClick={() => {
-                  resolving.value = p;
-                  reset();
-                }}
-              >
-                <strong class="mono">#{numberOf(p.team, p.skater_id)}</strong>
-                <span>?</span>
-                <small class="muted">P{p.period}·J{p.jam}</small>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
+      <PtPendingUnknown
+        pendingUnknown={pendingUnknown}
+        nso={nso}
+        resolvingId={resolving.value?.penalty_id}
+        numberOf={numberOf}
+        onPickPending={(p) => {
+          resolving.value = p;
+          reset();
+        }}
+      />
 
       {statusMsg.value && (
-        <div class="pt-recorded row" role="status">
+        <output class="pt-recorded row">
           <span>{statusMsg.value}</span>
           {recent && (
             <span class="row">
@@ -417,24 +435,26 @@ export function Pt({ ctx, role }) {
               <button type="button" class="btn-compact danger" disabled={!recentMatch} onClick={undoRecent}>Undo</button>
             </span>
           )}
-        </div>
+        </output>
       )}
 
       <dialog ref={editDialog} aria-label="edit recent penalty" closedby="any" onClick={onDialogLightDismiss}>
         {recent && (
-          <form class="stack" onSubmit={saveEdit}>
+          <form key={recent.at} class="stack" onSubmit={saveEdit}>
             <h2>Edit Penalty</h2>
-            <label class="stack">Skater
-              <select name="skater_id" value={recent.skaterId}>
+            <label class="stack">
+              <span>Skater</span>
+              <select name="skater_id">
                 {(nso.teams[recent.team].roster ?? []).map((sk) => (
-                  <option key={sk.id} value={sk.id}>#{sk.number} {sk.name}</option>
+                  <option key={sk.id} value={sk.id} selected={sk.id === recent.skaterId}>#{sk.number} {sk.name}</option>
                 ))}
               </select>
             </label>
-            <label class="stack">Penalty code
-              <select name="code" value={recent.code}>
+            <label class="stack">
+              <span>Penalty code</span>
+              <select name="code">
                 {[...penaltyCodes, ['?', 'Unknown']].map(([c, label]) => (
-                  <option key={c} value={c}>{c} — {label}</option>
+                  <option key={c} value={c} selected={c === recent.code}>{c} — {label}</option>
                 ))}
               </select>
             </label>

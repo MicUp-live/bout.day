@@ -14,24 +14,34 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+async function cacheFirstFont(request) {
+  const hit = await caches.match(request);
+  if (hit) return hit;
+  const res = await fetch(request);
+  if (res.ok || res.type === 'opaque') {
+    const cache = await caches.open(CACHE);
+    await cache.put(request, res.clone()).catch(() => {});
+  }
+  return res;
+}
+
+async function cacheFirstAsset(request, url) {
+  const hit = await caches.match(request);
+  if (hit) return hit;
+  const res = await fetch(request);
+  if (res.ok && (url.pathname.startsWith('/assets/') || PRECACHE.includes(url.pathname))) {
+    const cache = await caches.open(CACHE);
+    await cache.put(request, res.clone()).catch(() => {});
+  }
+  return res;
+}
+
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
 
   if (FONT_ORIGINS.has(url.origin)) {
-    event.respondWith(
-      caches.match(event.request).then(
-        (hit) =>
-          hit ||
-          fetch(event.request).then((res) => {
-            if (res.ok || res.type === 'opaque') {
-              const copy = res.clone();
-              void caches.open(CACHE).then((c) => c.put(event.request, copy)).catch(() => {});
-            }
-            return res;
-          }),
-      ),
-    );
+    event.respondWith(cacheFirstFont(event.request));
     return;
   }
 
@@ -42,17 +52,5 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(fetch(event.request).catch(() => caches.match('/index.html')));
     return;
   }
-  event.respondWith(
-    caches.match(event.request).then(
-      (hit) =>
-        hit ||
-        fetch(event.request).then((res) => {
-          if (res.ok && (url.pathname.startsWith('/assets/') || PRECACHE.includes(url.pathname))) {
-            const copy = res.clone();
-            void caches.open(CACHE).then((c) => c.put(event.request, copy)).catch(() => {});
-          }
-          return res;
-        }),
-    ),
-  );
+  event.respondWith(cacheFirstAsset(event.request, url));
 });

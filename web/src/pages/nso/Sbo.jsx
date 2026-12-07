@@ -22,7 +22,9 @@ export function Sbo({ ctx, readOnly = false }) {
         });
       }
     };
-    const offsetTimer = setInterval(() => worker.postMessage({ type: 'offset', offset: serverNow() - (performance.timeOrigin + performance.now()) }), 1000);
+    const postOffset = () => worker.postMessage({ type: 'offset', offset: serverNow() - (performance.timeOrigin + performance.now()) });
+    postOffset();
+    const offsetTimer = setInterval(postOffset, 1000);
     const unsub = ctx.store.state.subscribe((state) => worker.postMessage({ type: 'state', state }));
     return () => {
       clearInterval(offsetTimer);
@@ -107,7 +109,7 @@ export function Sbo({ ctx, readOnly = false }) {
           }}
         >
           <label>
-            Period clock <input name="clock" required pattern="[0-9]{1,2}:[0-5][0-9]" placeholder="m:ss" size={5} inputMode="numeric" />
+            <span>Period clock</span> <input name="clock" required pattern="[0-9]{1,2}:[0-5][0-9]" placeholder="m:ss" size={5} inputMode="numeric" />
           </label>
           <button type="submit">Set</button>
         </form>

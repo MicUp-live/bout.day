@@ -5,6 +5,18 @@ import { subscribe } from '../realtime/appsyncClient.js';
 // One store per bout_id so a fan with two tracks open in adjacent tabs never mixes state between bouts.
 const stores = new Map();
 
+const MAX_SEEN_EVENTS = 1000;
+
+function rememberEvent(seen, eventId) {
+  if (!eventId || seen.has(eventId)) return false;
+  seen.add(eventId);
+  if (seen.size > MAX_SEEN_EVENTS) {
+    const oldest = seen.values().next().value;
+    seen.delete(oldest);
+  }
+  return true;
+}
+
 export function boutStore(boutId) {
   let s = stores.get(boutId);
   if (!s) {
@@ -15,6 +27,7 @@ export function boutStore(boutId) {
       lastEvent: signal(null),
       final: signal(false),
       connection: signal('offline'),
+      seenEvents: new Set(),
     };
     stores.set(boutId, s);
   }
@@ -24,6 +37,7 @@ export function boutStore(boutId) {
 // ingest applies a public delta or a command result; older results never overwrite newer state.
 export function ingest(store, delta) {
   if (!delta) return;
+  if (delta.event_id) rememberEvent(store.seenEvents, delta.event_id);
   if (delta.type === 'bout_final') {
     store.final.value = true;
     return;
@@ -43,12 +57,19 @@ export function connectBout({ boutId, code, realtime, token, store, isBusy }) {
     try {
       if (token) {
         const page = await get(`/api/bouts/${boutId}/events?after_ts=${store.lastEventTs.value}`, { token });
+        for (const ev of page.events ?? []) {
+          if (ev.event_id && !rememberEvent(store.seenEvents, ev.event_id)) continue;
+          if (ev.type) store.lastEvent.value = ev;
+        }
         ingest(store, { state: page.state, last_event_ts: page.last_event_ts });
       } else {
         const snap = await get(`/api/bouts/${code}/public-snapshot`);
         store.snapshot.value = snap;
         ingest(store, { state: snap.state, last_event_ts: snap.last_event_ts });
         if (snap.status === 'final') store.final.value = true;
+      }
+      if (!realtime && store.connection.value === 'offline') {
+        store.connection.value = 'polling';
       }
     } catch {
       store.connection.value = 'offline';

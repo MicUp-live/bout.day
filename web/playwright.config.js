@@ -1,7 +1,12 @@
 import { defineConfig } from '@playwright/test';
 
 const port = process.env.JAMLINE_VIGNETTE_PORT ?? '18080';
-const trimSlash = (s) => { while (s?.endsWith('/')) s = s.slice(0, -1); return s; };
+const trimSlash = (s) => {
+  while (s?.endsWith('/')) {
+    s = s.slice(0, -1);
+  }
+  return s;
+};
 const liveUrl = trimSlash(process.env.JAMLINE_BASE_URL);
 
 // When JAMLINE_BASE_URL is set (e.g. https://jamline.micup.live), run against the live deployment without booting

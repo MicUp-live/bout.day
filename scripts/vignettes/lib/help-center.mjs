@@ -3,11 +3,11 @@ import { join } from 'node:path';
 
 export function escapeHtml(str) {
   return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
 }
 
 export function sanitizeDisplayUrl(rawUrl) {
@@ -25,120 +25,107 @@ export function sanitizeDisplayUrl(rawUrl) {
   return qs ? `${pathname}?${qs}` : pathname;
 }
 
+const roleGuide = (id, title, shortTitle, codes, deviceRec, summary, ...intro) => ({
+  id,
+  slug: `role-${id}`,
+  title,
+  shortTitle,
+  codes: codes.split(' '),
+  deviceRec,
+  summary,
+  intro,
+});
+
 export const ROLE_GUIDES = [
-  {
-    id: 'hnso',
-    slug: 'role-hnso',
-    title: 'Head NSO (HNSO)',
-    shortTitle: 'Head NSO',
-    codes: ['hnso'],
-    deviceRec: 'Laptop (Master Control, multi-monitor desk, roster edits & StatsBook export) or Tablet (roaming Crew Hub & QR onboarding). Phone works great for quick approvals and peeks.',
-    summary: 'Pre-bout setup, QR crew onboarding, safe read-only peek & takeover, laptop Master Control for understaffed bouts, live edits, and StatsBook export.',
-    intro: [
-      'Only the Head NSO signs in—volunteers join via QR code or 6-digit PIN with zero account creation.',
-      'Tap any station to inspect it read-only without interrupting the active NSO, or open Master Control on a laptop to run Clocks, Scoring, and any unfilled stations side-by-side.',
-      'All Penalties, Edit rosters, Remove skater, Finalize bout, and Export StatsBook live in one zero-scroll Mission Control Hub.',
-    ],
-  },
-  {
-    id: 'sbo-jt',
-    slug: 'role-sbo-jt',
-    title: 'Scoreboard Operator & Jam Timer (SBO / eJT)',
-    shortTitle: 'SBO & Jam Timer',
-    codes: ['sbo', 'jt'],
-    deviceRec: 'Laptop or Tablet for SBO (laptop unlocks Space / T / Z / ↑↓ keyboard shortcuts; tablet gives large touch buttons). Phone for infield Jam Timer (jt / eJT) for one-handed grip and vibration cues.',
-    summary: 'Master Clock control, keyboard shortcuts, Undo recovery, timeouts & official reviews, Overtime, active eJT infield control, and clock failover.',
-    intro: [
-      'SBO holds the single Master Clock lease (Space for Start/End Jam, T for Timeout, Z for Undo); Start Jam is automatically guarded during active timeouts.',
-      'Jam Timer (jt) defaults to a zero-login read-only infield clock, or can be claimed as an active eJT for thumb-friendly Start/End Jam and Undo.',
-      'If an SBO device dies mid-bout, approving a spare device transfers the Master Clock lease atomically and demotes the old device to Standby.',
-    ],
-  },
-  {
-    id: 'scorekeeper',
-    slug: 'role-scorekeeper',
-    title: 'Scorekeeper (SK / SK1 / SK2)',
-    shortTitle: 'Scorekeeper',
-    codes: ['sk', 'sk1', 'sk2'],
-    deviceRec: 'Phone for split single-team scoring (sk1 / sk2) so one hand stays free; Tablet or Laptop for solo Both-Teams scoring (sk) to keep both decks side-by-side without switching tabs.',
-    summary: 'Solo both-teams or split Home/Away scoring decks, Lead/Lost/Call-Off toggles, Star Pass & Clear Star Pass, and offline outbox resilience.',
-    intro: [
-      'Staff two dedicated scorekeepers (sk1 Home, sk2 Away) or one solo operator (sk Both Teams) on tablet or phone.',
-      'Quick 0–4 trip buttons, Lead/Lost/Call-Off toggles, Star Pass (and Clear Star Pass), and Remove Trip keep pace with fast jams.',
-      'Brief Wi-Fi drops buffer taps locally in an IndexedDB FIFO outbox and flush in order automatically on reconnect.',
-    ],
-  },
-  {
-    id: 'penalty-tracker',
-    slug: 'role-penalty-tracker',
-    title: 'Penalty Tracker (PT / PT1 / PT2)',
-    shortTitle: 'Penalty Tracker',
-    codes: ['pt', 'pt1', 'pt2'],
-    deviceRec: 'Tablet for Both-Teams tracking (pt) so both team rosters and the Needs code (?) resolver stay visible without scrolling; Phone or Tablet for single-team (pt1 / pt2).',
-    summary: 'Zero-scroll 3-tab penalty entry matching referee call order, 20-second quick Undo, and automatic 7-penalty foul-out tracking.',
-    intro: [
-      'Switch between By Team (Team → # → Code), By Number (# → Team → Code), and By Penalty (Code → # → Team) depending on how refs call penalties.',
-      'Not sure of the signal? Tap ? Unknown to log Team + Number immediately and resolve it from the persistent Needs code strip in 1 tap once confirmed—no HNSO needed.',
-      'Every logged penalty also surfaces a 20-second quick Undo bar, and hitting 7 penalties marks foul-out live across Lineup Trackers and the HNSO Hub.',
-    ],
-  },
-  {
-    id: 'lineup-tracker',
-    slug: 'role-lineup-tracker',
-    title: 'Lineup Tracker (PLT / PLT1 / PLT2)',
-    shortTitle: 'Lineup Tracker',
-    codes: ['plt', 'plt1', 'plt2'],
-    deviceRec: 'Phone for infield single-team tracking (plt1 / plt2) — lightweight and thumb-friendly at the pivot line; Tablet for solo Both-Teams tracking (plt) to see both rosters at once.',
-    summary: 'Solo or split lineup declarations with a 1-tap Jammer → Pivot → Blocker selector, Injury (Sit 3) lockouts, and foul-out/expulsion guards.',
-    intro: [
-      'Assign a full 5-skater lineup in 5 taps: the position bar starts on Jammer, auto-advances to Pivot after your first tap, and then stays on Blocker for the remaining skaters (tap Blocker directly if skating no Pivot, or tap any assigned skater again to clear them).',
-      'Fouled-out, injured (Sit 3), and expelled skaters are automatically disabled on the roster grid so ineligible skaters cannot be fielded.',
-      'Recording an Injury (Sit 3) stops the jam and locks the skater out for the next 3 jams automatically.',
-    ],
-  },
-  {
-    id: 'penalty-box',
-    slug: 'role-penalty-box',
-    title: 'Penalty Box Timer (PBT)',
-    shortTitle: 'Penalty Box Timer',
-    codes: ['pbt'],
-    deviceRec: 'Tablet or Laptop so Home and Away boxes, live 30-second countdowns, and the read-only PT Called Penalties feed stay side-by-side. Phone works too (stacks teams vertically).',
-    summary: 'Side-by-side Home/Away 30-second countdowns, +1/-1 penalties, Stand/Release cues, 3rd-blocker Queue, Pause/Resume, Jammer Swap, and Box Substitution.',
-    intro: [
-      'Seat skaters directly inside each team’s box card in one tap with live 30-second timers and high-contrast STAND / DONE cues.',
-      'Shows a live read-only Called Penalties feed from PT (plus amber seat cues like B+X for stacked penalties) without ever blocking PBT if PT is behind or unstaffed.',
-      'Automatically queues a 3rd blocker (Queued badge), handles WFTDA Jammer Swap shortening/release, supports Pause/Resume, and transfers remaining time via Sub between jams.',
-    ],
-  },
-  {
-    id: 'bench-coach',
-    slug: 'role-bench-coach',
-    title: 'Bench Coach (Home / Away)',
-    shortTitle: 'Bench Coach',
-    codes: ['coach1', 'coach2'],
-    deviceRec: 'Tablet or Phone on the team bench: multiple approved coaches per team stay synced on live inline box timers, skater rest/penalties, and 1-tap Next Jam roster highlights.',
-    summary: 'Ad-free, read-only team bench view with scoreboard clocks, inline Penalty Box countdowns, J/P/B & rest tracking, and a 1-tap team-synced Next Jam lineup planner.',
-    intro: [
-      'Join via the dedicated Coach QR or /b/:code/coach/join link with the bout PIN—multiple approved devices per team stay active at once without taking any NSO station lease, and each coach sees only their own team’s data.',
-      'Plan the Next Jam directly on the Roster Tracker: select Jammer, Pivot, or Blocker in the position bar and tap skater rows to highlight them (gold J, cyan P, green B). The brush auto-advances Jammer → Pivot → Blocker (or tap Blocker directly if skating no Pivot); tap a highlighted skater again to remove them, or tap Clear to reset.',
-      'Sort the roster in 1 tap by # (default), Rest (most jams since last first, with ineligible skaters dimmed at the bottom), or Penalties (highest first). Skaters currently in the penalty box are highlighted in amber with their live 30-second countdown timer right on their row.',
-      'Picking a skater who is in the penalty box, has 5–6 penalties, or is ineligible shows a soft inline warning without blocking your plan. Every tap syncs automatically across all coaches on your team and clears automatically the moment SBO starts that jam.',
-    ],
-  },
-  {
-    id: 'displays',
-    slug: 'role-displays',
-    title: 'Venue Displays & Broadcast (Arena / Projector / LED / OBS / Fans)',
-    shortTitle: 'Displays & Broadcast',
-    codes: ['arena', 'projector', 'led', 'overlay'],
-    deviceRec: 'Laptop or Mini-PC over HDMI for Arena TV (1080p/4K), Gym Projector (1280×720+), or LED wall (640×360); OBS Browser Source on your streaming PC for overlays; Phone for fans.',
-    summary: 'Every spectator, venue, and stream output from one /b/:code route: Arena TV, high-contrast Projector, Low-res LED, OBS overlays, and Fan Phone.',
-    intro: [
-      'Launch Arena TV (?mode=arena), bright-room Projector (?mode=projector), Low-res LED (?mode=led), or transparent OBS Browser Sources directly from the HNSO Hub.',
-      'High-contrast jersey framing keeps even Black vs. White scrimmages legible across dark Arena TVs and white Projector walls.',
-      'Intermission and timeout sponsor slides run on Arena TV while OBS overlays, LED walls, and all NSO consoles stay strictly ad-free.',
-    ],
-  },
+  roleGuide(
+    'hnso',
+    'Head NSO (HNSO)',
+    'Head NSO',
+    'hnso',
+    'Laptop (Master Control, multi-monitor desk, roster edits & StatsBook export) or Tablet (roaming Crew Hub & QR onboarding). Phone works great for quick approvals and peeks.',
+    'Pre-bout setup, QR crew onboarding, safe read-only peek & takeover, laptop Master Control for understaffed bouts, live edits, and StatsBook export.',
+    'Only the Head NSO signs in—volunteers join via QR code or 6-digit PIN with zero account creation.',
+    'Tap any station to inspect it read-only without interrupting the active NSO, or open Master Control on a laptop to run Clocks, Scoring, and any unfilled stations side-by-side.',
+    'All Penalties, Edit rosters, Remove skater, Finalize bout, and Export StatsBook live in one zero-scroll Mission Control Hub.',
+  ),
+  roleGuide(
+    'sbo-jt',
+    'Scoreboard Operator & Jam Timer (SBO / eJT)',
+    'SBO & Jam Timer',
+    'sbo jt',
+    'Laptop or Tablet for SBO (laptop unlocks Space / T / Z / ↑↓ keyboard shortcuts; tablet gives large touch buttons). Phone for infield Jam Timer (jt / eJT) for one-handed grip and vibration cues.',
+    'Master Clock control, keyboard shortcuts, Undo recovery, timeouts & official reviews, Overtime, active eJT infield control, and clock failover.',
+    'SBO holds the single Master Clock lease (Space for Start/End Jam, T for Timeout, Z for Undo); Start Jam is automatically guarded during active timeouts.',
+    'Jam Timer (jt) defaults to a zero-login read-only infield clock, or can be claimed as an active eJT for thumb-friendly Start/End Jam and Undo.',
+    'If an SBO device dies mid-bout, approving a spare device transfers the Master Clock lease atomically and demotes the old device to Standby.',
+  ),
+  roleGuide(
+    'scorekeeper',
+    'Scorekeeper (SK / SK1 / SK2)',
+    'Scorekeeper',
+    'sk sk1 sk2',
+    'Phone for split single-team scoring (sk1 / sk2) so one hand stays free; Tablet or Laptop for solo Both-Teams scoring (sk) to keep both decks side-by-side without switching tabs.',
+    'Solo both-teams or split Home/Away scoring decks, Lead/Lost/Call-Off toggles, Star Pass & Clear Star Pass, and offline outbox resilience.',
+    'Staff two dedicated scorekeepers (sk1 Home, sk2 Away) or one solo operator (sk Both Teams) on tablet or phone.',
+    'Quick 0–4 trip buttons, Lead/Lost/Call-Off toggles, Star Pass (and Clear Star Pass), and Remove Trip keep pace with fast jams.',
+    'Brief Wi-Fi drops buffer taps locally in an IndexedDB FIFO outbox and flush in order automatically on reconnect.',
+  ),
+  roleGuide(
+    'penalty-tracker',
+    'Penalty Tracker (PT / PT1 / PT2)',
+    'Penalty Tracker',
+    'pt pt1 pt2',
+    'Tablet for Both-Teams tracking (pt) so both team rosters and the Needs code (?) resolver stay visible without scrolling; Phone or Tablet for single-team (pt1 / pt2).',
+    'Zero-scroll 3-tab penalty entry matching referee call order, 20-second quick Undo, and automatic 7-penalty foul-out tracking.',
+    'Switch between By Team (Team → # → Code), By Number (# → Team → Code), and By Penalty (Code → # → Team) depending on how refs call penalties.',
+    'Not sure of the signal? Tap ? Unknown to log Team + Number immediately and resolve it from the persistent Needs code strip in 1 tap once confirmed—no HNSO needed.',
+    'Every logged penalty also surfaces a 20-second quick Undo bar, and hitting 7 penalties marks foul-out live across Lineup Trackers and the HNSO Hub.',
+  ),
+  roleGuide(
+    'lineup-tracker',
+    'Lineup Tracker (PLT / PLT1 / PLT2)',
+    'Lineup Tracker',
+    'plt plt1 plt2',
+    'Phone for infield single-team tracking (plt1 / plt2) — lightweight and thumb-friendly at the pivot line; Tablet for solo Both-Teams tracking (plt) to see both rosters at once.',
+    'Solo or split lineup declarations with a 1-tap Jammer → Pivot → Blocker selector, Injury (Sit 3) lockouts, and foul-out/expulsion guards.',
+    'Assign a full 5-skater lineup in 5 taps: the position bar starts on Jammer, auto-advances to Pivot after your first tap, and then stays on Blocker for the remaining skaters (tap Blocker directly if skating no Pivot, or tap any assigned skater again to clear them).',
+    'Fouled-out, injured (Sit 3), and expelled skaters are automatically disabled on the roster grid so ineligible skaters cannot be fielded.',
+    'Recording an Injury (Sit 3) stops the jam and locks the skater out for the next 3 jams automatically.',
+  ),
+  roleGuide(
+    'penalty-box',
+    'Penalty Box Timer (PBT)',
+    'Penalty Box Timer',
+    'pbt',
+    'Tablet or Laptop so Home and Away boxes, live 30-second countdowns, and the read-only PT Called Penalties feed stay side-by-side. Phone works too (stacks teams vertically).',
+    'Side-by-side Home/Away 30-second countdowns, +1/-1 penalties, Stand/Release cues, 3rd-blocker Queue, Pause/Resume, Jammer Swap, and Box Substitution.',
+    'Seat skaters directly inside each team’s box card in one tap with live 30-second timers and high-contrast STAND / DONE cues.',
+    'Shows a live read-only Called Penalties feed from PT (plus amber seat cues like B+X for stacked penalties) without ever blocking PBT if PT is behind or unstaffed.',
+    'Automatically queues a 3rd blocker (Queued badge), handles WFTDA Jammer Swap shortening/release, supports Pause/Resume, and transfers remaining time via Sub between jams.',
+  ),
+  roleGuide(
+    'bench-coach',
+    'Bench Coach (Home / Away)',
+    'Bench Coach',
+    'coach1 coach2',
+    'Tablet or Phone on the team bench: multiple approved coaches per team stay synced on live inline box timers, skater rest/penalties, and 1-tap Next Jam roster highlights.',
+    'Ad-free, read-only team bench view with scoreboard clocks, inline Penalty Box countdowns, J/P/B & rest tracking, and a 1-tap team-synced Next Jam lineup planner.',
+    'Join via the dedicated Coach QR or /b/:code/coach/join link with the bout PIN—multiple approved devices per team stay active at once without taking any NSO station lease, and each coach sees only their own team’s data.',
+    'Plan the Next Jam directly on the Roster Tracker: select Jammer, Pivot, or Blocker in the position bar and tap skater rows to highlight them (gold J, cyan P, green B). The brush auto-advances Jammer → Pivot → Blocker (or tap Blocker directly if skating no Pivot); tap a highlighted skater again to remove them, or tap Clear to reset.',
+    'Sort the roster in 1 tap by # (default), Rest (most jams since last first, with ineligible skaters dimmed at the bottom), or Penalties (highest first). Skaters currently in the penalty box are highlighted in amber with their live 30-second countdown timer right on their row.',
+    'Picking a skater who is in the penalty box, has 5–6 penalties, or is ineligible shows a soft inline warning without blocking your plan. Every tap syncs automatically across all coaches on your team and clears automatically the moment SBO starts that jam.',
+  ),
+  roleGuide(
+    'displays',
+    'Venue Displays & Broadcast (Arena / Projector / LED / OBS / Fans)',
+    'Displays & Broadcast',
+    'arena projector led overlay',
+    'Laptop or Mini-PC over HDMI for Arena TV (1080p/4K), Gym Projector (1280×720+), or LED wall (640×360); OBS Browser Source on your streaming PC for overlays; Phone for fans.',
+    'Every spectator, venue, and stream output from one /b/:code route: Arena TV, high-contrast Projector, Low-res LED, OBS overlays, and Fan Phone.',
+    'Launch Arena TV (?mode=arena), bright-room Projector (?mode=projector), Low-res LED (?mode=led), or transparent OBS Browser Sources directly from the HNSO Hub.',
+    'High-contrast jersey framing keeps even Black vs. White scrimmages legible across dark Arena TVs and white Projector walls.',
+    'Intermission and timeout sponsor slides run on Arena TV while OBS overlays, LED walls, and all NSO consoles stay strictly ad-free.',
+  ),
 ];
 
 const ROLE_BY_ID = new Map(ROLE_GUIDES.map((r) => [r.id, r]));
@@ -431,6 +418,7 @@ export function getHelpJs() {
 const dlg = document.createElement('dialog');
 dlg.className = 'lightbox';
 dlg.setAttribute('closedby', 'any');
+dlg.setAttribute('aria-label', 'Screenshot preview');
 dlg.innerHTML = '<img alt=""><div class="lb-bar"><span class="lb-cap"></span><div class="lb-actions"><button type="button" data-lb="prev" aria-label="Previous screenshot">← Prev</button><span class="lb-count"></span><button type="button" data-lb="next" aria-label="Next screenshot">Next →</button><button type="button" data-lb="close">Close (Esc)</button></div></div>';
 document.body.appendChild(dlg);
 const lbImg = dlg.querySelector('img');
@@ -453,7 +441,14 @@ function show(i) {
 }
 
 dlg.addEventListener('click', (e) => {
-  if (e.target === dlg) { dlg.close(); return; }
+  if (e.target === dlg) {
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      const r = dlg.getBoundingClientRect();
+      const inside = r.top <= e.clientY && e.clientY <= r.top + r.height && r.left <= e.clientX && e.clientX <= r.left + r.width;
+      if (!inside) dlg.close();
+    }
+    return;
+  }
   const act = e.target.closest('button')?.dataset.lb;
   if (act === 'close') dlg.close();
   else if (act === 'prev') show(idx - 1);
@@ -520,7 +515,7 @@ function renderShots(shots) {
   const groups = [];
   for (const x of shots) {
     const key = x.group ?? x.name;
-    const prev = groups[groups.length - 1];
+    const prev = groups.at(-1);
     if (prev && prev.key === key && x.variant && x.variant !== 'fixed') {
       prev.items.push(x);
     } else {
@@ -541,8 +536,9 @@ function renderShots(shots) {
               .map((x) => {
                 const variant = x.variant || 'fixed';
                 const label = x.variantLabel || (variant === 'fixed' ? x.name : variant);
+                const altText = x.variantLabel ? `${g.name} (${x.variantLabel})` : g.name;
                 return `<figure data-variant="${escapeHtml(variant)}">
-                  <img src="${escapeHtml(x.relPath)}" alt="${escapeHtml(`${g.name}${x.variantLabel ? ` (${x.variantLabel})` : ''}`)}" loading="lazy" />
+                  <img src="${escapeHtml(x.relPath)}" alt="${escapeHtml(altText)}" loading="lazy" />
                   <figcaption>
                     <span class="pill">${escapeHtml(label)}</span>
                   </figcaption>
@@ -678,9 +674,10 @@ export function writeHelpCenter(outDir, chapters, findings) {
         ? { href: `${chapters[cIdx + 1].slug}.html`, label: `${cIdx + 2}. ${chapters[cIdx + 1].shortTitle || chapters[cIdx + 1].title}` }
         : { href: `${roleNavList[0].slug}.html`, label: `Station Guides: ${roleNavList[0].shortTitle}` };
 
+    const phaseSuffix = c.phase ? ` · ${escapeHtml(c.phase)}` : '';
     const content = `
       <header class="page-head">
-        <span class="page-kicker">Chapter ${cIdx + 1} of ${chapters.length}${c.phase ? ` · ${escapeHtml(c.phase)}` : ''}</span>
+        <span class="page-kicker">Chapter ${cIdx + 1} of ${chapters.length}${phaseSuffix}</span>
         <h1>${escapeHtml(c.title)}</h1>
         <p>${escapeHtml(c.summary)}</p>
       </header>
@@ -697,13 +694,18 @@ export function writeHelpCenter(outDir, chapters, findings) {
   // 3. Role-by-Role Station Guide pages
   roleNavList.forEach((r, rIdx) => {
     const items = roleBuckets.get(r.id) ?? [];
-    const introHtml = r.intro?.length
-      ? `<section class="role-intro">
+    let introHtml = '';
+    if (r.intro?.length) {
+      const deviceRecHtml = r.deviceRec
+        ? `<p class="device-rec"><strong>Recommended device:</strong> ${escapeHtml(r.deviceRec)}</p>`
+        : '';
+      const introItems = r.intro.map((line) => `<li>${escapeHtml(line)}</li>`).join('');
+      introHtml = `<section class="role-intro">
           <h2>Station Overview</h2>
-          ${r.deviceRec ? `<p class="device-rec"><strong>Recommended device:</strong> ${escapeHtml(r.deviceRec)}</p>` : ''}
-          <ul class="guide-list">${r.intro.map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>
-        </section>`
-      : '';
+          ${deviceRecHtml}
+          <ul class="guide-list">${introItems}</ul>
+        </section>`;
+    }
     const stepsHtml = items
       .map(
         ({ chapter, stepIndex, step }, idx) => `

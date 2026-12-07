@@ -30,7 +30,12 @@ function TeamScorer({ ctx, s, team, info, compact }) {
   const toggle = (type, value) => send(type, { value: !value });
 
   return (
-    <div class={compact ? `card scorer-card ${team}` : 'stack'} style={compact ? { '--team': info?.color_hex } : undefined}>
+    <div
+      role={compact ? 'tabpanel' : undefined}
+      aria-labelledby={compact ? `sk-tab-${team}` : undefined}
+      class={compact ? `card scorer-card ${team}` : 'stack'}
+      style={compact ? { '--team': info?.color_hex } : undefined}
+    >
       {compact ? (
         <div class="scorer-head row">
           <h2>{info?.name ?? team}</h2>
@@ -98,6 +103,7 @@ export function Sk({ ctx, role }) {
         {sideOrder.map((t) => (
           <button
             key={t}
+            id={`sk-tab-${t}`}
             type="button"
             role="tab"
             class="sk-team-tab"

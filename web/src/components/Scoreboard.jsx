@@ -60,8 +60,8 @@ function Team({ side, info, team, score }) {
         {jam?.lead && <span class="badge lead">★ Lead</span>}
         {jam?.lost && <span class="badge">Lost</span>}
         {jam?.star_pass_trip > 0 && <span class="badge star-pass">Star pass</span>}
-        <span class="badge to-badge"><Pips count={toLeft} total={3} /> TO {toLeft}</span>
-        <span class="badge or-badge"><Pips count={orLeft} total={1} /> OR {orLeft}</span>
+        <span class="badge to-badge"><Pips count={toLeft} total={team?.timeouts_total ?? Math.max(3, toLeft)} /> TO {toLeft}</span>
+        <span class="badge or-badge"><Pips count={orLeft} total={team?.reviews_total ?? Math.max(1, orLeft)} /> OR {orLeft}</span>
       </div>
       {team?.box?.length > 0 && (
         <div class="row team-box">
@@ -104,14 +104,14 @@ export function Scoreboard({ state, teams }) {
               <div class="clock-tile sub-tile jam-tile">
                 <span class="clock-label">Jam</span>
                 <ClockText state={state} clock="jam_clock" />
-                <ClockBar state={state} clock="jam_clock" maxMs={120000} />
+                <ClockBar state={state} clock="jam_clock" maxMs={s.jam_clock?.max_ms || 120000} />
               </div>
             )}
             {inLineup && (
               <div class="clock-tile sub-tile lineup-tile">
                 <span class="clock-label">Lineup</span>
                 <ClockText state={state} clock="lineup_clock" />
-                <ClockBar state={state} clock="lineup_clock" maxMs={30000} />
+                <ClockBar state={state} clock="lineup_clock" maxMs={s.lineup_clock?.max_ms || (s.in_overtime ? 60000 : 30000)} />
               </div>
             )}
             {timeout && (

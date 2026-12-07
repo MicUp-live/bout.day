@@ -51,6 +51,7 @@ export function useStation(code, role, tokenOverride) {
       startTicker();
       await syncClock().catch(() => {});
       const pub = await get(`/api/bouts/${code}/public-snapshot`);
+      if (cancelled) return;
       const token = tokenOverride ?? roleToken.get(pub.bout_id, role);
       if (!token) {
         // Without a lease this device is a read-only standby: live clocks from the public channel, no controls.
@@ -78,6 +79,7 @@ export function useStation(code, role, tokenOverride) {
       status.value = 'ready';
       outbox = createOutbox(pub.bout_id, {
         token: () => token,
+        onCountChange: (n) => (pending.value = n),
         onResult: (res, hasMore) => {
           if (!hasMore) ingest(store, res);
           if (res.penalty_id || res.box_trip_id) hydrate().catch(() => {});
@@ -99,7 +101,7 @@ export function useStation(code, role, tokenOverride) {
         const at = Math.round(serverNow());
         if (clockCommands.has(cmd.type)) full.client_occurred_at_server_ms = at;
         store.state.value = applyOptimistic(s, full, at);
-        return outbox.enqueue(full).finally(() => (pending.value = outbox.count.value));
+        return outbox.enqueue(full);
       };
       void outbox.flush();
       const stopConn = connectBout({ boutId: pub.bout_id, code, realtime: pub.realtime, token, store, isBusy: () => outbox.count.value > 0 });
@@ -130,6 +132,21 @@ export function useStation(code, role, tokenOverride) {
 
 export const panels = { sbo: Sbo, jt: Jt, sk: Sk, sk1: Sk, sk2: Sk, plt: Plt, plt1: Plt, plt2: Plt, pt: Pt, pt1: Pt, pt2: Pt, pbt: Pbt };
 
+function stationConnectionLabel(isOnline, conn) {
+  if (!isOnline) return 'Offline';
+  if (conn === 'denied') return 'Access denied';
+  if (conn === 'offline') return 'Reconnecting';
+  if (conn === 'connecting') return 'Connecting';
+  return 'Live';
+}
+
+function offlineBannerMessage(isOnline, pendingCount) {
+  const plural = pendingCount === 1 ? '' : 's';
+  if (!isOnline) return `Offline — ${pendingCount} queued tap${plural} waiting to sync on reconnect.`;
+  if (pendingCount > 0) return `Syncing ${pendingCount} queued tap${plural}…`;
+  return 'Reconnecting to server…';
+}
+
 export function StationFrame({ ctx, role, children }) {
   const { status, notice, store, nso, pending } = ctx;
   const online = useSignal(typeof navigator === 'undefined' ? true : navigator.onLine);
@@ -150,16 +167,18 @@ export function StationFrame({ ctx, role, children }) {
       return () => clearTimeout(id);
     }
   });
+  const officialName = nso.value?.official_name;
+  const showOfficialName = officialName && officialName !== (roleNames[role] ?? role);
+  const connClass = !online.value ? 'offline' : store.connection.value;
+  const showOfflineBanner = !online.value || store.connection.value === 'offline' || pending.value > 0;
   return (
     <main class="page nso" data-role={role}>
       <header class="row">
         <h1>{roleNames[role] ?? role}</h1>
-        {nso.value && nso.value.official_name && nso.value.official_name !== (roleNames[role] ?? role) && (
-          <span class="muted">{nso.value.official_name}</span>
-        )}
-        <span class={`badge status-pill conn-${!online.value ? 'offline' : store.connection.value}`}>
+        {showOfficialName && <span class="muted">{officialName}</span>}
+        <span class={`badge status-pill conn-${connClass}`}>
           <span class="status-dot" aria-hidden="true" />
-          {!online.value ? 'Offline' : store.connection.value === 'offline' ? 'Reconnecting' : store.connection.value === 'connecting' ? 'Connecting' : 'Live'}
+          {stationConnectionLabel(online.value, store.connection.value)}
         </span>
       </header>
       {status.value === 'standby' && (
@@ -167,14 +186,10 @@ export function StationFrame({ ctx, role, children }) {
           Standby: this station was handed to another device or revoked. <a href={`/b/${nso.value?.short_code ?? ''}/nso/join`}>Rejoin</a>
         </div>
       )}
-      {(status.value === 'final' || store.final.value) && <div class="standby" role="status">This bout is final. Commands are closed.</div>}
-      {(!online.value || store.connection.value === 'offline' || pending.value > 0) && (
+      {(status.value === 'final' || store.final.value) && <output class="standby">This bout is final. Commands are closed.</output>}
+      {showOfflineBanner && (
         <div class="offline-banner" role="alert">
-          {!online.value
-            ? `Offline — ${pending.value} queued tap${pending.value === 1 ? '' : 's'} waiting to sync on reconnect.`
-            : pending.value > 0
-              ? `Syncing ${pending.value} queued tap${pending.value === 1 ? '' : 's'}…`
-              : 'Reconnecting to server…'}
+          {offlineBannerMessage(online.value, pending.value)}
         </div>
       )}
       {notice.value && <p class="error" role="alert">{notice.value}</p>}
@@ -206,10 +221,10 @@ export function Station({ code, role }) {
     return (
       <main class="page nso" data-role={role}>
         <h1>{roleNames[role]}</h1>
-        <div class="standby" role="status">
+        <output class="standby">
           Standby: {role === 'sbo' ? 'the Master Clock is locked to the approved SBO device' : 'this device does not hold the station'}. Controls are
           read-only. <a href={`/b/${code}/nso/join?role=${role}`}>Request this station</a>
-        </div>
+        </output>
         {ctx.store.snapshot.value && <Scoreboard state={ctx.store.state} teams={ctx.store.snapshot.value.teams} />}
       </main>
     );
