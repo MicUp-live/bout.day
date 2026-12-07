@@ -59,9 +59,26 @@ export function connectBout({ boutId, code, realtime, token, store, isBusy }) {
     const id = setInterval(catchUp, 2000);
     return () => clearInterval(id);
   }
+  const channel = `/public/${boutId.replaceAll('_', '-')}`;
+  if (realtime.sse_url) {
+    let openedOnce = false;
+    store.connection.value = 'connecting';
+    const es = new EventSource(`${realtime.sse_url}?channel=${encodeURIComponent(channel)}`);
+    es.onopen = () => {
+      store.connection.value = 'live';
+      if (openedOnce && !isBusy?.()) void catchUp();
+      openedOnce = true;
+    };
+    es.onmessage = (m) => {
+      if (isBusy?.()) return;
+      try { ingest(store, JSON.parse(m.data)); } catch { /* ignore malformed frame */ }
+    };
+    es.onerror = () => { store.connection.value = 'offline'; };
+    return () => es.close();
+  }
   return subscribe({
     realtime,
-    channel: `/public/${boutId.replaceAll('_', '-')}`,
+    channel,
     token,
     onEvent: (delta) => { if (!isBusy?.()) ingest(store, delta); },
     onState: (s) => {

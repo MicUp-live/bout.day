@@ -1,0 +1,191 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version string for dry-run binary build (does not publish a GitHub Release)"
+        required: false
+        default: "dev"
+
+permissions:
+  contents: write
+
+jobs:
+  build-web:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - run: mise run build:web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 1
+
+  build-binaries:
+    needs: build-web
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            ext: ""
+            archive: tar.gz
+          - goos: linux
+            goarch: arm64
+            ext: ""
+            archive: tar.gz
+          - goos: darwin
+            goarch: amd64
+            ext: ""
+            archive: tar.gz
+          - goos: darwin
+            goarch: arm64
+            ext: ""
+            archive: tar.gz
+          - goos: windows
+            goarch: amd64
+            ext: ".exe"
+            archive: zip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - name: Build offline binary
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            VERSION="${{ inputs.version }}"
+          fi
+          mkdir -p dist/stage
+          CGO_ENABLED=0 go build \
+            -tags embedweb \
+            -trimpath \
+            -buildvcs=false \
+            -ldflags="-s -w -buildid= -X main.version=${VERSION}" \
+            -o "dist/stage/jamline${{ matrix.ext }}" \
+            ./cmd/local
+          cp LICENSE README.md dist/stage/
+          ASSET="jamline_${VERSION}_${GOOS}_${GOARCH}"
+          if [[ "${{ matrix.archive }}" == "zip" ]]; then
+            (cd dist/stage && zip -q "../${ASSET}.zip" "jamline${{ matrix.ext }}" LICENSE README.md)
+          else
+            tar -czf "dist/${ASSET}.tar.gz" -C dist/stage "jamline${{ matrix.ext }}" LICENSE README.md
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/stage/jamline${{ matrix.ext }}
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/jamline_*.${{ matrix.archive }}
+          retention-days: 1
+
+  smoke-test:
+    needs: build-binaries
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            goos: linux
+            goarch: amd64
+            ext: ""
+          - os: macos-15
+            goos: darwin
+            goarch: arm64
+            ext: ""
+          - os: windows-2022
+            goos: windows
+            goarch: amd64
+            ext: ".exe"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: binary-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: smoke
+      - name: Smoke-test offline startup (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x smoke/jamline
+          DATA_DIR="$(mktemp -d)"
+          ./smoke/jamline -listen 127.0.0.1:18080 -data-dir "$DATA_DIR" > smoke.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/api/time >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.25
+          done
+          curl -fsS http://127.0.0.1:18080/api/time | grep -q "server_now_ms"
+          curl -fsS http://127.0.0.1:18080/ | grep -qi "<!doctype html>"
+          cat smoke.log
+      - name: Smoke-test offline startup (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dataDir = Join-Path $env:RUNNER_TEMP "jamline-smoke"
+          $proc = Start-Process -FilePath ".\smoke\jamline.exe" -ArgumentList "-listen","127.0.0.1:18080","-data-dir",$dataDir -PassThru -NoNewWindow
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 40; $i++) {
+              try {
+                $r = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:18080/api/time
+                if ($r.StatusCode -eq 200) { $ready = $true; break }
+              } catch {
+                Start-Sleep -Milliseconds 250
+              }
+            }
+            if (-not $ready) { throw "jamline.exe did not become ready" }
+            $timeRes = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:18080/api/time
+            if ($timeRes.Content -notmatch "server_now_ms") { throw "unexpected /api/time response" }
+            $uiRes = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:18080/
+            if ($uiRes.StatusCode -ne 200 -or $uiRes.Content -notmatch "<!doctype html>") { throw "unexpected / response" }
+          } finally {
+            if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: smoke-test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: jdx/mise-action@v2
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: archive-*
+          path: release-assets
+          merge-multiple: true
+      - name: Generate checksums and release notes
+        run: |
+          (cd release-assets && sha256sum jamline_* > checksums.txt)
+          mise exec -- convco changelog --max-versions 1 > RELEASE_NOTES.md || echo "Offline binary release ${GITHUB_REF_NAME}" > RELEASE_NOTES.md
+      - uses: softprops/action-gh-release@v2
+        with:
+          body_path: RELEASE_NOTES.md
+          files: |
+            release-assets/jamline_*
+            release-assets/checksums.txt

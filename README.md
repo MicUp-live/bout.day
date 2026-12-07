@@ -29,6 +29,25 @@ Inspired by the upstream [CRG ScoreBoard (`rollerderby/scoreboard`)](https://git
 * **Infrastructure (`infra/`):** OpenTofu IaC with S3 native lockfile state and `Project = "JamLine"` cost-allocation tags.
 * **Help Center & Vignettes (`scripts/vignettes/`, `web/public/docs/help/`):** Multi-device Playwright vignettes serve double duty as end-to-end QA tests (with automated overflow, broken-image, and console/runtime error checks) and a published multi-page Help Center.
 
+## Offline Local Binary (No Cloud Required)
+
+For venues without internet access or self-hosted single-machine operation, JamLine also builds into a single self-contained `jamline` executable (`cmd/local`) with the web UI, pure-Go SQLite database, local disk object storage, in-process StatsBook export, and Server-Sent Events (SSE) live updates baked in — requiring **zero cloud resources** or external databases.
+
+Download a prebuilt archive from [GitHub Releases](../../releases) (Linux `amd64`/`arm64`, macOS `amd64`/`arm64`, Windows `amd64`), or build locally:
+
+```bash
+mise run build:local
+./bin/jamline
+```
+
+On startup, `jamline` prints both the `http://localhost:8080` URL and any detected venue LAN IPv4 addresses so NSO phones, tablets, arena TVs, and OBS overlays can connect over local Wi-Fi.
+
+Common flags:
+* `-listen :8080` (`JAMLINE_LISTEN`): HTTP bind address (`:8080` for venue LAN, `127.0.0.1:8080` for localhost only)
+* `-data-dir <path>` (`JAMLINE_DATA_DIR`): directory for `jamline.db`, auto-generated `token.key`, and local sponsor/StatsBook files
+* `-statsbook-template <path>` (`STATSBOOK_TEMPLATE`): optional path to the blank WFTDA StatsBook `.xlsx` workbook (also auto-detected if placed beside the `jamline` binary as `statsbook-blank.xlsx`)
+* `-secure-cookies`: set when serving behind a local HTTPS reverse proxy
+
 ## Local Development
 
 Install tools with [`mise`](https://mise.jdx.dev/):

@@ -19,6 +19,8 @@ type HandlerConfig struct {
 	// SiteOrigin is the browser origin (https://jamline.app) cookie mutations must come from. CloudFront does not forward
 	// the viewer Host header, so the request's own Host cannot stand in for it in AWS; empty means compare against Host.
 	SiteOrigin string
+	// InsecureCookies omits the Secure attribute on session cookies for plain-HTTP local LAN operation (cmd/local).
+	InsecureCookies bool
 }
 
 const (
@@ -82,7 +84,7 @@ func NewHandler(s *Service, cfg HandlerConfig) http.Handler {
 		value, exp := s.MintSession(u.ID)
 		http.SetCookie(w, &http.Cookie{
 			Name: SessionCookie, Value: value, Path: "/", Expires: exp, MaxAge: int(time.Until(exp).Seconds()),
-			HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
+			HttpOnly: true, Secure: !cfg.InsecureCookies, SameSite: http.SameSiteLaxMode,
 		})
 		writeJSON(w, r, http.StatusOK, u)
 	}
@@ -110,7 +112,7 @@ func NewHandler(s *Service, cfg HandlerConfig) http.Handler {
 		if !sameOriginOrReject(w, r, cfg.SiteOrigin) {
 			return
 		}
-		http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+		http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: !cfg.InsecureCookies, SameSite: http.SameSiteLaxMode})
 		writeJSON(w, r, http.StatusOK, map[string]bool{"signed_out": true})
 	})
 	mux.HandleFunc("GET /api/auth/me", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {

@@ -32,12 +32,13 @@ const (
 	idempotencyTTL        = 24 * time.Hour
 )
 
-// RealtimeInfo is the public AppSync endpoint and the rotating read-only API key handed to spectators in public-snapshot;
-// nil means realtime is off (local mode) and clients poll.
+// RealtimeInfo is the live-updates endpoint handed to clients in public-snapshot: either AppSync Events in AWS or a
+// same-origin SSE stream in offline cmd/local mode. nil means realtime is off and clients poll.
 type RealtimeInfo struct {
-	HTTPDomain     string `json:"http_domain"`
-	RealtimeDomain string `json:"realtime_domain"`
-	APIKey         string `json:"api_key"`
+	HTTPDomain     string `json:"http_domain,omitempty"`
+	RealtimeDomain string `json:"realtime_domain,omitempty"`
+	APIKey         string `json:"api_key,omitempty"`
+	SSEURL         string `json:"sse_url,omitempty"`
 }
 
 // PresignedPost is an S3 browser upload: POST the fields plus the file as multipart form data to URL.

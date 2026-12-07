@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+#MISE description="Build the self-contained offline cmd/local binary with the embedded web SPA"
+#MISE depends=["build:web"]
+set -euo pipefail
+
+mkdir -p bin
+goos="${GOOS:-$(go env GOOS)}"
+goarch="${GOARCH:-$(go env GOARCH)}"
+version="${JAMLINE_VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
+ext=""
+if [ "$goos" = "windows" ]; then
+  ext=".exe"
+fi
+out="${JAMLINE_LOCAL_OUT:-bin/jamline${ext}}"
+
+GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 go build \
+  -tags embedweb \
+  -trimpath \
+  -buildvcs=false \
+  -ldflags="-s -w -buildid= -X main.version=${version}" \
+  -o "$out" \
+  ./cmd/local
+
+echo "built ${out} (${goos}/${goarch}, version=${version})"

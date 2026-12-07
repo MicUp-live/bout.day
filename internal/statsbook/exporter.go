@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,9 +24,13 @@ const TemplatePath = "internal/statsbook/templates/statsbook-blank.xlsx"
 
 var ErrNoTemplate = errors.New("blank WFTDA StatsBook template is missing; place it at " + TemplatePath)
 
-// LoadTemplate reads the blank workbook from STATSBOOK_TEMPLATE, then from beside the binary, then from the repo path.
+// LoadTemplate reads the blank workbook from STATSBOOK_TEMPLATE, then from beside the binary, then from the cwd/repo path.
 func LoadTemplate() ([]byte, error) {
-	paths := []string{os.Getenv("STATSBOOK_TEMPLATE"), "statsbook-blank.xlsx", TemplatePath}
+	paths := []string{os.Getenv("STATSBOOK_TEMPLATE")}
+	if exe, err := os.Executable(); err == nil {
+		paths = append(paths, filepath.Join(filepath.Dir(exe), "statsbook-blank.xlsx"))
+	}
+	paths = append(paths, "statsbook-blank.xlsx", TemplatePath)
 	for _, p := range paths {
 		if p == "" {
 			continue
