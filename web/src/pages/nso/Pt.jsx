@@ -228,22 +228,57 @@ export function Pt({ ctx, role }) {
         </span>
       </div>
 
-      <div id="pt-panel" role="tabpanel" class="stack">
+      <div id="pt-panel" role="tabpanel" class="stack dual-pt">
       {step === 'team' && (
-        <div class="pt-teams">
-          {candidateTeams.map((t) => (
-            <button
-              key={t}
-              type="button"
-              class="pt-team-btn"
-              style={{ '--team': nso.teams[t].color_hex }}
-              onClick={() => selectTeam(t)}
-            >
-              <strong>{nso.teams[t].name}</strong>
-              <small class="muted">{t === 'home' ? 'Home' : 'Away'}</small>
-            </button>
-          ))}
-        </div>
+        <>
+          <div class="pt-teams">
+            {candidateTeams.map((t) => (
+              <button
+                key={t}
+                type="button"
+                class="pt-team-btn"
+                style={{ '--team': nso.teams[t].color_hex }}
+                onClick={() => selectTeam(t)}
+              >
+                <strong>{nso.teams[t].name}</strong>
+                <small class="muted">{t === 'home' ? 'Home' : 'Away'}</small>
+              </button>
+            ))}
+          </div>
+          {!lockedTeam && tab.value === 'team' && (
+            <div class="dual-pt-panels">
+              {['home', 'away'].map((t) => {
+                const teamSkaters = allSkaters
+                  .filter((sk) => sk.team === t)
+                  .sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true }));
+                return (
+                  <div key={t} class={`card pt-team-card ${t} stack`} style={{ '--team': nso.teams[t].color_hex }}>
+                    <h3>{nso.teams[t].name}</h3>
+                    <div class="nso-grid skaters pt-numbers">
+                      {teamSkaters.map((sk) => (
+                        <button
+                          key={sk.id}
+                          type="button"
+                          onClick={() => {
+                            pickedTeam.value = t;
+                            pickedNumber.value = sk.number;
+                          }}
+                        >
+                          <strong>{sk.number}</strong>
+                          <span class="pt-num-dots">
+                            <span class="pt-dot-pill" style={{ '--team': sk.color }}>
+                              {sk.count > 0 ? sk.count : ''}
+                            </span>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
 
       {step === 'number' && (

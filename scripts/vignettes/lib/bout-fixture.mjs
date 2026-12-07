@@ -7,6 +7,7 @@ export const VIEWPORTS = {
   laptop: { width: 1280, height: 800 },
   tablet: { width: 768, height: 1024 },
   phone: { width: 375, height: 812 },
+  tallPortrait: { width: 480, height: 1000 },
   wide: { width: 1920, height: 1080 },
   projector: { width: 1280, height: 720 },
   led: { width: 640, height: 360 },

@@ -83,10 +83,23 @@ test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeou
   await expect(homeTab).toHaveAttribute('aria-selected', 'true');
   await expect(homeCard).toBeVisible();
   await wt.step(
-    'Split vs. Solo Scorekeeper layouts (sk1 Home, sk2 Away, sk Both Teams on phone)',
+    'Split vs. Solo Scorekeeper layouts (sk1 Home, sk2 Away, sk phone tabs)',
     { 'sk1-home': sk1.page, 'sk2-away': sk2.page, 'sk-both-phone': sk.page },
     {
-      summary: 'Run two dedicated scorekeepers for sanctioned bouts or a single stacked phone/tablet operator for scrimmages—all views stay synchronized in real time.',
+      summary: 'Run two dedicated scorekeepers for sanctioned bouts or a single solo operator—on compact phones, Home/Away tabs keep scoring zero-scroll.',
+      roles: ['scorekeeper'],
+    },
+  );
+  // Tall portrait viewport: both Home & Away scorekeeper cards stack vertically without tabs
+  await sk.page.setViewportSize(VIEWPORTS.tallPortrait);
+  await expect(skTablist).toBeHidden();
+  await expect(homeCard).toBeVisible();
+  await expect(awayCard).toBeVisible();
+  await wt.step(
+    'Solo Scorekeeper (Both Teams) on tall portrait display: stacked Home & Away panels',
+    { 'sk-both-tall-portrait': sk.page },
+    {
+      summary: 'When vertical room allows (height >= 960px), Both-Teams Scorekeeper hides the tabs and stacks both dedicated team panels vertically.',
       roles: ['scorekeeper'],
     },
   );

@@ -16,86 +16,30 @@ const modeChoices = [
   ['blocker', 'Blocker'],
 ];
 
-// Plt records jam lineups (one team on plt1/plt2 or both teams on plt) via a 1-tap position brush that
-// auto-advances Jammer -> Pivot -> Blocker per team, plus jam-stopping Injury (Sit 3).
-export function Plt({ ctx, role }) {
-  const lockedTeam = pinnedTeam[role] ?? null;
-  const activeTeam = useSignal(lockedTeam ?? 'home');
-  const picks = useSignal({ home: {}, away: {} });
-  const mode = useSignal('jammer');
-  const injuryDialog = useRef(null);
-
-  const s = ctx.store.state.value;
-  const nso = ctx.nso.value;
-  if (!s || !nso) return null;
-
-  const team = lockedTeam ?? activeTeam.value;
+function TeamLineupPanel({
+  ctx,
+  s,
+  nso,
+  team,
+  teamPick,
+  mode,
+  onSetMode,
+  onTapSkater,
+  onSubmit,
+  onOpenInjury,
+  canRecordInjury,
+  dual,
+}) {
   const teamInfo = nso.teams[team];
   const roster = teamInfo?.roster ?? [];
   const ineligible = new Set(s.teams?.[team]?.ineligible_skater_ids ?? []);
   const forfeitWarning = !!s.teams?.[team]?.forfeit_warning;
-  const target = lineupTarget(s);
-  const canRecordInjury = s.jam > 0 && s.phase !== 'scheduled' && s.phase !== 'regulation_ended';
-
-  const teamPick = picks.value[team] ?? {};
-  const countOf = (t) => Object.keys(picks.value[t] ?? {}).length;
-  const nextModeFor = (pick) => {
-    const vals = Object.values(pick ?? {});
-    if (!vals.includes('jammer')) return 'jammer';
-    if (!vals.includes('pivot')) return 'pivot';
-    return 'blocker';
-  };
-
-  const switchTeam = (next) => {
-    activeTeam.value = next;
-    mode.value = nextModeFor(picks.value[next]);
-  };
-
-  const tapSkater = (skaterId) => {
-    if (ineligible.has(skaterId)) return;
-    const cur = { ...(picks.value[team] ?? {}) };
-    const pos = mode.value;
-    if (cur[skaterId] === pos) {
-      delete cur[skaterId];
-    } else {
-      if (pos !== 'blocker') {
-        for (const k of Object.keys(cur)) if (cur[k] === pos) delete cur[k];
-      }
-      cur[skaterId] = pos;
-      if (pos === 'jammer') {
-        mode.value = Object.values(cur).includes('pivot') ? 'blocker' : 'pivot';
-      } else if (pos === 'pivot') {
-        mode.value = 'blocker';
-      }
-    }
-    picks.value = { ...picks.value, [team]: cur };
-  };
-
   const byRole = (r) => Object.keys(teamPick).filter((k) => teamPick[k] === r);
   const numOf = (id) => roster.find((r) => r.id === id)?.number ?? '?';
   const jammerId = byRole('jammer')[0] ?? '';
   const pivotId = byRole('pivot')[0] ?? '';
   const blockerIds = byRole('blocker');
-
-  const submit = () => {
-    ctx.send({
-      type: 'set_jam_lineup',
-      team,
-      ...target,
-      lineup: { jammer: jammerId, pivot: pivotId, blockers: blockerIds },
-    });
-    picks.value = { ...picks.value, [team]: {} };
-    mode.value = 'jammer';
-  };
-
-  const recordInjury = (e) => {
-    e.preventDefault();
-    const skaterId = new FormData(e.currentTarget).get('skater_id');
-    if (skaterId) {
-      ctx.send({ type: 'record_skater_injury', team, period: s.period, jam: s.jam, skater_id: skaterId, value: true });
-    }
-    injuryDialog.current?.close();
-  };
+  const count = Object.keys(teamPick).length;
 
   const modeMeta = (pos) => {
     if (pos === 'jammer') return jammerId ? `#${numOf(jammerId)}` : '—';
@@ -104,48 +48,19 @@ export function Plt({ ctx, role }) {
   };
 
   return (
-    <section class="stack plt-console" aria-label="lineup">
-      <div class="row" style={{ justifyContent: 'space-between' }}>
-        <h2>Lineup · P{target.period} J{target.jam}</h2>
-        {canRecordInjury && (
-          <button type="button" class="btn-compact danger" onClick={() => injuryDialog.current?.showModal()}>Injury (Sit 3)</button>
-        )}
-      </div>
-
-      {!lockedTeam && (
-        <div
-          class="plt-team-tabs"
-          role="tablist"
-          aria-label="lineup team"
-          onKeyDown={(e) => {
-            const teamIds = ['home', 'away'];
-            const idx = teamIds.indexOf(team);
-            let nextIdx = -1;
-            if (e.key === 'ArrowRight') nextIdx = (idx + 1) % teamIds.length;
-            else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + teamIds.length) % teamIds.length;
-            else if (e.key === 'Home') nextIdx = 0;
-            else if (e.key === 'End') nextIdx = teamIds.length - 1;
-            if (nextIdx === -1) return;
-            e.preventDefault();
-            switchTeam(teamIds[nextIdx]);
-            e.currentTarget.querySelectorAll('[role="tab"]')[nextIdx]?.focus();
-          }}
-        >
-          {['home', 'away'].map((t) => (
-            <button
-              key={t}
-              type="button"
-              role="tab"
-              aria-selected={team === t}
-              tabIndex={team === t ? 0 : -1}
-              class="plt-team-tab"
-              style={{ '--team': nso.teams[t].color_hex }}
-              onClick={() => switchTeam(t)}
-            >
-              <span>{nso.teams[t].name}</span>
-              <span class="badge">{countOf(t)}/5</span>
-            </button>
-          ))}
+    <div
+      class={dual ? `card plt-team-card ${team} stack` : 'stack'}
+      style={dual ? { '--team': teamInfo?.color_hex } : undefined}
+    >
+      {dual && (
+        <div class="row plt-card-head">
+          <h3>{teamInfo?.name ?? team}</h3>
+          <div class="row">
+            <span class="badge">{count}/5</span>
+            {canRecordInjury && (
+              <button type="button" class="btn-compact danger" onClick={() => onOpenInjury(team)}>Injury (Sit 3)</button>
+            )}
+          </div>
         </div>
       )}
 
@@ -153,16 +68,16 @@ export function Plt({ ctx, role }) {
         <p class="error" role="alert">Forfeit warning: fewer than 6 eligible skaters remaining.</p>
       )}
 
-      <div class="plt-modes" role="radiogroup" aria-label="lineup position">
+      <div class="plt-modes" role="radiogroup" aria-label={`${teamInfo?.name ?? team} lineup position`}>
         {modeChoices.map(([pos, label]) => (
           <button
             key={pos}
             type="button"
             role="radio"
-            aria-checked={mode.value === pos}
+            aria-checked={mode === pos}
             class="plt-mode-btn"
             data-pos={pos}
-            onClick={() => (mode.value = pos)}
+            onClick={() => onSetMode(pos)}
           >
             <strong>{label}</strong>
             <small>{modeMeta(pos)}</small>
@@ -181,7 +96,7 @@ export function Plt({ ctx, role }) {
               data-pos={assigned}
               disabled={ineligible.has(sk.id)}
               aria-pressed={!!assigned}
-              onClick={() => tapSkater(sk.id)}
+              onClick={() => onTapSkater(sk.id)}
             >
               <strong>{sk.number}</strong>{' '}
               <small>{assigned || sk.name}</small>
@@ -190,17 +105,175 @@ export function Plt({ ctx, role }) {
         })}
       </div>
 
-      <button class="primary tap-lg" type="button" disabled={!jammerId} onClick={submit}>
-        Save {!lockedTeam ? `${teamInfo?.name ?? team} ` : ''}lineup ({countOf(team)}/5)
+      <button class="primary tap-lg" type="button" disabled={!jammerId} onClick={() => onSubmit(jammerId, pivotId, blockerIds)}>
+        Save {dual ? `${teamInfo?.name ?? team} ` : ''}lineup ({count}/5)
       </button>
+    </div>
+  );
+}
+
+// Plt records jam lineups (one team on plt1/plt2 or both teams on plt) via a 1-tap position brush that
+// auto-advances Jammer -> Pivot -> Blocker per team, plus jam-stopping Injury (Sit 3).
+export function Plt({ ctx, role }) {
+  const lockedTeam = pinnedTeam[role] ?? null;
+  const activeTeam = useSignal(lockedTeam ?? 'home');
+  const picks = useSignal({ home: {}, away: {} });
+  const modes = useSignal({ home: 'jammer', away: 'jammer' });
+  const injuryTeam = useSignal(lockedTeam ?? 'home');
+  const injuryDialog = useRef(null);
+
+  const s = ctx.store.state.value;
+  const nso = ctx.nso.value;
+  if (!s || !nso) return null;
+
+  const target = lineupTarget(s);
+  const canRecordInjury = s.jam > 0 && s.phase !== 'scheduled' && s.phase !== 'regulation_ended';
+  const countOf = (t) => Object.keys(picks.value[t] ?? {}).length;
+
+  const setTeamMode = (t, pos) => {
+    modes.value = { ...modes.value, [t]: pos };
+  };
+
+  const tapSkater = (t, skaterId) => {
+    const ineligible = new Set(s.teams?.[t]?.ineligible_skater_ids ?? []);
+    if (ineligible.has(skaterId)) return;
+    const cur = { ...(picks.value[t] ?? {}) };
+    const pos = modes.value[t] ?? 'jammer';
+    if (cur[skaterId] === pos) {
+      delete cur[skaterId];
+    } else {
+      if (pos !== 'blocker') {
+        for (const k of Object.keys(cur)) if (cur[k] === pos) delete cur[k];
+      }
+      cur[skaterId] = pos;
+      if (pos === 'jammer') {
+        setTeamMode(t, Object.values(cur).includes('pivot') ? 'blocker' : 'pivot');
+      } else if (pos === 'pivot') {
+        setTeamMode(t, 'blocker');
+      }
+    }
+    picks.value = { ...picks.value, [t]: cur };
+  };
+
+  const submitTeam = (t, jammerId, pivotId, blockerIds) => {
+    ctx.send({
+      type: 'set_jam_lineup',
+      team: t,
+      ...target,
+      lineup: { jammer: jammerId, pivot: pivotId, blockers: blockerIds },
+    });
+    picks.value = { ...picks.value, [t]: {} };
+    setTeamMode(t, 'jammer');
+  };
+
+  const openInjury = (t) => {
+    injuryTeam.value = t;
+    injuryDialog.current?.showModal();
+  };
+
+  const recordInjury = (e) => {
+    e.preventDefault();
+    const skaterId = new FormData(e.currentTarget).get('skater_id');
+    if (skaterId) {
+      ctx.send({ type: 'record_skater_injury', team: injuryTeam.value, period: s.period, jam: s.jam, skater_id: skaterId, value: true });
+    }
+    injuryDialog.current?.close();
+  };
+
+  const injuryRoster = nso.teams[injuryTeam.value]?.roster ?? [];
+
+  return (
+    <section class="stack plt-console" aria-label="lineup">
+      <div class="row" style={{ justifyContent: 'space-between' }}>
+        <h2>Lineup · P{target.period} J{target.jam}</h2>
+        {lockedTeam && canRecordInjury && (
+          <button type="button" class="btn-compact danger" onClick={() => openInjury(lockedTeam)}>Injury (Sit 3)</button>
+        )}
+      </div>
+
+      {lockedTeam ? (
+        <TeamLineupPanel
+          ctx={ctx}
+          s={s}
+          nso={nso}
+          team={lockedTeam}
+          teamPick={picks.value[lockedTeam] ?? {}}
+          mode={modes.value[lockedTeam] ?? 'jammer'}
+          onSetMode={(pos) => setTeamMode(lockedTeam, pos)}
+          onTapSkater={(id) => tapSkater(lockedTeam, id)}
+          onSubmit={(j, p, b) => submitTeam(lockedTeam, j, p, b)}
+          onOpenInjury={openInjury}
+          canRecordInjury={canRecordInjury}
+          dual={false}
+        />
+      ) : (
+        <div class="dual-plt stack" data-active-team={activeTeam.value}>
+          <div
+            class="plt-team-tabs"
+            role="tablist"
+            aria-label="lineup team"
+            onKeyDown={(e) => {
+              const teamIds = ['home', 'away'];
+              const idx = teamIds.indexOf(activeTeam.value);
+              let nextIdx = -1;
+              if (e.key === 'ArrowRight') nextIdx = (idx + 1) % teamIds.length;
+              else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + teamIds.length) % teamIds.length;
+              else if (e.key === 'Home') nextIdx = 0;
+              else if (e.key === 'End') nextIdx = teamIds.length - 1;
+              if (nextIdx === -1) return;
+              e.preventDefault();
+              activeTeam.value = teamIds[nextIdx];
+              e.currentTarget.querySelectorAll('[role="tab"]')[nextIdx]?.focus();
+            }}
+          >
+            {['home', 'away'].map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="tab"
+                aria-selected={activeTeam.value === t}
+                tabIndex={activeTeam.value === t ? 0 : -1}
+                class="plt-team-tab"
+                style={{ '--team': nso.teams[t].color_hex }}
+                onClick={() => (activeTeam.value = t)}
+              >
+                <span>{nso.teams[t].name}</span>
+                <span class="badge">{countOf(t)}/5</span>
+              </button>
+            ))}
+          </div>
+
+          <div class="dual-plt-panels">
+            {['home', 'away'].map((t) => (
+              <TeamLineupPanel
+                key={t}
+                ctx={ctx}
+                s={s}
+                nso={nso}
+                team={t}
+                teamPick={picks.value[t] ?? {}}
+                mode={modes.value[t] ?? 'jammer'}
+                onSetMode={(pos) => setTeamMode(t, pos)}
+                onTapSkater={(id) => tapSkater(t, id)}
+                onSubmit={(j, p, b) => submitTeam(t, j, p, b)}
+                onOpenInjury={openInjury}
+                canRecordInjury={canRecordInjury}
+                dual
+              />
+            ))}
+          </div>
+        </div>
+      )}
 
       <dialog ref={injuryDialog} aria-label="record skater injury" closedby="any" onClick={onDialogLightDismiss}>
         <form class="stack" onSubmit={recordInjury}>
           <h2>Record Injury (3-Jam Sit-Out)</h2>
-          <p class="muted">Marks the skater ineligible for the next 3 jams (and stops the jam if currently running).</p>
+          <p class="muted">
+            Marks the {nso.teams[injuryTeam.value]?.name ?? injuryTeam.value} skater ineligible for the next 3 jams (and stops the jam if currently running).
+          </p>
           <label class="stack">Injured skater
             <select name="skater_id">
-              {roster.map((sk) => (
+              {injuryRoster.map((sk) => (
                 <option key={sk.id} value={sk.id}>#{sk.number} {sk.name}</option>
               ))}
             </select>

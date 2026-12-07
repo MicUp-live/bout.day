@@ -27,21 +27,47 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
   const plt2 = await claim(VIEWPORTS.phone, 'plt2', 'Jordan');
 
   // 1. Solo Both-Teams Lineup Tracker (plt) with 1-tap Position Brush (auto-advances Jammer -> Pivot -> Blocker per team)
-  const tapSkater = (page, num) =>
-    page.locator('.plt-skater-btn').filter({ has: page.locator('strong', { hasText: new RegExp(`^${num}$`) }) }).click();
+  const tapSkater = (root, num) =>
+    root.locator('.plt-skater-btn').filter({ hasText: new RegExp(`^${num}\\b`) }).click();
   // Starts in Jammer mode -> tap #3 (auto-advances to Pivot) -> tap #21 (auto-advances to Blocker) -> tap #7 & #12
-  await expect(plt.page.getByRole('radio', { name: /Jammer/ })).toHaveAttribute('aria-checked', 'true');
-  await tapSkater(plt.page, '3');
-  await expect(plt.page.getByRole('radio', { name: /Pivot/ })).toHaveAttribute('aria-checked', 'true');
-  await tapSkater(plt.page, '21');
-  await expect(plt.page.getByRole('radio', { name: /Blocker/ })).toHaveAttribute('aria-checked', 'true');
-  await tapSkater(plt.page, '7');
-  await tapSkater(plt.page, '12');
+  const pltHome = plt.page.locator('.plt-team-card.home');
+  await expect(pltHome.getByRole('radio', { name: /Jammer/ })).toHaveAttribute('aria-checked', 'true');
+  await tapSkater(pltHome, '3');
+  await expect(pltHome.getByRole('radio', { name: /Pivot/ })).toHaveAttribute('aria-checked', 'true');
+  await tapSkater(pltHome, '21');
+  await expect(pltHome.getByRole('radio', { name: /Blocker/ })).toHaveAttribute('aria-checked', 'true');
+  await tapSkater(pltHome, '7');
+  await tapSkater(pltHome, '12');
   await wt.step(
-    'Lineup Tracker 1-tap Position Brush (Jammer → Pivot → Blocker auto-advance)',
+    'Lineup Tracker 1-tap Position Brush (phone tabs & dedicated team view)',
     { 'plt-both-phone': plt.page, 'plt1-home-phone': plt1.page },
     {
-      summary: 'Lineup Trackers run solo (both teams, compact clock-only header) or split (Home/Away) with a 1-tap Position Brush that auto-advances Jammer → Pivot → Blocker per team so a full 5-skater lineup takes 5 single taps.',
+      summary: 'Lineup Trackers run solo (both teams, compact clock-only header) or split (Home/Away) with a 1-tap Position Brush that auto-advances Jammer → Pivot → Blocker per team.',
+      roles: ['lineup-tracker'],
+    },
+  );
+  // Resize solo plt to tall portrait (stacked) and tablet (side-by-side) to showcase both dedicated-team layouts
+  const pltAway = plt.page.locator('.plt-team-card.away');
+  await plt.page.setViewportSize(VIEWPORTS.tallPortrait);
+  await expect(pltHome).toBeVisible();
+  await expect(pltAway).toBeVisible();
+  await tapSkater(pltAway, '3');
+  await wt.step(
+    'Lineup Tracker (Both Teams) on tall portrait: dedicated stacked team panels',
+    { 'plt-both-tall-portrait': plt.page },
+    {
+      summary: 'On tall portrait displays (height >= 960px), Both-Teams Lineup Tracker stacks dedicated Home and Away panels vertically without tabs.',
+      roles: ['lineup-tracker'],
+    },
+  );
+  await plt.page.setViewportSize(VIEWPORTS.tablet);
+  await expect(pltHome).toBeVisible();
+  await expect(pltAway).toBeVisible();
+  await wt.step(
+    'Lineup Tracker (Both Teams) on tablet: dedicated side-by-side team panels',
+    { 'plt-both-tablet': plt.page },
+    {
+      summary: 'When screen width allows (>= 640px), Both-Teams Lineup Tracker expands into side-by-side Home and Away panels with independent per-team brushes.',
       roles: ['lineup-tracker'],
     },
   );
@@ -59,17 +85,28 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
   await sbo.page.getByRole('button', { name: 'Start jam' }).click();
   await expect(arena.getByText(/Period 1 · Jam 1 · Jam/)).toBeVisible();
 
-  // 2. 3-tab Penalty Tracker (By Team -> Number -> 16-code grid, plus By Number and By Penalty tabs)
+  // 2. 3-tab Penalty Tracker (By Team shows side-by-side cards on tablet and stacked cards on phone)
   await wt.step(
-    'Penalty Tracker (Both Teams): By Team tab',
+    'Penalty Tracker (Both Teams): By Team side-by-side panels on tablet',
     { 'pt-by-team': pt.page },
     {
-      summary: 'Zero-scroll 3-tab layout matches whichever order a referee calls a penalty: By Team (Team → # → Code), By Number, or By Penalty.',
+      summary: 'On tablets and laptops, By Team opens straight into side-by-side Home and Away rosters (2 taps per penalty). By Number and By Penalty remain one tap away.',
       roles: ['penalty-tracker'],
     },
   );
-  await pt.page.getByRole('button', { name: /Track Titans/ }).click();
-  await pt.page.getByRole('button', { name: /^7/ }).click();
+  await pt.page.setViewportSize(VIEWPORTS.phone);
+  await expect(pt.page.locator('.pt-team-card.home')).toBeVisible();
+  await expect(pt.page.locator('.pt-team-card.away')).toBeVisible();
+  await wt.step(
+    'Penalty Tracker (Both Teams) on phone: dedicated stacked team panels',
+    { 'pt-by-team-phone': pt.page },
+    {
+      summary: 'On narrow phones, By Team stacks dedicated Home and Away roster cards vertically so officials still log penalties in 2 taps without an extra team-selection step.',
+      roles: ['penalty-tracker'],
+    },
+  );
+  await pt.page.setViewportSize(VIEWPORTS.tablet);
+  await pt.page.locator('.pt-team-card.away').getByRole('button', { name: /^7/ }).click();
   await wt.step(
     'Penalty Tracker: 16-code WFTDA penalty grid after selecting #7',
     { 'pt-codes': pt.page },

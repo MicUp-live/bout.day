@@ -34,8 +34,7 @@ test('all venue/broadcast displays, intermission sponsors, offline outbox flush,
   await sk1.page.getByRole('button', { name: '4', exact: true }).click();
   for (const page of Object.values(fans)) await expect(page.getByTestId('score-home')).toHaveText('4');
 
-  await pt.page.getByRole('button', { name: /Track Titans/ }).click();
-  await pt.page.getByRole('button', { name: /^7/ }).click();
+  await pt.page.locator('.pt-team-card.away').getByRole('button', { name: /^7/ }).click();
   await pt.page.getByRole('button', { name: /^B Back block$/ }).click();
   await pbt.page.getByRole('radio', { name: 'Track Titans' }).click();
   await pbt.page.locator('.nso-grid.skaters').getByRole('button', { name: /^7/ }).click();
