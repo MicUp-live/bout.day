@@ -409,6 +409,8 @@ export function CoachView({ code, role }) {
   const lastPlanSig = useRef('');
   const boutIdRef = useRef('');
   const tokenRef = useRef('');
+  const pendingPlanRef = useRef(null);
+  const flushingPlanRef = useRef(false);
 
   const applyServerPlan = (data) => {
     const p = data.next_jam_plan;
@@ -555,32 +557,47 @@ export function CoachView({ code, role }) {
     sortAnnouncement.value = labels[mode];
   };
 
-  const savePlan = async (nextJammer, nextPivot, nextBlockers) => {
-    const cleanBlockers = nextBlockers.filter(Boolean).slice(0, 3);
-    planJammer.value = nextJammer;
-    planPivot.value = nextPivot;
-    planBlockers.value = cleanBlockers;
-    planError.value = '';
+  const flushPlanQueue = async () => {
+    if (flushingPlanRef.current) return;
+    flushingPlanRef.current = true;
     savingPlan.value = true;
     try {
-      const saved = await put(
-        `/api/bouts/${data.bout_id}/coach-plan`,
-        { jammer_id: nextJammer, pivot_id: nextPivot, blocker_ids: cleanBlockers },
-        { token: tokenRef.current },
-      );
-      lastPlanSig.current = `${saved.target_period}:${saved.target_jam}:${saved.updated_at_ms}:${saved.jammer_id}:${saved.pivot_id}:${(saved.blocker_ids ?? []).join(',')}`;
-      snap.value = { ...snap.value, next_jam_plan: saved };
+      while (pendingPlanRef.current) {
+        const next = pendingPlanRef.current;
+        pendingPlanRef.current = null;
+        const saved = await put(
+          `/api/bouts/${boutIdRef.current}/coach-plan`,
+          { jammer_id: next.jammer, pivot_id: next.pivot, blocker_ids: next.blockers },
+          { token: tokenRef.current },
+        );
+        lastPlanSig.current = `${saved.target_period}:${saved.target_jam}:${saved.updated_at_ms}:${saved.jammer_id}:${saved.pivot_id}:${(saved.blocker_ids ?? []).join(',')}`;
+        if (!pendingPlanRef.current) {
+          snap.value = { ...snap.value, next_jam_plan: saved };
+        }
+      }
     } catch (err) {
+      pendingPlanRef.current = null;
       if (err.code === 'LEASE_STALE' || err.status === 401) {
-        roleToken.clear(data.bout_id, role);
+        roleToken.clear(boutIdRef.current, role);
         status.value = 'revoked';
         notice.value = 'Your bench coach access was revoked by the Head NSO.';
       } else {
         planError.value = err.message;
       }
     } finally {
+      flushingPlanRef.current = false;
       savingPlan.value = false;
     }
+  };
+
+  const savePlan = (nextJammer, nextPivot, nextBlockers) => {
+    const cleanBlockers = nextBlockers.filter(Boolean).slice(0, 3);
+    planJammer.value = nextJammer;
+    planPivot.value = nextPivot;
+    planBlockers.value = cleanBlockers;
+    planError.value = '';
+    pendingPlanRef.current = { jammer: nextJammer, pivot: nextPivot, blockers: cleanBlockers };
+    return flushPlanQueue();
   };
 
   const assignedPosOf = (id) => {

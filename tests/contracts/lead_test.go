@@ -224,7 +224,6 @@ func TestSetCalloffRejectsExpiredJamAndClosedRegulation(t *testing.T) {
 	jam2 := engine.JamID{Period: 2, Number: 1}
 	must(t, game.SetLead(jam2, engine.Home, true))
 	must(t, game.EndJam(220_000))
-	if err := game.SetCalloff(221_000, jam2, engine.Home, true); !errors.Is(err, engine.ErrScoreCorrectionClosed) {
-		t.Fatalf("scoring mutators should be closed in PhaseRegulationEnded, got %v", err)
-	}
+	// Final-jam reconciliation stays open in PhaseRegulationEnded until the HNSO finalizes the bout.
+	must(t, game.SetCalloff(221_000, jam2, engine.Home, true))
 }

@@ -175,10 +175,10 @@ func TestScoringEditsAreClosedAfterRegulationAndCorrectTripScoreAdvancesLastComm
 		t.Fatalf("stale EndJam after CorrectTripScore should fail, got %v", err)
 	}
 	must(t, game.EndJam(170_000))
-	if err := game.SetTripScore(lastJam, engine.Home, 2, engine.TripScore{BeforeStarPass: 1}); !errors.Is(err, engine.ErrScoreCorrectionClosed) {
-		t.Fatalf("SetTripScore in PhaseRegulationEnded should fail, got %v", err)
-	}
-	if err := game.CorrectTripScore(171_000, lastJam, engine.Home, 2, engine.TripScore{BeforeStarPass: 1}); !errors.Is(err, engine.ErrScoreCorrectionClosed) {
-		t.Fatalf("CorrectTripScore in PhaseRegulationEnded should fail, got %v", err)
+	// Final-jam score reconciliation stays open after the final whistle until HNSO finalizes the bout.
+	must(t, game.SetTripScore(lastJam, engine.Home, 2, engine.TripScore{BeforeStarPass: 4}))
+	must(t, game.CorrectTripScore(171_000, lastJam, engine.Home, 2, engine.TripScore{BeforeStarPass: 3}))
+	if got := game.Score().Home; got != 3 {
+		t.Fatalf("final-jam reconciliation in PhaseRegulationEnded should update score, got %d", got)
 	}
 }

@@ -36,7 +36,7 @@ export function Sbo({ ctx, readOnly = false }) {
   useEffect(() => {
     if (readOnly) return;
     const onKey = (e) => {
-      if (e.target.closest('input, select, textarea, dialog') || e.repeat) return;
+      if (e.target.closest('input, select, textarea, dialog, button, a, [role="button"], [role="switch"]') || e.repeat) return;
       const phase = ctx.store.state.value?.phase;
       if (e.code === 'Space') {
         e.preventDefault();

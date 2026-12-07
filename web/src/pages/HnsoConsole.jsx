@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { useSignal, useSignalEffect } from '@preact/signals';
-import { get, post } from '../state/api.js';
+import { get, post, randomId } from '../state/api.js';
 import { navigate } from '../main.jsx';
 import { panels, StationFrame, useStation } from './nso/Station.jsx';
 import { penaltyCodes } from './nso/Pt.jsx';
@@ -770,7 +770,7 @@ function CrewHub({ ctx, boutId, code, search }) {
                   const [number, ...rest] = line.split(/\s+/);
                   const prev = byNum.get(number);
                   return {
-                    id: prev?.id ?? `sk_${crypto.randomUUID().slice(0, 8)}`,
+                    id: prev?.id ?? `sk_${randomId().slice(0, 8)}`,
                     number,
                     name: rest.join(' ') || number,
                     captain: !!prev?.captain,

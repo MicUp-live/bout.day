@@ -310,8 +310,8 @@ func (g *Game) setTripScore(score *TeamJamScore, team TeamSide, trip int, points
 }
 
 func (g *Game) scoringClosed() bool {
-	return g.state.Phase == PhaseRegulationEnded ||
-		(g.state.Phase == PhaseOfficialTimeout && g.state.Period == g.rules.Periods && g.periodStatus != periodOpen) ||
+	// Score reconciliation stays open in PhaseRegulationEnded until the HNSO finalizes the bout so last-whistle points are never lost.
+	return (g.state.Phase == PhaseOfficialTimeout && g.state.Period == g.rules.Periods && g.periodStatus != periodOpen) ||
 		(g.state.Phase == PhaseBetweenPeriods && g.lineupElapsedMs > 0)
 }
 

@@ -148,3 +148,19 @@ func TestStartOvertimeRequiresTiedScoreAndNoPendingContinuation(t *testing.T) {
 	must(t, cont.EndOfficialTimeout(130_000))
 	refuses(t, cont, engine.ErrInvalidTransition, func() error { return cont.StartOvertime(131_000) })
 }
+
+func TestStartOvertimeAllowedWhenTiedFinalPeriodEndedEarly(t *testing.T) {
+	game := newGame(t, shortPeriodRules())
+	must(t, game.StartJam(1_000))
+	must(t, game.EndJam(70_000))
+	must(t, game.StartJam(100_000))
+	// End Jam 2 after 41s of a 60s period so 19s remain (<30s lineup -> officials may end the period after an OTO).
+	must(t, game.EndJam(141_000))
+	must(t, game.StartOfficialTimeout(141_000))
+	must(t, game.EndOfficialTimeout(142_000))
+	must(t, game.EndPeriod(143_000))
+	must(t, game.StartOvertime(144_000))
+	if state := game.State(); !state.InOvertime || state.PeriodClock.ComputeDisplayMs(144_000) != 19_000 {
+		t.Fatalf("expected overtime to start and preserve 19s stopped period clock, got %+v", state)
+	}
+}

@@ -4,9 +4,11 @@ func (g *Game) StartOvertime(serverNowMs int64) error {
 	if serverNowMs < g.lastCommandMs {
 		return ErrStaleTransition
 	}
-	// WFTDA 1.5.1: overtime applies only when regulation ends tied without a pending injury continuation.
+	// WFTDA 1.5.1: overtime applies when regulation ends tied without a pending injury continuation;
+	// if officials already ended the final period early (PhaseRegulationEnded), do not require 0:00 on the stopped clock.
 	if g.state.Period != g.rules.Periods || g.state.InOvertime || g.state.InjuryContinuationUpcoming ||
-		g.state.PeriodClock.ComputeDisplayMs(serverNowMs) != 0 || g.teamPoints[0] != g.teamPoints[1] {
+		(g.state.Phase != PhaseRegulationEnded && g.state.PeriodClock.ComputeDisplayMs(serverNowMs) != 0) ||
+		g.teamPoints[0] != g.teamPoints[1] {
 		return ErrInvalidTransition
 	}
 	snapshot := g.captureUndo(TransitionStartOvertime)

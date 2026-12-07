@@ -7,8 +7,8 @@ import { usePenaltyCountSync } from './usePenaltyCountSync.js';
 export const penaltyCodes = [
   ['B', 'Back block'], ['A', 'High block'], ['L', 'Low block'], ['E', 'Leg block'],
   ['F', 'Forearm'], ['H', 'Head block'], ['X', 'Cut'], ['D', 'Direction'],
-  ['M', 'Multiplayer'], ['U', 'Out of play'], ['4.1.5', 'Illegal proc.'], ['P', 'Illegal pos.'],
-  ['C', 'Illegal contact'], ['N', 'Insubord.'], ['I', 'Interference'], ['G', 'Gross misc.'],
+  ['M', 'Multiplayer'], ['U', 'Out of play'], ['I', 'Illegal proc.'], ['P', 'Illegal pos.'],
+  ['C', 'Illegal contact'], ['N', 'Interference'], ['G', 'Gross misc.'],
 ];
 
 const EDIT_WINDOW_MS = 20_000;

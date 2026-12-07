@@ -1,5 +1,5 @@
 import { signal } from '@preact/signals';
-import { api, ApiError } from './api.js';
+import { api, ApiError, randomId } from './api.js';
 
 // The outbox keeps NSO taps through Wi-Fi blips: commands persist in IndexedDB (keyed by bout_id so tabs on different
 // bouts never share a queue) and flush single-flight in FIFO order, each with the Idempotency-Key it was created with
@@ -47,7 +47,9 @@ const clear = (boutId) =>
     };
   });
 
-export function createOutbox(boutId, { token, onResult, onDrop, onDemote, onResync, onCountChange }) {
+export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDemote, onResync, onCountChange }) {
+  // Partition the IDB index by boutId + role so two stations on one shared laptop never flush or drop each other's taps.
+  const queueKey = role ? `${boutId}:${role}` : boutId;
   let flushing = false;
   let disposed = false;
   let retryTimer;
@@ -58,14 +60,14 @@ export function createOutbox(boutId, { token, onResult, onDrop, onDemote, onResy
     onCountChange?.(n);
   };
 
-  void pending(boutId)
+  void pending(queueKey)
     .then((items) => {
       if (!disposed) setCount(items.length);
     })
     .catch(() => {});
 
   async function enqueue(cmd) {
-    await tx('readwrite', (s) => s.add({ boutId, cmd, key: crypto.randomUUID(), queuedAt: Date.now() }));
+    await tx('readwrite', (s) => s.add({ boutId: queueKey, cmd, key: randomId(), queuedAt: Date.now() }));
     setCount(count.value + 1);
     return flush();
   }
@@ -77,14 +79,14 @@ export function createOutbox(boutId, { token, onResult, onDrop, onDemote, onResy
     try {
       for (;;) {
         if (disposed) break;
-        const [next] = await pending(boutId);
+        const [next] = await pending(queueKey);
         if (!next) break;
         try {
           const { data } = await api(`/api/bouts/${boutId}/commands`, {
             method: 'POST', body: next.cmd, token: token(), headers: { 'Idempotency-Key': next.key },
           });
           await remove(next.seq);
-          const rest = await pending(boutId);
+          const rest = await pending(queueKey);
           setCount(rest.length);
           onResult?.(data, rest.length > 0);
         } catch (err) {
@@ -94,7 +96,7 @@ export function createOutbox(boutId, { token, onResult, onDrop, onDemote, onResy
             break;
           }
           if (err.code === 'LEASE_STALE' || err.code === 'BOUT_FINAL' || err.status === 401) {
-            await clear(boutId);
+            await clear(queueKey);
             setCount(0);
             onDemote?.(err);
             break;
@@ -107,7 +109,7 @@ export function createOutbox(boutId, { token, onResult, onDrop, onDemote, onResy
     } finally {
       flushing = false;
       try {
-        const rest = await pending(boutId);
+        const rest = await pending(queueKey);
         if (!disposed) setCount(rest.length);
       } catch {
         // Ignore IDB errors during teardown.

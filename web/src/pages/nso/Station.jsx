@@ -78,6 +78,7 @@ export function useStation(code, role, tokenOverride) {
       if (cancelled) return;
       status.value = 'ready';
       outbox = createOutbox(pub.bout_id, {
+        role,
         token: () => token,
         onCountChange: (n) => (pending.value = n),
         onResult: (res, hasMore) => {

@@ -297,11 +297,21 @@ func (o *LocalObjects) put(key string, body []byte) error {
 	if !validObjectKey(key) {
 		return fmt.Errorf("refusing object key %q", key)
 	}
-	full := filepath.Join(o.dir, filepath.FromSlash(key))
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+	if err := os.MkdirAll(o.dir, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(full, body, 0o644)
+	root, err := os.OpenRoot(o.dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	rel := filepath.FromSlash(key)
+	if dir := filepath.Dir(rel); dir != "." {
+		if err := root.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return root.WriteFile(rel, body, 0o644)
 }
 
 // ServeHTTP accepts the same multipart form a browser posts to S3 after verifying an owner session cookie.
