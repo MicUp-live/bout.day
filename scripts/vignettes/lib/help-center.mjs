@@ -32,6 +32,7 @@ export const ROLE_GUIDES = [
     title: 'Head NSO (HNSO)',
     shortTitle: 'Head NSO',
     codes: ['hnso'],
+    deviceRec: 'Laptop (Master Control, multi-monitor desk, roster edits & StatsBook export) or Tablet (roaming Crew Hub & QR onboarding). Phone works great for quick approvals and peeks.',
     summary: 'Pre-bout setup, QR crew onboarding, safe read-only peek & takeover, laptop Master Control for understaffed bouts, live edits, and StatsBook export.',
     intro: [
       'Only the Head NSO signs in—volunteers join via QR code or 6-digit PIN with zero account creation.',
@@ -45,6 +46,7 @@ export const ROLE_GUIDES = [
     title: 'Scoreboard Operator & Jam Timer (SBO / eJT)',
     shortTitle: 'SBO & Jam Timer',
     codes: ['sbo', 'jt'],
+    deviceRec: 'Laptop or Tablet for SBO (laptop unlocks Space / T / Z / ↑↓ keyboard shortcuts; tablet gives large touch buttons). Phone for infield Jam Timer (jt / eJT) for one-handed grip and vibration cues.',
     summary: 'Master Clock control, keyboard shortcuts, Undo recovery, timeouts & official reviews, Overtime, active eJT infield control, and clock failover.',
     intro: [
       'SBO holds the single Master Clock lease (Space for Start/End Jam, T for Timeout, Z for Undo); Start Jam is automatically guarded during active timeouts.',
@@ -58,6 +60,7 @@ export const ROLE_GUIDES = [
     title: 'Scorekeeper (SK / SK1 / SK2)',
     shortTitle: 'Scorekeeper',
     codes: ['sk', 'sk1', 'sk2'],
+    deviceRec: 'Phone for split single-team scoring (sk1 / sk2) so one hand stays free; Tablet or Laptop for solo Both-Teams scoring (sk) to keep both decks side-by-side without switching tabs.',
     summary: 'Solo both-teams or split Home/Away scoring decks, Lead/Lost/Call-Off toggles, Star Pass & Clear Star Pass, and offline outbox resilience.',
     intro: [
       'Staff two dedicated scorekeepers (sk1 Home, sk2 Away) or one solo operator (sk Both Teams) on tablet or phone.',
@@ -71,6 +74,7 @@ export const ROLE_GUIDES = [
     title: 'Penalty Tracker (PT / PT1 / PT2)',
     shortTitle: 'Penalty Tracker',
     codes: ['pt', 'pt1', 'pt2'],
+    deviceRec: 'Tablet for Both-Teams tracking (pt) so both team rosters and the Needs code (?) resolver stay visible without scrolling; Phone or Tablet for single-team (pt1 / pt2).',
     summary: 'Zero-scroll 3-tab penalty entry matching referee call order, 20-second quick Undo, and automatic 7-penalty foul-out tracking.',
     intro: [
       'Switch between By Team (Team → # → Code), By Number (# → Team → Code), and By Penalty (Code → # → Team) depending on how refs call penalties.',
@@ -84,6 +88,7 @@ export const ROLE_GUIDES = [
     title: 'Lineup Tracker (PLT / PLT1 / PLT2)',
     shortTitle: 'Lineup Tracker',
     codes: ['plt', 'plt1', 'plt2'],
+    deviceRec: 'Phone for infield single-team tracking (plt1 / plt2) — lightweight and thumb-friendly at the pivot line; Tablet for solo Both-Teams tracking (plt) to see both rosters at once.',
     summary: 'Solo or split lineup declarations with a 1-tap Position Brush (Jammer → Pivot → Blocker auto-advance per team), Injury (Sit 3) lockouts, and foul-out/expulsion guards.',
     intro: [
       'Assign a full 5-skater lineup in 5 single taps: the brush auto-advances Jammer → Pivot → Blocker per team (tap Blocker directly if skating no Pivot).',
@@ -97,6 +102,7 @@ export const ROLE_GUIDES = [
     title: 'Penalty Box Timer (PBT)',
     shortTitle: 'Penalty Box Timer',
     codes: ['pbt'],
+    deviceRec: 'Tablet or Laptop so Home and Away boxes, live 30-second countdowns, and the read-only PT Called Penalties feed stay side-by-side. Phone works too (stacks teams vertically).',
     summary: 'Side-by-side Home/Away 30-second countdowns, +1/-1 penalties, Stand/Release cues, 3rd-blocker Queue, Pause/Resume, Jammer Swap, and Box Substitution.',
     intro: [
       'Seat skaters directly inside each team’s box card in one tap with live 30-second timers and high-contrast STAND / DONE cues.',
@@ -110,6 +116,7 @@ export const ROLE_GUIDES = [
     title: 'Venue Displays & Broadcast (Arena / Projector / LED / OBS / Fans)',
     shortTitle: 'Displays & Broadcast',
     codes: ['arena', 'projector', 'led', 'overlay'],
+    deviceRec: 'Laptop or Mini-PC over HDMI for Arena TV (1080p/4K), Gym Projector (1280×720+), or LED wall (640×360); OBS Browser Source on your streaming PC for overlays; Phone for fans.',
     summary: 'Every spectator, venue, and stream output from one /b/:code route: Arena TV, high-contrast Projector, Low-res LED, OBS overlays, and Fan Phone.',
     intro: [
       'Launch Arena TV (?mode=arena), bright-room Projector (?mode=projector), Low-res LED (?mode=led), or transparent OBS Browser Sources directly from the HNSO Hub.',
@@ -160,6 +167,17 @@ export const REFERENCE_GUIDES = [
       <ul class="guide-list">
         <li><strong>Penalty Box Timer (<code>pbt</code>):</strong> Side-by-side Home/Away boxes with live 30-second countdowns, audio Stand/Done cues, +1/−1 penalties, <strong>Pause/Resume</strong>, <strong>3rd-Blocker In Queue (<code>Queued</code>)</strong>, automatic <strong>Jammer Swap</strong> shortening/release, between-jams <strong>Box Substitution (<code>Sub</code>)</strong>, and one-tap Release.</li>
         <li><strong>Head NSO (<code>hnso</code>):</strong> Zero-scroll Mission Control Hub with <strong>Show QR</strong> onboarding, <strong>Read-only peek</strong> + explicit <strong>Take control</strong> lockout switch, <strong>All Penalties</strong> inline audit/editor, <strong>Edit rosters</strong> (pre-bout or live), and <strong>Remove skater</strong> (expulsion, safety/medical, or foul-out).</li>
+      </ul>
+      <h3>Recommended Devices by Role</h3>
+      <p>Every station is responsive and works on phones, tablets, and laptops—use this quick guide when assigning crew hardware:</p>
+      <ul class="guide-list">
+        <li><strong>Head NSO (<code>hnso</code>):</strong> <strong>Laptop</strong> (for Master Control, multi-monitor desk &amp; StatsBook export) or <strong>Tablet</strong> (roaming Crew Hub &amp; QR onboarding).</li>
+        <li><strong>Scoreboard Operator (<code>sbo</code>):</strong> <strong>Laptop</strong> (keyboard shortcuts) or <strong>Tablet</strong> (large touch targets).</li>
+        <li><strong>Jam Timer (<code>jt</code> / eJT):</strong> <strong>Phone</strong> (one-handed infield grip with vibration/audio cues).</li>
+        <li><strong>Scorekeeper (<code>sk</code> / <code>sk1</code> / <code>sk2</code>):</strong> <strong>Phone</strong> for single-team (<code>sk1</code>/<code>sk2</code>); <strong>Tablet or Laptop</strong> for solo Both-Teams (<code>sk</code>).</li>
+        <li><strong>Penalty Tracker (<code>pt</code> / <code>pt1</code> / <code>pt2</code>):</strong> <strong>Tablet</strong> for Both-Teams (<code>pt</code>); <strong>Phone or Tablet</strong> for single-team (<code>pt1</code>/<code>pt2</code>).</li>
+        <li><strong>Lineup Tracker (<code>plt</code> / <code>plt1</code> / <code>plt2</code>):</strong> <strong>Phone</strong> for infield single-team (<code>plt1</code>/<code>plt2</code>); <strong>Tablet</strong> for solo Both-Teams (<code>plt</code>).</li>
+        <li><strong>Penalty Box Timer (<code>pbt</code>):</strong> <strong>Tablet or Laptop</strong> (side-by-side boxes + read-only PT penalty feed).</li>
       </ul>
     `,
   },
@@ -281,8 +299,14 @@ code { font-family: var(--mono); font-size: 0.88em; background: var(--surface-2)
 .hub-card-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; font-size: 0.76rem; color: var(--muted); }
 .hub-card h3 { margin: 0; font-family: var(--font-display); font-size: 1.3rem; text-transform: uppercase; letter-spacing: 0.03em; }
 .hub-card p { margin: 0; font-size: 0.88rem; color: var(--muted); }
-.role-intro { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.15rem 1.4rem; display: grid; gap: 0.55rem; }
+.role-intro { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.15rem 1.4rem; display: grid; gap: 0.65rem; }
 .role-intro h2 { margin: 0; font-family: var(--font-display); font-size: 1.25rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent); }
+.device-rec {
+  margin: 0; padding: 0.65rem 0.85rem; border-radius: 8px;
+  background: rgba(34, 211, 238, 0.08); border: 1px solid rgba(34, 211, 238, 0.28);
+  font-size: 0.92rem; color: var(--text);
+}
+.device-rec strong { color: var(--accent); }
 .step-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.25rem; display: grid; gap: 0.85rem; scroll-margin-top: 1.5rem; }
 .step-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.6rem; }
 .step-card h2 { margin: 0; font-family: var(--font-display); font-size: 1.55rem; text-transform: uppercase; letter-spacing: 0.03em; }
@@ -295,7 +319,31 @@ code { font-family: var(--mono); font-size: 0.88em; background: var(--surface-2)
 .source-link { font-size: 0.8rem; color: var(--muted); text-decoration: none; }
 .source-link:hover { color: var(--accent); text-decoration: underline; }
 .step-summary { margin: 0; color: #cbd5e1; font-size: 0.96rem; }
-.shots { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; }
+.shots { display: grid; gap: 0.9rem; }
+.shot-group {
+  background: rgba(11, 14, 21, 0.55); border: 1px solid var(--line); border-radius: 10px;
+  padding: 0.7rem; display: grid; gap: 0.65rem;
+}
+.shot-group-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.45rem; }
+.shot-group-grid { display: flex; flex-wrap: wrap; gap: 0.85rem; align-items: flex-start; }
+.viewport-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 0.55rem 0.85rem;
+}
+.viewport-bar-label { font-size: 0.82rem; font-weight: 600; color: var(--muted); margin-inline-end: 0.2rem; }
+.viewport-btn {
+  background: var(--surface-2); color: var(--text); border: 1px solid var(--line);
+  border-radius: 999px; padding: 0.3rem 0.75rem; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+}
+.viewport-btn:hover { border-color: var(--accent); }
+.viewport-btn[aria-pressed="true"] { background: rgba(34, 211, 238, 0.16); border-color: var(--accent); color: var(--accent); }
+main[data-viewport-filter="desktop"] figure[data-variant="tablet"],
+main[data-viewport-filter="desktop"] figure[data-variant="phone"],
+main[data-viewport-filter="tablet"] figure[data-variant="desktop"],
+main[data-viewport-filter="tablet"] figure[data-variant="phone"],
+main[data-viewport-filter="phone"] figure[data-variant="desktop"],
+main[data-viewport-filter="phone"] figure[data-variant="tablet"] { display: none; }
 figure {
   margin: 0; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px;
   padding: 0.55rem; display: grid; gap: 0.45rem; max-inline-size: 100%;
@@ -403,10 +451,32 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight') { e.preventDefault(); show(idx + 1); }
 });
 
+const mainEl = document.querySelector('main.main');
+const vpBtns = [...document.querySelectorAll('.viewport-btn')];
+function applyViewportFilter(mode) {
+  if (!mainEl) return;
+  if (!mode || mode === 'all') mainEl.removeAttribute('data-viewport-filter');
+  else mainEl.setAttribute('data-viewport-filter', mode);
+  vpBtns.forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.vp || 'all') === (mode || 'all'))));
+}
+if (vpBtns.length) {
+  try {
+    const saved = sessionStorage.getItem('boutday_help_vp');
+    if (saved) applyViewportFilter(saved);
+  } catch {}
+  vpBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.vp || 'all';
+      applyViewportFilter(mode);
+      try { sessionStorage.setItem('boutday_help_vp', mode); } catch {}
+    });
+  });
+}
+
 document.addEventListener('click', (e) => {
   const img = e.target.closest('figure img');
   if (!img) return;
-  gallery = [...document.querySelectorAll('figure img')];
+  gallery = [...document.querySelectorAll('figure img')].filter((el) => el.offsetParent !== null);
   show(gallery.indexOf(img));
   dlg.showModal();
 });
@@ -421,18 +491,52 @@ function renderPager(prev, next) {
   </nav>`;
 }
 
+function renderViewportBar() {
+  return `<div class="viewport-bar" role="group" aria-label="Filter screenshots by device">
+    <span class="viewport-bar-label">Viewports:</span>
+    <button type="button" class="viewport-btn" data-vp="all" aria-pressed="true">All (Desktop · Tablet · Phone)</button>
+    <button type="button" class="viewport-btn" data-vp="desktop" aria-pressed="false">Desktop</button>
+    <button type="button" class="viewport-btn" data-vp="tablet" aria-pressed="false">Tablet</button>
+    <button type="button" class="viewport-btn" data-vp="phone" aria-pressed="false">Phone</button>
+  </div>`;
+}
+
 function renderShots(shots) {
+  const groups = [];
+  for (const x of shots) {
+    const key = x.group ?? x.name;
+    const prev = groups[groups.length - 1];
+    if (prev && prev.key === key && x.variant && x.variant !== 'fixed') {
+      prev.items.push(x);
+    } else {
+      groups.push({ key, name: x.group ?? x.name, route: x.route, items: [x] });
+    }
+  }
   return `<div class="shots">
-    ${shots
-      .map(
-        (x) => `<figure>
-          <img src="${escapeHtml(x.relPath)}" alt="${escapeHtml(x.name)}" loading="lazy" />
-          <figcaption>
-            <span class="pill">${escapeHtml(x.name)}</span>
-            ${x.route ? `<span class="route-tag">${escapeHtml(x.route)}</span>` : ''}
-          </figcaption>
-        </figure>`,
-      )
+    ${groups
+      .map((g) => {
+        const isResponsive = g.items.some((x) => x.variant && x.variant !== 'fixed');
+        return `<div class="shot-group${isResponsive ? '' : ' shot-group-fixed'}">
+          <div class="shot-group-head">
+            <span class="pill">${escapeHtml(g.name)}</span>
+            ${g.route ? `<span class="route-tag">${escapeHtml(g.route)}</span>` : ''}
+          </div>
+          <div class="shot-group-grid">
+            ${g.items
+              .map((x) => {
+                const variant = x.variant || 'fixed';
+                const label = x.variantLabel || (variant === 'fixed' ? x.name : variant);
+                return `<figure data-variant="${escapeHtml(variant)}">
+                  <img src="${escapeHtml(x.relPath)}" alt="${escapeHtml(`${g.name}${x.variantLabel ? ` (${x.variantLabel})` : ''}`)}" loading="lazy" />
+                  <figcaption>
+                    <span class="pill">${escapeHtml(label)}</span>
+                  </figcaption>
+                </figure>`;
+              })
+              .join('\n')}
+          </div>
+        </div>`;
+      })
       .join('\n')}
   </div>`;
 }
@@ -565,6 +669,7 @@ export function writeHelpCenter(outDir, chapters, findings) {
         <h1>${escapeHtml(c.title)}</h1>
         <p>${escapeHtml(c.summary)}</p>
       </header>
+      ${renderViewportBar()}
       ${stepsHtml}
       ${renderPager(prev, next)}
     `;
@@ -580,6 +685,7 @@ export function writeHelpCenter(outDir, chapters, findings) {
     const introHtml = r.intro?.length
       ? `<section class="role-intro">
           <h2>Station Overview</h2>
+          ${r.deviceRec ? `<p class="device-rec"><strong>Recommended device:</strong> ${escapeHtml(r.deviceRec)}</p>` : ''}
           <ul class="guide-list">${r.intro.map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>
         </section>`
       : '';
@@ -607,6 +713,7 @@ export function writeHelpCenter(outDir, chapters, findings) {
         <p>${escapeHtml(r.summary)}</p>
       </header>
       ${introHtml}
+      ${renderViewportBar()}
       ${stepsHtml}
       ${renderPager(prev, next)}
     `;
@@ -619,7 +726,7 @@ export function writeHelpCenter(outDir, chapters, findings) {
   // 4. Help Center Hub (index.html)
   const walkCards = chapters
     .map((c, i) => {
-      const thumb = c.steps.flatMap((s) => s.shots).find((x) => !x.name.includes('scrolled')) ?? c.steps[0]?.shots[0];
+      const thumb = c.steps.flatMap((s) => s.shots).find((x) => x.variant === 'desktop' || x.variant === 'fixed') ?? c.steps[0]?.shots[0];
       return `<a class="hub-card" href="${c.slug}.html">
         ${thumb ? `<img src="${escapeHtml(thumb.relPath)}" alt="${escapeHtml(c.title)}" loading="lazy" />` : ''}
         <div class="hub-card-body">
@@ -637,7 +744,7 @@ export function writeHelpCenter(outDir, chapters, findings) {
   const roleCards = roleNavList
     .map((r) => {
       const items = roleBuckets.get(r.id) ?? [];
-      const thumb = items.flatMap((x) => x.step.shots).find((x) => !x.name.includes('scrolled')) ?? items[0]?.step.shots[0];
+      const thumb = items.flatMap((x) => x.step.shots).find((x) => x.variant === 'desktop' || x.variant === 'fixed') ?? items[0]?.step.shots[0];
       return `<a class="hub-card" href="${r.slug}.html">
         ${thumb ? `<img src="${escapeHtml(thumb.relPath)}" alt="${escapeHtml(r.title)}" loading="lazy" />` : ''}
         <div class="hub-card-body">

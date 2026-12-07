@@ -74,10 +74,10 @@ test('all venue/broadcast displays, intermission sponsors, offline outbox flush,
   );
 
   await wt.step(
-    'Fan Phone & Tablet live scoreboard (zero-scroll)',
-    { phone: fans.phone, tablet: fans.tablet },
+    'Fan live scoreboard (zero-scroll)',
+    { fan: fans.phone },
     {
-      summary: 'Fans scan the QR code on the venue display to follow live scores, clocks, box status, and sponsor banners on their own phone without downloading an app.',
+      summary: 'Fans scan the QR code on the venue display to follow live scores, clocks, box status, and sponsor banners on their own device without downloading an app.',
       roles: ['displays'],
     },
   );
@@ -163,7 +163,7 @@ test('all venue/broadcast displays, intermission sponsors, offline outbox flush,
   wt.current = wt.chapters.find((c) => c.slug === 'displays-and-broadcast');
   await wt.step(
     'Intermission sponsor takeover on Arena TV (unobstructed OBS overlay)',
-    { arena: fans.arena, obs: fans.obs, phone: fans.phone, tablet: fans.tablet },
+    { arena: fans.arena, obs: fans.obs, fan: fans.phone },
     {
       summary: 'During timeouts and intermission, Arena TV showcases full-screen league sponsors automatically while OBS broadcast overlays stay completely unobstructed.',
       roles: ['displays'],

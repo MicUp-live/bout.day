@@ -254,13 +254,48 @@ const masterPanels = [
   { id: 'plt', label: 'Lineups', roles: ['plt', 'plt1', 'plt2'], panelRole: 'plt' },
   { id: 'pbt', label: 'Penalty Box', roles: ['pbt'], panelRole: 'pbt' },
 ];
+const validMasterIds = new Set(masterPanels.map((p) => p.id));
+
+function readInitialView() {
+  const v = new URLSearchParams(window.location.search).get('view');
+  if (v === 'master' || v === 'penalties' || (v && panels[v])) return v;
+  return 'hub';
+}
+
+function readInitialPanels() {
+  const raw = new URLSearchParams(window.location.search).get('panels');
+  if (raw === null) return { sbo: true, sk: true, pt: false, plt: false, pbt: false };
+  const chosen = new Set(raw.split(',').map((s) => s.trim()).filter((id) => validMasterIds.has(id)));
+  return Object.fromEntries(masterPanels.map((p) => [p.id, chosen.has(p.id)]));
+}
+
+function syncViewUrl(nextView, nextPanels) {
+  const url = new URL(window.location.href);
+  if (!nextView || nextView === 'hub') {
+    url.searchParams.delete('view');
+    url.searchParams.delete('panels');
+  } else {
+    url.searchParams.set('view', nextView);
+    if (nextView === 'master') {
+      const active = masterPanels.filter((p) => nextPanels?.[p.id]).map((p) => p.id);
+      url.searchParams.set('panels', active.join(','));
+    } else {
+      url.searchParams.delete('panels');
+    }
+  }
+  history.replaceState(null, '', url.pathname + url.search);
+}
 
 function MasterControl({ ctx, byRole, boutId, onBack, onRefresh }) {
-  const enabled = useSignal({ sbo: true, sk: true, pt: false, plt: false, pbt: false });
+  const enabled = useSignal(readInitialPanels());
   const overrides = useSignal({});
   const busy = useSignal(false);
   const pendingTake = useSignal(null);
   const confirmTake = useRef(null);
+
+  useSignalEffect(() => {
+    syncViewUrl('master', enabled.value);
+  });
 
   const holdersOf = (p) =>
     p.roles
@@ -385,7 +420,11 @@ function CrewHub({ ctx, boutId, code }) {
   const locks = useSignal(null);
   const statsbook = useSignal(null);
   const error = useSignal('');
-  const view = useSignal('hub'); // 'hub' | 'penalties' | <role>
+  const view = useSignal(readInitialView());
+  const setView = (next) => {
+    view.value = next;
+    if (next !== 'master') syncViewUrl(next);
+  };
   const copied = useSignal(false);
   const copyTimer = useRef(null);
   const confirmFinal = useRef(null);
@@ -431,12 +470,12 @@ function CrewHub({ ctx, boutId, code }) {
   if (!l) return null;
 
   if (view.value === 'penalties') {
-    return <PenaltyAudit ctx={ctx} onBack={() => (view.value = 'hub')} />;
+    return <PenaltyAudit ctx={ctx} onBack={() => setView('hub')} />;
   }
 
   const byRole = new Map(l.stations.map((st) => [st.role, st]));
   if (view.value === 'master') {
-    return <MasterControl ctx={ctx} byRole={byRole} boutId={boutId} onBack={() => (view.value = 'hub')} onRefresh={load} />;
+    return <MasterControl ctx={ctx} byRole={byRole} boutId={boutId} onBack={() => setView('hub')} onRefresh={load} />;
   }
   if (view.value !== 'hub' && panels[view.value]) {
     return (
@@ -445,7 +484,7 @@ function CrewHub({ ctx, boutId, code }) {
         role={view.value}
         holder={byRole.get(view.value)?.official_name ?? ''}
         boutId={boutId}
-        onBack={() => (view.value = 'hub')}
+        onBack={() => setView('hub')}
         onRefresh={load}
       />
     );
@@ -524,7 +563,7 @@ function CrewHub({ ctx, boutId, code }) {
               <ul class="station-grid list-reset">
                 {items.map((st) => (
                   <li key={st.role} class={`station-tile ${st.official_name ? 'occupied' : 'open'}`}>
-                    <button type="button" class="station-jump" onClick={() => (view.value = st.role)}>
+                    <button type="button" class="station-jump" onClick={() => setView(st.role)}>
                       <span class={`station-dot ${st.official_name ? 'live' : ''}`} aria-hidden="true" />
                       <span class="station-text">
                         <span class="station-role">{roleNames[st.role] ?? st.role}</span>
@@ -540,10 +579,10 @@ function CrewHub({ ctx, boutId, code }) {
       </div>
 
       <div class="row crew-actions">
-        <button class="btn-compact primary" type="button" onClick={() => (view.value = 'master')}>
+        <button class="btn-compact primary" type="button" onClick={() => setView('master')}>
           Master Control
         </button>
-        <button class="btn-compact" type="button" onClick={() => (view.value = 'penalties')}>
+        <button class="btn-compact" type="button" onClick={() => setView('penalties')}>
           All Penalties ({penCount})
         </button>
         {l.status !== 'final' && ctx.store.state.value?.phase !== 'regulation_ended' && (

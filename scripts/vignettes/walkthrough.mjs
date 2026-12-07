@@ -37,6 +37,17 @@ function maybeWebp(pngPath, relPng) {
 
 const fixedModes = new Set(['obs', 'arena', 'projector', 'led']);
 
+const RESPONSIVE_VARIANTS = [
+  { id: 'desktop', label: 'Desktop', viewport: { width: 1280, height: 800 } },
+  { id: 'tablet', label: 'Tablet', viewport: { width: 768, height: 1024 } },
+  { id: 'phone', label: 'Phone', viewport: { width: 375, height: 812 } },
+];
+
+function isFixedDisplay(name, route) {
+  if (fixedModes.has(name) || name.startsWith('obs')) return true;
+  return /[?&]mode=(arena|projector|led|overlay)\b/.test(route);
+}
+
 async function settleAnimations(page) {
   try {
     await page.evaluate(() => {
@@ -107,7 +118,7 @@ export class Walkthrough {
     }
   }
 
-  async step(title, devices, { summary = '', roles = [] } = {}) {
+  async step(title, devices, { summary = '', roles = [], fullPage = false } = {}) {
     if (!this.current) this.chapter('walkthrough', { title: 'Bout-Night Walkthrough', summary: '' });
     const slug = this.current.slug;
     mkdirSync(join(this.dir, 'shots', slug), { recursive: true });
@@ -117,30 +128,38 @@ export class Walkthrough {
 
     for (const [name, page] of Object.entries(devices)) {
       this.watch(page, name);
-      await settleAnimations(page);
-      await this.inspectPage(page, name, title);
-
-      const isObs = name === 'obs' || name.startsWith('obs-');
-      const file = `${prefix}-${name}.png`;
-      const relPath = `shots/${slug}/${file}`;
       const route = sanitizeDisplayUrl(page.url());
-      await page.screenshot({ path: join(this.dir, relPath), omitBackground: isObs });
-      const finalRel = maybeWebp(join(this.dir, relPath), relPath);
-      shots.push({ name, relPath: finalRel, route });
+      const isObs = name === 'obs' || name.startsWith('obs-');
 
-      if (!fixedModes.has(name) && !isObs) {
-        const overflow = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
-        if (overflow > 32) {
-          await page.evaluate(() => {
-            window.scrollTo(0, document.documentElement.scrollHeight);
-          });
-          await page.waitForTimeout(60);
-          const scrolledFile = `${prefix}-${name}-scrolled.png`;
-          const scrolledRel = `shots/${slug}/${scrolledFile}`;
-          await page.screenshot({ path: join(this.dir, scrolledRel) });
-          const finalScrolled = maybeWebp(join(this.dir, scrolledRel), scrolledRel);
-          shots.push({ name: `${name} (scrolled)`, relPath: finalScrolled, route });
-          await page.evaluate(() => window.scrollTo(0, 0));
+      if (isFixedDisplay(name, route)) {
+        await settleAnimations(page);
+        await this.inspectPage(page, name, title);
+        const file = `${prefix}-${name}.png`;
+        const relPath = `shots/${slug}/${file}`;
+        await page.screenshot({ path: join(this.dir, relPath), omitBackground: isObs, fullPage });
+        const finalRel = maybeWebp(join(this.dir, relPath), relPath);
+        shots.push({ name, group: name, variant: 'fixed', variantLabel: '', relPath: finalRel, route });
+        continue;
+      }
+
+      const origViewport = page.viewportSize();
+      try {
+        for (const v of RESPONSIVE_VARIANTS) {
+          await page.setViewportSize(v.viewport);
+          await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+          await settleAnimations(page);
+          await this.inspectPage(page, `${name} (${v.label})`, title);
+          const hasOpenDialog = await page.evaluate(() => !!document.querySelector('dialog[open]')).catch(() => false);
+          const file = `${prefix}-${name}-${v.id}.png`;
+          const relPath = `shots/${slug}/${file}`;
+          await page.screenshot({ path: join(this.dir, relPath), fullPage: !hasOpenDialog });
+          const finalRel = maybeWebp(join(this.dir, relPath), relPath);
+          shots.push({ name, group: name, variant: v.id, variantLabel: v.label, relPath: finalRel, route });
+        }
+      } finally {
+        if (origViewport) {
+          await page.setViewportSize(origViewport);
+          await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))).catch(() => {});
         }
       }
     }

@@ -30,27 +30,25 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
 
   const owner = await device(VIEWPORTS.tablet, '/');
   const hnso = owner.page;
-  const landingPhone = await device(VIEWPORTS.phone, '/');
   await expect(hnso.getByRole('heading', { name: 'bout.day' })).toBeVisible();
-  await expect(landingPhone.page.getByLabel('Bout code')).toBeVisible();
+  await expect(hnso.getByLabel('Bout code')).toBeVisible();
   const manifestRes = await hnso.request.get('/manifest.webmanifest');
   expect(manifestRes.status()).toBe(200);
   await wt.step(
     'Landing page: bout-code entry and Head NSO sign-in',
-    { phone: landingPhone.page, tablet: hnso },
+    { landing: hnso },
     {
       summary: 'Spectators and volunteers enter a 6-character bout code with no login required; Head NSOs sign in from the same entry screen. The app also serves a valid PWA manifest for home-screen install.',
       roles: ['hnso', 'displays'],
     },
   );
-  await landingPhone.context.close();
 
   await hnso.getByRole('link', { name: 'Sign in' }).click();
   await expect(hnso).toHaveURL(/\/login$/);
   if (process.env.JAMLINE_HNSO_EMAIL && process.env.JAMLINE_HNSO_PASSWORD) {
     await wt.step(
       'Head NSO sign-in',
-      { tablet: hnso },
+      { login: hnso },
       {
         summary: 'Only the Head NSO holds an account—volunteers never need passwords or email verification.',
         roles: ['hnso'],
@@ -63,7 +61,7 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
     await hnso.getByRole('button', { name: 'Create an account' }).click();
     await wt.step(
       'Head NSO account creation and sign-in',
-      { tablet: hnso },
+      { login: hnso },
       {
         summary: 'Only the Head NSO creates an account to manage teams, sponsors, and bouts—volunteers join with a bout PIN.',
         roles: ['hnso'],
@@ -166,7 +164,7 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
   await expect(joinPreview.page.getByLabel('Your name')).toBeVisible();
   await wt.step(
     'Volunteer NSO Join screen with categorized station picker',
-    { 'nso-join-phone': joinPreview.page },
+    { 'nso-join': joinPreview.page },
     {
       summary: 'Volunteers type their name and pick a station grouped by officiating category (Score & Clocks, Penalties & Lineup, Penalty Box)—no account needed.',
       roles: ['hnso', 'sbo-jt', 'scorekeeper', 'penalty-tracker', 'lineup-tracker', 'penalty-box'],
@@ -196,19 +194,14 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
   // Confirm the late-added #99 skater is visible on PLT1
   await expect(plt1.page.locator('.nso-grid.skaters').getByRole('button', { name: /^99\b/ })).toBeVisible();
 
-  const hnsoPhone = await owner.context.newPage();
-  await hnsoPhone.setViewportSize(VIEWPORTS.phone);
-  await hnsoPhone.goto(`/b/${code}/nso/hnso`);
-  await expect(hnsoPhone.getByTestId('join-pin')).toBeVisible();
   await wt.step(
-    'Connected crew on tablet and phone HNSO hubs (ad-free NSO consoles)',
-    { 'hnso-tablet': hnso, 'hnso-phone': hnsoPhone, sbo: sbo.page, sk1: sk1.page },
+    'Connected crew on HNSO hub and ad-free NSO consoles',
+    { hnso, sbo: sbo.page, sk1: sk1.page },
     {
       summary: 'After 1-tap HNSO approval, every official holds a named station lease. Sponsor graphics never render on any /nso/* route.',
       roles: ['hnso', 'sbo-jt', 'scorekeeper'],
     },
   );
-  await hnsoPhone.close();
 
   // Start Jam 1 so HNSO safe peek + Take control lockout can be demonstrated live
   await expect(hnso.locator('.station-tile').getByRole('button', { name: 'Revoke' })).toHaveCount(0);
@@ -248,6 +241,7 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
   await hnso.getByRole('button', { name: '← Crew' }).click();
   await hnso.setViewportSize(VIEWPORTS.laptop);
   await hnso.getByRole('button', { name: 'Master Control' }).click();
+  await expect(hnso).toHaveURL(new RegExp(`/b/${code}/nso/hnso\\?view=master&panels=sbo%2Csk$`));
   await expect(hnso.getByRole('region', { name: 'master Clocks' })).toBeVisible();
   await expect(hnso.getByRole('region', { name: 'master Scoring' })).toBeVisible();
   await wt.step(
@@ -256,6 +250,28 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
     {
       summary: 'For scrimmages or understaffed bouts, Master Control opens Clocks (SBO) and Both-Teams Scoring side-by-side on a laptop, with 1-click toggles to dock Penalties, Lineups, or Penalty Box. Open stations are live immediately; volunteer-held stations stay safely read-only unless you click Take control.',
       roles: ['hnso', 'sbo-jt', 'scorekeeper'],
+    },
+  );
+
+  // Toggle on Penalties, Lineups, and Penalty Box so HNSOs can see the full all-stations single-laptop desk
+  const deskToggles = hnso.getByRole('group', { name: 'desk panels' });
+  await deskToggles.getByRole('button', { name: /Penalties/ }).click();
+  await deskToggles.getByRole('button', { name: /Lineups/ }).click();
+  await deskToggles.getByRole('button', { name: /Penalty Box/ }).click();
+  await expect(hnso).toHaveURL(new RegExp(`/b/${code}/nso/hnso\\?view=master&panels=sbo%2Csk%2Cpt%2Cplt%2Cpbt$`));
+  await expect(hnso.getByRole('region', { name: 'master Penalties' })).toBeVisible();
+  await expect(hnso.getByRole('region', { name: 'master Lineups' })).toBeVisible();
+  await expect(hnso.getByRole('region', { name: 'master Penalty Box' })).toBeVisible();
+  // Verify reload preserves the exact URL-encoded panel layout (for multi-monitor setups)
+  await hnso.reload();
+  await expect(hnso.getByRole('region', { name: 'master Penalty Box' })).toBeVisible();
+  await wt.step(
+    'Laptop Master Control: all 5 stations docked (Clocks, Scoring, Penalties, Lineups & Penalty Box)',
+    { 'hnso-master-control-all': hnso },
+    {
+      summary: 'Turning on all five station toggles lets a single laptop operator oversee Clocks, Scoring, Penalties, Lineups, and Penalty Box from one page. The active panels stay in the URL (?view=master&panels=…) so you can open separate browser windows on multiple monitors and survive reloads.',
+      roles: ['hnso', 'sbo-jt', 'scorekeeper', 'penalty-tracker', 'lineup-tracker', 'penalty-box'],
+      fullPage: true,
     },
   );
 
