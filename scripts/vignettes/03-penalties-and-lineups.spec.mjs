@@ -1,0 +1,194 @@
+import { test, expect } from '../../web/node_modules/@playwright/test/index.mjs';
+import { Walkthrough } from './walkthrough.mjs';
+import { assertNoQaFindings, setupBout, VIEWPORTS, WALKTHROUGH_DIR } from './lib/bout-fixture.mjs';
+
+test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, injury sit-3, penalty audit, and expulsion', async ({ browser }) => {
+  const wt = new Walkthrough(WALKTHROUGH_DIR);
+  wt.chapter('penalties-and-lineups', {
+    title: 'Penalties, Lineups & Injuries',
+    shortTitle: 'Penalties & Lineups',
+    phase: 'Live Bout',
+    summary: 'Zero-scroll 3-tab Penalty Trackers with quick Undo, 7-penalty Foul-Out, solo & split Lineup Trackers, Injury (Sit 3), HNSO Penalty Edit, and Expulsion.',
+  });
+
+  const { hnso, code, claim, device } = await setupBout(browser, {
+    title: 'Penalties & Lineups',
+    homeColor: '#facc15',
+    awayColor: '#4c1d95',
+  });
+  const arena = (await device(VIEWPORTS.wide, `/b/${code}?mode=arena`)).page;
+  const fan = (await device(VIEWPORTS.phone, `/b/${code}`)).page;
+  const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const pt = await claim(VIEWPORTS.tablet, 'pt', 'Pat');
+  const pt1 = await claim(VIEWPORTS.phone, 'pt1', 'Morgan');
+  const pt2 = await claim(VIEWPORTS.phone, 'pt2', 'Devon');
+  const plt = await claim(VIEWPORTS.phone, 'plt', 'Casey');
+  const plt1 = await claim(VIEWPORTS.phone, 'plt1', 'Taylor');
+  const plt2 = await claim(VIEWPORTS.phone, 'plt2', 'Jordan');
+
+  // 1. Solo Both-Teams Lineup Tracker (plt) with [Jammer | Blocker | Pivot] popover
+  const assignPos = async (page, num, pos) => {
+    await page.locator('.plt-skater-btn').filter({ has: page.locator('strong', { hasText: new RegExp(`^${num}$`) }) }).click();
+    await page.locator('.plt-popover').getByRole('button', { name: pos, exact: true }).click();
+  };
+  await assignPos(plt.page, '3', 'Jammer');
+  await assignPos(plt.page, '7', 'Blocker');
+  await plt.page.locator('.plt-skater-btn').filter({ has: plt.page.locator('strong', { hasText: /^12$/ }) }).click();
+  await expect(plt.page.locator('.plt-popover')).toBeVisible();
+  await wt.step(
+    'Lineup Tracker [Jammer | Blocker | Pivot] tap or hold-slide picker',
+    { 'plt-both-phone': plt.page, 'plt1-home-phone': plt1.page },
+    {
+      summary: 'Lineup Trackers can run solo (both teams) or split (Home/Away) and assign Jammer, Blocker, or Pivot with a quick tap or press-slide-release popover.',
+      roles: ['lineup-tracker'],
+    },
+  );
+  await plt.page.locator('.plt-popover').getByRole('button', { name: 'Blocker', exact: true }).click();
+  await plt.context.close();
+
+  for (const tracker of [plt1, plt2]) {
+    await assignPos(tracker.page, '3', 'Jammer');
+    for (const num of ['7', '12', '21']) {
+      await assignPos(tracker.page, num, 'Blocker');
+    }
+    await tracker.page.getByRole('button', { name: /Save .*lineup|Save lineup/ }).click();
+  }
+
+  await sbo.page.getByRole('button', { name: 'Start jam' }).click();
+  await expect(arena.getByText(/Period 1 · Jam 1 · Jam/)).toBeVisible();
+
+  // 2. 3-tab Penalty Tracker (By Team -> Number -> 16-code grid, plus By Number and By Penalty tabs)
+  await wt.step(
+    'Penalty Tracker (Both Teams): By Team tab',
+    { 'pt-by-team': pt.page },
+    {
+      summary: 'Zero-scroll 3-tab layout matches whichever order a referee calls a penalty: By Team (Team → # → Code), By Number, or By Penalty.',
+      roles: ['penalty-tracker'],
+    },
+  );
+  await pt.page.getByRole('button', { name: /Track Titans/ }).click();
+  await pt.page.getByRole('button', { name: /^7/ }).click();
+  await wt.step(
+    'Penalty Tracker: 16-code WFTDA penalty grid after selecting #7',
+    { 'pt-codes': pt.page },
+    {
+      summary: 'Large thumb-friendly code buttons prevent mis-taps during fast jams and map directly to StatsBook penalty columns.',
+      roles: ['penalty-tracker'],
+    },
+  );
+  await pt.page.getByRole('button', { name: /^B Back block$/ }).click();
+  await expect(pt.page.getByText(/Track Titans #7 B/)).toBeVisible();
+
+  await pt.page.getByRole('tab', { name: 'By Number' }).click();
+  const ptByNumber = pt.page;
+  await wt.step(
+    'Penalty Tracker alternate entry: By Number tab',
+    { 'pt-by-number': ptByNumber },
+    {
+      summary: 'When a referee calls a skater number first, By Number lets the tracker enter # → Team → Code without backing out.',
+      roles: ['penalty-tracker'],
+    },
+  );
+  await pt.page.getByRole('tab', { name: 'By Penalty' }).click();
+  await wt.step(
+    'Penalty Tracker alternate entry: By Penalty tab',
+    { 'pt-by-penalty': pt.page },
+    {
+      summary: 'When a referee signals the foul first, By Penalty lets the tracker tap the code immediately and attach the skater afterward.',
+      roles: ['penalty-tracker'],
+    },
+  );
+
+  // 3. Multi-seat PT quick Undo on misclick + 7-penalty Foul-Out disabling Home #3 on PLT1
+  await pt2.page.getByRole('button', { name: /^21/ }).click();
+  await pt2.page.getByRole('button', { name: /^F Forearm$/ }).click();
+  await expect(pt2.page.getByText(/Track Titans #21 F/)).toBeVisible();
+  await pt2.page.getByRole('button', { name: 'Undo' }).click();
+  await expect(pt2.page.getByText(/Undone: Track Titans #21 F/)).toBeVisible();
+
+  const homeCodes = ['B Back block', 'X Cut', 'M Multiplayer', 'F Forearm', 'L Low block', 'A High block', 'C Illegal contact'];
+  for (const label of homeCodes) {
+    await pt1.page.locator('.pt-numbers button').filter({ has: pt1.page.locator('strong', { hasText: /^3$/ }) }).click();
+    await pt1.page.getByRole('button', { name: new RegExp(`^${label}$`) }).click();
+  }
+  await expect(pt1.page.getByText(/Rink Rockets #3 C/)).toBeVisible();
+  await expect(plt1.page.locator('.nso-grid button').filter({ has: plt1.page.locator('strong', { hasText: /^3$/ }) })).toBeDisabled();
+  await wt.step(
+    '7-penalty Foul-Out disables Home #3 on Lineup Tracker',
+    { 'pt1-foulout': pt1.page, 'plt1-ineligible': plt1.page },
+    {
+      summary: 'Every logged penalty offers a 20-second quick Undo for misclicks; reaching 7 penalties marks the skater fouled out and disables them on the Lineup Tracker automatically.',
+      roles: ['penalty-tracker', 'lineup-tracker'],
+    },
+  );
+
+  // 4. HNSO All Penalties Audit & Edit (#7 B -> #12 X Cut) reflected live in Fan Penalties modal
+  await hnso.getByRole('button', { name: /All Penalties/ }).click();
+  const awayRow = hnso.locator('.penalty-audit-row').filter({ hasText: '#7' }).filter({ hasText: 'Track Titans' }).first();
+  await expect(awayRow).toBeVisible();
+  await awayRow.getByRole('button', { name: 'Edit' }).click();
+  const editDlg = hnso.getByRole('dialog', { name: 'edit penalty' });
+  await expect(editDlg).toBeVisible();
+  await editDlg.getByLabel('Skater').selectOption({ label: '#12 Titan 12' });
+  await editDlg.getByLabel('Penalty code').selectOption('X');
+  await wt.step(
+    'HNSO All Penalties audit & inline edit (#7 B → #12 X Cut)',
+    { 'hnso-edit-penalty': hnso },
+    {
+      summary: 'Head NSOs can audit every called penalty and reassign a misheard skater number or code without stopping play.',
+      roles: ['hnso', 'penalty-tracker'],
+    },
+  );
+  await editDlg.getByRole('button', { name: 'Save' }).click();
+  await expect(hnso.locator('.penalty-audit-row').filter({ hasText: '#12' })).toBeVisible();
+
+  await fan.getByRole('button', { name: /Penalties/ }).click();
+  await expect(fan.getByRole('dialog')).toContainText('#12×1');
+  await wt.step(
+    'Edited penalty (#12) reflected live in Fan Penalties modal',
+    { 'hnso-penalties-updated': hnso, 'fan-penalties-updated': fan },
+    {
+      summary: 'Penalty corrections propagate immediately to connected officials, the Fan Penalties modal, and the post-bout StatsBook.',
+      roles: ['hnso', 'displays'],
+    },
+  );
+  await fan.getByRole('button', { name: 'Close' }).click();
+  await hnso.getByRole('button', { name: '← Crew' }).click();
+
+  // 5. PLT Injury (Sit 3) stops the jam and locks #45 out for 3 jams
+  await plt1.page.getByRole('button', { name: 'Injury (Sit 3)' }).click();
+  const injDialog = plt1.page.getByRole('dialog', { name: 'record skater injury' });
+  await expect(injDialog).toBeVisible();
+  await injDialog.getByLabel('Injured skater').selectOption({ label: '#45 Rocket 45' });
+  await injDialog.getByRole('button', { name: 'Record injury' }).click();
+  await expect(arena.locator('.phase-line')).toContainText('Lineup');
+  await expect(plt1.page.locator('.nso-grid.skaters').getByRole('button', { name: /^45\b/ })).toBeDisabled();
+  await wt.step(
+    'PLT Injury (Sit 3) stops the jam and disables #45 for 3 jams',
+    { plt1: plt1.page, arena },
+    {
+      summary: 'Recording an injury stops the active jam and automatically locks the injured skater out of lineups for the next 3 jams.',
+      roles: ['lineup-tracker', 'sbo-jt'],
+    },
+  );
+
+  // 6. HNSO Expulsion removes Home #58 from play -> disabled on PLT1
+  await hnso.getByRole('button', { name: 'Remove skater' }).click();
+  const remDialog = hnso.getByRole('dialog', { name: 'remove skater from play' });
+  await expect(remDialog).toBeVisible();
+  await remDialog.getByLabel('Skater').selectOption({ label: '#58 Rocket 58' });
+  await remDialog.getByLabel('Reason').selectOption('expulsion');
+  await remDialog.getByRole('button', { name: 'Remove skater' }).click();
+  await expect(plt1.page.locator('.nso-grid.skaters').getByRole('button', { name: /^58\b/ })).toBeDisabled();
+  await wt.step(
+    'HNSO Expulsion removes #58 from play and locks them out of PLT',
+    { hnso, plt1: plt1.page },
+    {
+      summary: 'Expulsions or medical removals logged in the HNSO Hub immediately disable the skater across Lineup Trackers and record the reason for StatsBook.',
+      roles: ['hnso', 'lineup-tracker'],
+    },
+  );
+
+  wt.write();
+  assertNoQaFindings(wt);
+});

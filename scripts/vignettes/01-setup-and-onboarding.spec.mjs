@@ -1,0 +1,246 @@
+// scripts/vignettes sits outside web/, so the pinned Playwright is imported from web/node_modules by path.
+import { test, expect } from '../../web/node_modules/@playwright/test/index.mjs';
+import { Walkthrough } from './walkthrough.mjs';
+import {
+  addDefaultSponsors,
+  assertNoQaFindings,
+  defaultRoster,
+  VIEWPORTS,
+  WALKTHROUGH_DIR,
+} from './lib/bout-fixture.mjs';
+
+test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover', async ({ browser }) => {
+  const wt = new Walkthrough(WALKTHROUGH_DIR);
+  const device = async (viewport, path) => {
+    const context = await browser.newContext({ viewport });
+    const page = await context.newPage();
+    if (path) await page.goto(path);
+    return { context, page };
+  };
+
+  // =========================================================================
+  // CHAPTER 1: Pre-Bout Setup & Rosters
+  // =========================================================================
+  wt.chapter('pre-bout-setup', {
+    title: 'Pre-Bout Setup & Rosters',
+    shortTitle: 'Pre-Bout Setup',
+    phase: 'Pre-Bout',
+    summary: 'Landing page bout-code entry, Head NSO sign-in, creating teams, sponsors, and a bout, plus last-minute pre-bout roster edits.',
+  });
+
+  const owner = await device(VIEWPORTS.tablet, '/');
+  const hnso = owner.page;
+  const landingPhone = await device(VIEWPORTS.phone, '/');
+  await expect(hnso.getByRole('heading', { name: 'bout.day' })).toBeVisible();
+  await expect(landingPhone.page.getByLabel('Bout code')).toBeVisible();
+  const manifestRes = await hnso.request.get('/manifest.webmanifest');
+  expect(manifestRes.status()).toBe(200);
+  await wt.step(
+    'Landing page: bout-code entry and Head NSO sign-in',
+    { phone: landingPhone.page, tablet: hnso },
+    {
+      summary: 'Spectators and volunteers enter a 6-character bout code with no login required; Head NSOs sign in from the same entry screen. The app also serves a valid PWA manifest for home-screen install.',
+      roles: ['hnso', 'displays'],
+    },
+  );
+  await landingPhone.context.close();
+
+  await hnso.getByRole('link', { name: 'Sign in' }).click();
+  await expect(hnso).toHaveURL(/\/login$/);
+  if (process.env.JAMLINE_HNSO_EMAIL && process.env.JAMLINE_HNSO_PASSWORD) {
+    await wt.step(
+      'Head NSO sign-in',
+      { tablet: hnso },
+      {
+        summary: 'Only the Head NSO holds an account—volunteers never need passwords or email verification.',
+        roles: ['hnso'],
+      },
+    );
+    await hnso.getByLabel('Email').fill(process.env.JAMLINE_HNSO_EMAIL);
+    await hnso.getByLabel('Password').fill(process.env.JAMLINE_HNSO_PASSWORD);
+    await hnso.getByRole('button', { name: 'Sign in' }).click();
+  } else {
+    await hnso.getByRole('button', { name: 'Create an account' }).click();
+    await wt.step(
+      'Head NSO account creation and sign-in',
+      { tablet: hnso },
+      {
+        summary: 'Only the Head NSO creates an account to manage teams, sponsors, and bouts—volunteers join with a bout PIN.',
+        roles: ['hnso'],
+      },
+    );
+    await hnso.getByLabel('Email').fill(`hnso-${Date.now()}@example.test`);
+    await hnso.getByLabel('Password').fill('correct horse battery');
+    await hnso.getByRole('button', { name: 'Create account' }).click();
+  }
+  await expect(hnso).toHaveURL(/\/dashboard$/);
+
+  for (const [name, prefix, color] of [
+    ['Rink Rockets', 'Rocket', '#e94b5a'],
+    ['Track Titans', 'Titan', '#3fa7ff'],
+  ]) {
+    const form = hnso.locator('form', { has: hnso.getByRole('heading', { name: 'New team' }) });
+    await form.getByLabel('Name', { exact: true }).fill(name);
+    await form.getByLabel('Color').fill(color);
+    await form.getByLabel(/Roster/).fill(defaultRoster(prefix));
+    await form.getByRole('button', { name: 'Create team' }).click();
+    await expect(hnso.getByText(`${name} · 8 skaters`)).toBeVisible();
+  }
+  await addDefaultSponsors(browser, hnso);
+
+  const boutForm = hnso.locator('form', { has: hnso.getByRole('heading', { name: 'New bout' }) });
+  await boutForm.getByLabel('Away').selectOption({ label: 'Track Titans' });
+  await boutForm.getByLabel('Title').fill('Season Opener');
+  await boutForm.getByLabel('Venue').fill('Roller Dome');
+  await boutForm.getByLabel('Sanctioning body').selectOption('WFTDA');
+  await boutForm.getByLabel(/Derby Diner/).check();
+  await boutForm.getByLabel(/Skate Shack/).check();
+  await boutForm.getByRole('button', { name: 'Create bout' }).click();
+  const boutRow = hnso.getByRole('listitem').filter({ hasText: 'Season Opener' });
+  await expect(boutRow).toBeVisible();
+  const code = (await boutRow.locator('.badge').first().textContent()).trim();
+  expect(code).toMatch(/^[2-9A-HJ-NP-Z]{6}$/);
+  await wt.step(
+    'Dashboard with teams, sponsors, and newly created bout',
+    { dashboard: hnso },
+    {
+      summary: 'Create reusable teams (hex jersey colors + pasteable rosters), upload optional fan/intermission sponsor graphics, and launch a bout with a unique 6-character code.',
+      roles: ['hnso'],
+    },
+  );
+
+  // =========================================================================
+  // CHAPTER 2: Crew Onboarding & Station Locks
+  // =========================================================================
+  wt.chapter('crew-onboarding', {
+    title: 'Crew Onboarding & Station Locks',
+    shortTitle: 'Crew Onboarding',
+    phase: 'Pre-Bout',
+    summary: 'Zero-scroll Head NSO Hub, Crew QR modal, last-minute roster edits, volunteer PIN join, 1-tap approvals, and safe HNSO peek vs. lockout takeover.',
+  });
+
+  await boutRow.getByRole('link', { name: 'Head NSO console' }).click();
+  const pin = (await hnso.getByTestId('join-pin').textContent()).trim();
+
+  await wt.step(
+    'Head NSO Hub ready with bout PIN and display launchers',
+    { 'hnso-tablet': hnso },
+    {
+      summary: 'Mission Control shows the 6-digit crew PIN, one-click launchers for every venue/OBS display, and live station status without scrolling.',
+      roles: ['hnso', 'displays'],
+    },
+  );
+
+  await hnso.getByRole('button', { name: 'Show QR' }).click();
+  await expect(hnso.getByRole('dialog', { name: 'crew join qr' })).toBeVisible();
+  await wt.step(
+    'Crew Join QR modal for 1-scan volunteer onboarding',
+    { 'hnso-qr-modal': hnso },
+    {
+      summary: 'Hold up the HNSO tablet so volunteers scan straight into the station picker with the bout code and PIN pre-filled.',
+      roles: ['hnso'],
+    },
+  );
+  await hnso.getByRole('button', { name: 'Done' }).click();
+
+  // Pre-bout roster edit inside the HNSO Hub
+  await hnso.getByRole('button', { name: 'Edit rosters' }).click();
+  const rosterDlg = hnso.getByRole('dialog', { name: 'edit bout rosters' });
+  await expect(rosterDlg).toBeVisible();
+  const curRoster = await rosterDlg.getByLabel(/Roster/).inputValue();
+  await rosterDlg.getByLabel(/Roster/).fill(`${curRoster}\n99 Late Arrival`);
+  await wt.step(
+    'Live roster edit from the HNSO Hub before Jam 1',
+    { 'hnso-edit-rosters': hnso },
+    {
+      summary: 'Add a late-arriving skater or fix a jersey number directly from the HNSO Hub—connected Lineup, Penalty, and Box consoles pick up the change immediately.',
+      roles: ['hnso', 'lineup-tracker'],
+    },
+  );
+  await rosterDlg.getByRole('button', { name: 'Save roster' }).click();
+  await expect(rosterDlg).toBeHidden();
+
+  // Capture volunteer NSO Join screen before submitting
+  const joinPreview = await device(VIEWPORTS.phone, `/b/${code}/nso/join?role=sk&pin=${pin}`);
+  await expect(joinPreview.page.getByLabel('Your name')).toBeVisible();
+  await wt.step(
+    'Volunteer NSO Join screen with categorized station picker',
+    { 'nso-join-phone': joinPreview.page },
+    {
+      summary: 'Volunteers type their name and pick a station grouped by officiating category (Score & Clocks, Penalties & Lineup, Penalty Box)—no account needed.',
+      roles: ['hnso', 'sbo-jt', 'scorekeeper', 'penalty-tracker', 'lineup-tracker', 'penalty-box'],
+    },
+  );
+  await joinPreview.context.close();
+
+  const claim = async (viewport, role, name) => {
+    const d = await device(viewport, `/b/${code}/nso/join?role=${role}&pin=${pin}`);
+    await d.page.getByLabel('Your name').fill(name);
+    await d.page.getByRole('button', { name: 'Request station' }).click();
+    await expect(d.page.getByRole('status')).toContainText('Waiting for the Head NSO');
+    await hnso.getByRole('listitem').filter({ hasText: `${name} wants` }).getByRole('button', { name: 'Approve' }).click();
+    await expect(d.page).toHaveURL(new RegExp(`/b/${code}/nso/${role}$`));
+    await expect(d.page.locator('.scoreboard-shell, .board-grid').first()).toBeVisible();
+    return d;
+  };
+
+  const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const sk1 = await claim(VIEWPORTS.phone, 'sk1', 'Sam');
+  const pt = await claim(VIEWPORTS.tablet, 'pt', 'Pat');
+  const plt1 = await claim(VIEWPORTS.phone, 'plt1', 'Taylor');
+  const pbt = await claim(VIEWPORTS.tablet, 'pbt', 'Bo');
+  for (const nso of [sbo, sk1, pt, plt1, pbt]) {
+    await expect(nso.page.locator('.sponsor')).toHaveCount(0);
+  }
+  // Confirm the late-added #99 skater is visible on PLT1
+  await expect(plt1.page.locator('.nso-grid.skaters').getByRole('button', { name: /^99\b/ })).toBeVisible();
+
+  const hnsoPhone = await owner.context.newPage();
+  await hnsoPhone.setViewportSize(VIEWPORTS.phone);
+  await hnsoPhone.goto(`/b/${code}/nso/hnso`);
+  await expect(hnsoPhone.getByTestId('join-pin')).toBeVisible();
+  await wt.step(
+    'Connected crew on tablet and phone HNSO hubs (ad-free NSO consoles)',
+    { 'hnso-tablet': hnso, 'hnso-phone': hnsoPhone, sbo: sbo.page, sk1: sk1.page },
+    {
+      summary: 'After 1-tap HNSO approval, every official holds a named station lease. Sponsor graphics never render on any /nso/* route.',
+      roles: ['hnso', 'sbo-jt', 'scorekeeper'],
+    },
+  );
+  await hnsoPhone.close();
+
+  // Start Jam 1 so HNSO safe peek + Take control lockout can be demonstrated live
+  await sbo.page.getByRole('button', { name: 'Start jam' }).click();
+  await expect(sbo.page.locator('.phase-line')).toContainText('Period 1 · Jam 1 · Jam');
+
+  await hnso.getByRole('button', { name: /Scoreboard Operator/ }).click();
+  const takeSwitch = hnso.getByRole('switch', { name: 'Take control' });
+  await expect(takeSwitch).toHaveAttribute('aria-checked', 'false');
+  await wt.step(
+    'HNSO safe read-only peek into an active station',
+    { 'hnso-peek-sbo': hnso },
+    {
+      summary: 'Tapping any station from the Hub opens it in read-only peek mode by default so the HNSO can verify clocks or scores without stealing the volunteer’s lease.',
+      roles: ['hnso', 'sbo-jt'],
+    },
+  );
+
+  await takeSwitch.click();
+  const takeDlg = hnso.getByRole('dialog', { name: 'confirm take control' });
+  await expect(takeDlg).toBeVisible();
+  await takeDlg.getByRole('button', { name: 'Take control' }).click();
+  await expect(hnso.getByRole('switch', { name: 'Release control' })).toHaveAttribute('aria-checked', 'true');
+  await sbo.page.getByRole('button', { name: 'End jam' }).click();
+  await expect(sbo.page.getByRole('alert').filter({ hasText: 'Standby' })).toBeVisible();
+  await wt.step(
+    'HNSO Take control lockout: active SBO demoted to Standby',
+    { 'hnso-control-active': hnso, 'sbo-locked-out': sbo.page },
+    {
+      summary: 'When intervention is needed, flipping Take control bumps the lease epoch—preventing split-brain inputs by putting the volunteer’s device into Standby.',
+      roles: ['hnso', 'sbo-jt'],
+    },
+  );
+
+  wt.write();
+  assertNoQaFindings(wt);
+});

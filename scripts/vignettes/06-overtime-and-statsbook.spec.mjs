@@ -1,0 +1,139 @@
+import { test, expect } from '../../web/node_modules/@playwright/test/index.mjs';
+import { Walkthrough } from './walkthrough.mjs';
+import {
+  assertNoQaFindings,
+  setupBout,
+  STATSBOOK_TEMPLATE_AVAILABLE,
+  VIEWPORTS,
+  WALKTHROUGH_DIR,
+} from './lib/bout-fixture.mjs';
+
+test('tied Period 2 overtime tiebreaker, HNSO finalize lock, and StatsBook .xlsx export', async ({ browser }) => {
+  const wt = new Walkthrough(WALKTHROUGH_DIR);
+  wt.chapter('overtime-and-statsbook', {
+    title: 'Overtime, Final & StatsBook Export',
+    shortTitle: 'Overtime & StatsBook',
+    phase: 'Post-Bout',
+    summary: 'Tied Period 2 unlocking Overtime & Additional Jam, immediate Trip 1 Overtime scoring to Final, HNSO Finalize lock, and populated StatsBook .xlsx export.',
+  });
+
+  const { hnso, code, claim, device } = await setupBout(browser, {
+    title: 'Overtime & StatsBook',
+    homeColor: '#f97316',
+    awayColor: '#06b6d4',
+  });
+  const arena = (await device(VIEWPORTS.wide, `/b/${code}?mode=arena`)).page;
+  const fan = (await device(VIEWPORTS.phone, `/b/${code}`)).page;
+  const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const sk = await claim(VIEWPORTS.tablet, 'sk', 'Casey');
+
+  // Play Period 1 to a 4-4 tie
+  await sbo.page.getByRole('button', { name: 'Start jam' }).click();
+  await expect(arena.getByText(/Period 1 · Jam 1 · Jam/)).toBeVisible();
+  const homeCard = sk.page.locator('.scorer-card.home');
+  const awayCard = sk.page.locator('.scorer-card.away');
+  await homeCard.getByRole('button', { name: 'Lead' }).click();
+  await homeCard.getByRole('button', { name: 'Next trip' }).click();
+  await homeCard.getByRole('button', { name: '4', exact: true }).click();
+  await awayCard.getByRole('button', { name: 'Next trip' }).click();
+  await awayCard.getByRole('button', { name: '4', exact: true }).click();
+  await expect(arena.getByTestId('score-home')).toHaveText('4');
+  await expect(arena.getByTestId('score-away')).toHaveText('4');
+  await sbo.page.getByRole('button', { name: 'End jam' }).click();
+
+  const runDownPeriod = async () => {
+    await sbo.page.getByRole('button', { name: 'Official timeout' }).click();
+    await expect(sbo.page.getByRole('button', { name: 'Start jam' })).toBeDisabled();
+    await sbo.page.getByRole('textbox', { name: 'Period clock' }).fill('0:00');
+    await sbo.page.getByRole('button', { name: 'Set', exact: true }).click();
+    await expect(fan.getByText(/^0:00$/).first()).toBeVisible();
+    await sbo.page.getByRole('button', { name: 'End timeout' }).click();
+  };
+
+  await runDownPeriod();
+  await expect(fan.getByText(/Intermission/)).toBeVisible();
+
+  // Start Period 2 and run it down still tied 4-4 -> Overtime & Additional Jam unlock
+  await expect(async () => {
+    const startBtn = sbo.page.getByRole('button', { name: 'Start jam' });
+    if ((await startBtn.isVisible()) && (await startBtn.isEnabled())) await startBtn.click();
+    await expect(arena.getByText(/Period 2 · Jam 1 · Jam/)).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 35_000 });
+  await sbo.page.getByRole('button', { name: 'End jam' }).click();
+  await runDownPeriod();
+
+  await expect(sbo.page.getByRole('button', { name: 'Overtime' })).toBeVisible();
+  await expect(sbo.page.getByRole('button', { name: 'Additional jam' })).toBeVisible();
+  await wt.step(
+    'Regulation ends tied 4–4: SBO unlocks Overtime and Additional Jam',
+    { sbo: sbo.page, arena },
+    {
+      summary: 'When Period 2 hits 0:00 with a tied score (or pending official review), SBO surfaces explicit Overtime and Additional Jam controls instead of forcing a premature Final.',
+      roles: ['sbo-jt'],
+    },
+  );
+
+  // Enter Overtime (60s lineup, no Lead Jammer, immediate scoring on Trip 1)
+  await sbo.page.getByRole('button', { name: 'Overtime' }).click();
+  await expect(arena.locator('.phase-line')).toContainText('Lineup');
+  await expect(async () => {
+    const startBtn = sbo.page.getByRole('button', { name: 'Start jam' });
+    if ((await startBtn.isVisible()) && (await startBtn.isEnabled())) await startBtn.click();
+    await expect(arena.locator('.phase-line')).toHaveText(/Period 2 · Jam 2 · Jam/, { timeout: 2_000 });
+  }).toPass({ timeout: 75_000 });
+
+  await expect(sk.page.locator('.phase-line')).toHaveText(/Period 2 · Jam 2 · Jam/);
+  await expect(homeCard.getByText(/Trip 1: 0 pts/)).toBeVisible();
+  await homeCard.getByRole('button', { name: '4', exact: true }).click();
+  await expect(arena.getByTestId('score-home')).toHaveText('8');
+  await expect(arena.getByTestId('score-away')).toHaveText('4');
+  await wt.step(
+    'Overtime Jam: immediate Trip 1 scoring breaks the tie (8–4)',
+    { sk: sk.page, arena, phone: fan },
+    {
+      summary: 'WFTDA Overtime runs a 60-second lineup with no Lead Jammer and immediate scoring on Trip 1—Home scores 4 to take the 8–4 lead.',
+      roles: ['scorekeeper', 'sbo-jt'],
+    },
+  );
+
+  await sbo.page.getByRole('button', { name: 'End jam' }).click();
+  await expect(fan.getByText(/Final/).first()).toBeVisible();
+  await wt.step(
+    'Overtime ends with Home winning 8–4 (Unofficial Final)',
+    { sbo: sbo.page, arena, phone: fan },
+    {
+      summary: 'Ending the tiebreaker jam moves all displays to Final while still allowing the HNSO to audit penalties before locking the bout.',
+      roles: ['sbo-jt', 'displays'],
+    },
+  );
+
+  // HNSO Finalize bout -> locks all stations -> Export StatsBook .xlsx
+  await hnso.getByRole('button', { name: 'Finalize bout' }).click();
+  await hnso.getByRole('dialog').getByRole('button', { name: 'Finalize' }).click();
+  await expect(hnso.getByRole('button', { name: 'Export StatsBook' })).toBeVisible();
+
+  await homeCard.getByRole('button', { name: 'Next trip' }).click();
+  await expect(sk.page.getByText(/This bout is final/)).toBeVisible();
+
+  await hnso.getByRole('button', { name: 'Export StatsBook' }).click();
+  const expected = STATSBOOK_TEMPLATE_AVAILABLE || process.env.JAMLINE_BASE_URL ? 'ready' : 'failed';
+  await expect(hnso.getByText(`StatsBook ${expected}`)).toBeVisible({ timeout: 15_000 });
+  if (STATSBOOK_TEMPLATE_AVAILABLE) {
+    const dl = hnso.getByRole('link', { name: 'Download StatsBook' });
+    await expect(dl).toBeVisible();
+    const res = await hnso.request.get(await dl.getAttribute('href'));
+    expect(res.status()).toBe(200);
+    expect((await res.body()).subarray(0, 2).toString('ascii')).toBe('PK');
+  }
+  await wt.step(
+    `Bout finalized, stations locked, and StatsBook export ${expected}`,
+    { hnso, 'sk-locked': sk.page, arena, phone: fan },
+    {
+      summary: 'Finalizing the bout locks every NSO station against accidental post-bout edits and unlocks one-click StatsBook .xlsx generation for sanctioning submission.',
+      roles: ['hnso', 'scorekeeper', 'displays'],
+    },
+  );
+
+  wt.write();
+  assertNoQaFindings(wt);
+});

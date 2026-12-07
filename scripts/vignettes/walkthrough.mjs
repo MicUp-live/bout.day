@@ -1,17 +1,17 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sanitizeDisplayUrl, writeHelpCenter } from './lib/help-center.mjs';
 
-const CHAPTER_ORDER = [
-  'getting-started',
+export const CHAPTER_ORDER = [
+  'pre-bout-setup',
   'crew-onboarding',
-  'officiating-consoles',
-  'scoring-and-timeouts',
-  'hnso-takeover-and-penalties',
+  'clocks-and-scoring',
+  'penalties-and-lineups',
+  'penalty-box',
   'displays-and-broadcast',
-  'resilience-and-failover',
-  'final-and-statsbook',
+  'failover-and-recovery',
+  'overtime-and-statsbook',
 ];
 
 let hasCwebp;
@@ -64,8 +64,8 @@ export class Walkthrough {
     mkdirSync(join(dir, 'chapters'), { recursive: true });
   }
 
-  chapter(slug, { title, shortTitle, summary }) {
-    this.current = { slug, title, shortTitle: shortTitle ?? title, summary: summary ?? '', steps: [] };
+  chapter(slug, { title, shortTitle, phase, summary }) {
+    this.current = { slug, title, shortTitle: shortTitle ?? title, phase: phase ?? '', summary: summary ?? '', steps: [] };
     this.chapters.push(this.current);
     const shotDir = join(this.dir, 'shots', slug);
     rmSync(shotDir, { recursive: true, force: true });
@@ -107,9 +107,10 @@ export class Walkthrough {
     }
   }
 
-  async step(title, devices, { summary = '' } = {}) {
+  async step(title, devices, { summary = '', roles = [] } = {}) {
     if (!this.current) this.chapter('walkthrough', { title: 'Bout-Night Walkthrough', summary: '' });
     const slug = this.current.slug;
+    mkdirSync(join(this.dir, 'shots', slug), { recursive: true });
     const n = this.current.steps.length + 1;
     const prefix = String(n).padStart(2, '0');
     const shots = [];
@@ -143,11 +144,12 @@ export class Walkthrough {
         }
       }
     }
-    this.current.steps.push({ n, title, summary, shots });
+    this.current.steps.push({ n, title, summary, roles, shots });
   }
 
   write() {
     const chapDir = join(this.dir, 'chapters');
+    mkdirSync(chapDir, { recursive: true });
     for (const c of this.chapters) {
       writeFileSync(join(chapDir, `${c.slug}.json`), JSON.stringify(c, null, 2));
     }

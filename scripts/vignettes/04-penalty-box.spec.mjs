@@ -1,0 +1,120 @@
+import { test, expect } from '../../web/node_modules/@playwright/test/index.mjs';
+import { Walkthrough } from './walkthrough.mjs';
+import { assertNoQaFindings, setupBout, VIEWPORTS, WALKTHROUGH_DIR } from './lib/bout-fixture.mjs';
+
+test('penalty box timing, +1 pen/stand/release, 3rd blocker queue, pause/resume, jammer swap, and box substitution', async ({ browser }) => {
+  const wt = new Walkthrough(WALKTHROUGH_DIR);
+  wt.chapter('penalty-box', {
+    title: 'Penalty Box Operations',
+    shortTitle: 'Penalty Box',
+    phase: 'Live Bout',
+    summary: 'Seated 30-second timers with +1 pen and Stand/Release, 3rd-Blocker In Queue, Pause/Resume, WFTDA Jammer Swap immediate release, and between-jams Box Substitution.',
+  });
+
+  const { code, claim, device } = await setupBout(browser, {
+    title: 'Penalty Box Operations',
+    homeColor: '#ec4899',
+    awayColor: '#15803d',
+  });
+  const arena = (await device(VIEWPORTS.wide, `/b/${code}?mode=arena`)).page;
+  const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const plt1 = await claim(VIEWPORTS.phone, 'plt1', 'Taylor');
+  const plt2 = await claim(VIEWPORTS.phone, 'plt2', 'Jordan');
+  const pbt = await claim(VIEWPORTS.tablet, 'pbt', 'Bo');
+
+  // Declare Jam 1 lineups so PBT knows Jammer (#3) vs. Blockers (#7, #12, #21)
+  const assignPos = async (page, num, pos) => {
+    await page.locator('.plt-skater-btn').filter({ has: page.locator('strong', { hasText: new RegExp(`^${num}$`) }) }).click();
+    await page.locator('.plt-popover').getByRole('button', { name: pos, exact: true }).click();
+  };
+  for (const plt of [plt1, plt2]) {
+    await assignPos(plt.page, '3', 'Jammer');
+    for (const num of ['7', '12', '21']) {
+      await assignPos(plt.page, num, 'Blocker');
+    }
+    await plt.page.getByRole('button', { name: /Save .*lineup|Save lineup/ }).click();
+  }
+
+  await sbo.page.getByRole('button', { name: 'Start jam' }).click();
+  await expect(arena.getByText(/Period 1 · Jam 1 · Jam/)).toBeVisible();
+
+  // 1. Basic PBT controls: seat Away #7, +1 pen, Stand toggle, Release
+  await pbt.page.getByRole('radio', { name: 'Track Titans' }).click();
+  await pbt.page.locator('.nso-grid.skaters').getByRole('button', { name: /^7/ }).click();
+  await expect(pbt.page.locator('.box-trip')).toHaveCount(1);
+  await pbt.page.getByRole('button', { name: '+1 pen' }).click();
+  await pbt.page.getByRole('button', { name: 'Stand', exact: true }).click();
+  await wt.step(
+    'Seated skater with live 30s countdown, +1 penalty, and Stand cue',
+    { 'pbt-active': pbt.page },
+    {
+      summary: 'Seat any skater in one tap, add extra penalties on the fly with +1 pen, toggle Stand at 10 seconds remaining, and tap Release when cleared.',
+      roles: ['penalty-box'],
+    },
+  );
+  await pbt.page.getByRole('button', { name: 'Release' }).click();
+  await expect(pbt.page.locator('.box-trip')).toHaveCount(0);
+
+  // 2. 3rd Blocker In Queue (WFTDA 4.4.1) + Pause/Resume
+  await pbt.page.getByRole('radio', { name: 'Rink Rockets' }).click();
+  const homeBox = pbt.page.locator('.box-card').first();
+  for (const num of ['7', '12', '21']) {
+    await pbt.page.locator('.nso-grid.skaters').getByRole('button', { name: new RegExp(`^${num}$`) }).click();
+  }
+  await expect(homeBox.locator('.box-trip')).toHaveCount(3);
+  await expect(homeBox.getByText('Queued', { exact: true })).toBeVisible();
+
+  const trip7 = homeBox.locator('.box-trip').filter({ hasText: '#7' });
+  await trip7.getByRole('button', { name: 'Pause' }).click();
+  await expect(trip7.getByRole('button', { name: 'Resume' })).toBeVisible();
+  await trip7.getByRole('button', { name: 'Resume' }).click();
+  await expect(trip7.getByRole('button', { name: 'Pause' })).toBeVisible();
+  await wt.step(
+    '3rd Blocker In Queue (WFTDA 4.4.1) and per-seat Pause/Resume',
+    { pbt: pbt.page, arena },
+    {
+      summary: 'When two Home blockers (#7, #12) occupy the blocker seats, seating a 3rd blocker (#21) automatically marks them Queued until a seat opens; individual timers can be paused/resumed anytime.',
+      roles: ['penalty-box'],
+    },
+  );
+
+  // 3. WFTDA Jammer Swap (4.4.2): Home Jammer #3 sits, then Away Jammer #3 sits -> Home #3 released immediately
+  await pbt.page.locator('.nso-grid.skaters').getByRole('button', { name: /^3$/ }).click();
+  await expect(homeBox.locator('.box-trip').filter({ hasText: '#3' })).toBeVisible();
+  await pbt.page.waitForTimeout(1200);
+  await pbt.page.getByRole('radio', { name: 'Track Titans' }).click();
+  await pbt.page.locator('.nso-grid.skaters').getByRole('button', { name: /^3$/ }).click();
+  await expect(homeBox.locator('.box-trip').filter({ hasText: '#3' })).toHaveCount(0);
+  const awayBox = pbt.page.locator('.box-card').nth(1);
+  await expect(awayBox.locator('.box-trip').filter({ hasText: '#3' })).toBeVisible();
+  await wt.step(
+    'WFTDA Jammer Swap: opposing Jammer sits and first Jammer is released immediately',
+    { pbt: pbt.page, arena },
+    {
+      summary: 'When Away Jammer #3 enters the box while Home Jammer #3 is already seated, bout.day automatically releases Home #3 and shortens Away #3’s remaining time per WFTDA 4.4.2.',
+      roles: ['penalty-box'],
+    },
+  );
+
+  // 4. End jam -> Between-jams Penalty Box Substitution: #33 takes over #7's remaining time
+  await sbo.page.getByRole('button', { name: 'End jam' }).click();
+  await expect(arena.locator('.phase-line')).toContainText('Lineup');
+  await expect(trip7.getByRole('button', { name: 'Sub' })).toBeEnabled();
+  await trip7.getByRole('button', { name: 'Sub' }).click();
+  const subDialog = pbt.page.getByRole('dialog', { name: 'substitute box skater' });
+  await expect(subDialog).toBeVisible();
+  await subDialog.getByLabel('Substitute skater').selectOption({ label: '#33 Rocket 33' });
+  await subDialog.getByRole('button', { name: 'Substitute' }).click();
+  await expect(homeBox.getByText('#7 (sub #33)')).toBeVisible();
+  await wt.step(
+    'Between-jams Penalty Box Substitution (#7 → sub #33)',
+    { pbt: pbt.page },
+    {
+      summary: 'Between jams, tap Sub on any seated skater to transfer their remaining box time to a substitute skater cleanly while keeping the audit trail intact.',
+      roles: ['penalty-box'],
+    },
+  );
+
+  wt.write();
+  assertNoQaFindings(wt);
+});

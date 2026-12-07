@@ -4,5 +4,5 @@
 set -euo pipefail
 
 export JAMLINE_WALKTHROUGH_DIR="$PWD/web/public/docs/help"
-rm -rf "$JAMLINE_WALKTHROUGH_DIR/chapters" "$JAMLINE_WALKTHROUGH_DIR/shots"
+rm -rf "$JAMLINE_WALKTHROUGH_DIR"
 exec mise run web:vignettes

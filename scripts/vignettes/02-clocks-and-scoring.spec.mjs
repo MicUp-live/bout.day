@@ -1,0 +1,145 @@
+import { test, expect } from '../../web/node_modules/@playwright/test/index.mjs';
+import { Walkthrough } from './walkthrough.mjs';
+import { assertNoQaFindings, setupBout, VIEWPORTS, WALKTHROUGH_DIR } from './lib/bout-fixture.mjs';
+
+test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeouts, and official reviews', async ({ browser }) => {
+  const wt = new Walkthrough(WALKTHROUGH_DIR);
+  wt.chapter('clocks-and-scoring', {
+    title: 'Clocks, Scoring & Timeouts',
+    shortTitle: 'Clocks & Scoring',
+    phase: 'Live Bout',
+    summary: 'Active eJT & SBO jam control with Undo recovery, solo and split Scorekeepers, Black vs. White contrast, Star Pass/Call-Off, Team Timeouts, and Official Reviews.',
+  });
+
+  const { code, claim, device } = await setupBout(browser, {
+    title: 'Clocks & Scoring',
+    homeColor: '#000000',
+    awayColor: '#ffffff',
+  });
+  const arena = (await device(VIEWPORTS.wide, `/b/${code}?mode=arena`)).page;
+  const fan = (await device(VIEWPORTS.phone, `/b/${code}`)).page;
+  const projector = (await device(VIEWPORTS.projector, `/b/${code}?mode=projector`)).page;
+  const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const jt = await claim(VIEWPORTS.phone, 'jt', 'Drew');
+  const sk = await claim(VIEWPORTS.tablet, 'sk', 'Casey');
+  const sk1 = await claim(VIEWPORTS.phone, 'sk1', 'Sam');
+  const sk2 = await claim(VIEWPORTS.phone, 'sk2', 'Riley');
+
+  // 1. Active eJT starts Jam 1 from infield -> Undo -> restarts cleanly (CRG #913/#988 guard)
+  await jt.page.getByRole('button', { name: 'Start jam' }).click();
+  await expect(arena.getByText(/Period 1 · Jam 1 · Jam/)).toBeVisible();
+  await jt.page.getByRole('button', { name: 'Undo' }).click();
+  await expect(arena.locator('.phase-line')).toContainText('Pre-game');
+  await jt.page.getByRole('button', { name: 'Start jam' }).click();
+  await expect(arena.getByText(/Period 1 · Jam 1 · Jam/)).toBeVisible();
+  await wt.step(
+    'Active eJT infield start, early-start Undo, and clean restart',
+    { 'jt-active-phone': jt.page, sbo: sbo.page, arena },
+    {
+      summary: 'Crews that use an electronic Jam Timer can start jams from the infield phone and immediately Undo an accidental early tap without burning Jam 1.',
+      roles: ['sbo-jt'],
+    },
+  );
+
+  // 2. Solo Scorekeeper scores Home (Lead + 4 + Star Pass + 3 = 7) and Away (Lost + 2)
+  const homeCard = sk.page.locator('.scorer-card.home');
+  const awayCard = sk.page.locator('.scorer-card.away');
+  await homeCard.getByRole('button', { name: 'Lead' }).click();
+  await homeCard.getByRole('button', { name: 'Next trip' }).click();
+  await homeCard.getByRole('button', { name: '4', exact: true }).click();
+  await homeCard.getByRole('button', { name: 'Next trip' }).click();
+  await homeCard.getByRole('button', { name: 'Star pass' }).click();
+  await homeCard.getByRole('button', { name: '3', exact: true }).click();
+
+  await awayCard.getByRole('button', { name: 'Lost' }).click();
+  await awayCard.getByRole('button', { name: 'Next trip' }).click();
+  await awayCard.getByRole('button', { name: '2', exact: true }).click();
+
+  await expect(arena.getByTestId('score-home')).toHaveText('7');
+  await expect(arena.getByTestId('score-away')).toHaveText('2');
+  await expect(arena.getByText('Star pass', { exact: true })).toBeVisible();
+  await expect(projector.getByTestId('score-home')).toHaveText('7');
+  await wt.step(
+    'Black vs. White jerseys: Solo Scorekeeper, Arena TV, Projector, and Fan Phone',
+    { 'sk-both-live': sk.page, arena, projector, phone: fan },
+    {
+      summary: 'High-contrast jersey framing keeps pure Black (#000) and White (#fff) teams legible across dark Arena TVs, bright Projector walls, Fan phones, and the Solo Both-Teams Scorekeeper.',
+      roles: ['scorekeeper', 'displays'],
+    },
+  );
+
+  // 3. Showcase split Home/Away Scorekeepers (sk1, sk2) and Solo SK on phone
+  await sk.page.setViewportSize(VIEWPORTS.phone);
+  await expect(sk.page.getByRole('button', { name: 'Next trip' }).first()).toBeVisible();
+  await wt.step(
+    'Split vs. Solo Scorekeeper layouts (sk1 Home, sk2 Away, sk Both Teams on phone)',
+    { 'sk1-home': sk1.page, 'sk2-away': sk2.page, 'sk-both-phone': sk.page },
+    {
+      summary: 'Run two dedicated scorekeepers for sanctioned bouts or a single stacked phone/tablet operator for scrimmages—all views stay synchronized in real time.',
+      roles: ['scorekeeper'],
+    },
+  );
+  await sk.page.setViewportSize(VIEWPORTS.tablet);
+
+  // 4. Accidental End Jam -> SBO Undo -> Jam resumes cleanly
+  await sbo.page.getByRole('button', { name: 'End jam' }).click();
+  await expect(arena.locator('.phase-line')).toContainText('Lineup');
+  await sbo.page.getByRole('button', { name: 'Undo' }).click();
+  await expect(arena.getByText(/Period 1 · Jam 1 · Jam/)).toBeVisible();
+  await wt.step(
+    'SBO Undo reverses an accidental jam call-off',
+    { sbo: sbo.page, arena },
+    {
+      summary: 'One tap on Undo (or keyboard Z) restores the running jam clock and period clock anchor if End Jam is triggered early.',
+      roles: ['sbo-jt'],
+    },
+  );
+
+  // 5. Clear illegal Star Pass, Remove Trip, and Lead Jammer Call-Off
+  await homeCard.getByRole('button', { name: 'Clear star pass' }).click();
+  await homeCard.getByRole('button', { name: 'Remove trip' }).click();
+  await expect(arena.getByTestId('score-home')).toHaveText('4');
+  await homeCard.getByRole('button', { name: 'Call off' }).click();
+  await expect(arena.locator('.phase-line')).toContainText('Lineup');
+  await wt.step(
+    'Clear Star Pass, Remove Trip, and Lead Jammer Call-Off',
+    { sk: sk.page, arena, phone: fan },
+    {
+      summary: 'Scorekeepers can unwind an illegal star pass, remove an extra trip, and record Lead Jammer Call-Off cleanly—all updates propagate immediately to venue displays.',
+      roles: ['scorekeeper', 'sbo-jt'],
+    },
+  );
+
+  // 6. Home Team Timeout (TO 3 -> 2) + Timeout Start-Jam guard (CRG #757)
+  await sbo.page.getByRole('button', { name: 'Home timeout' }).click();
+  await expect(arena.locator('.phase-line')).toContainText('Timeout');
+  await expect(sbo.page.getByRole('button', { name: 'Start jam' })).toBeDisabled();
+  await expect(arena.locator('.home')).toContainText('TO 2');
+  await wt.step(
+    'Home Team Timeout decrements TO pips (3 → 2) and guards Start Jam',
+    { sbo: sbo.page, arena, phone: fan },
+    {
+      summary: 'Calling a Team Timeout decrements the team’s timeout counter across every display and disables Start Jam until the timeout is ended.',
+      roles: ['sbo-jt', 'displays'],
+    },
+  );
+
+  // 7. End Home timeout -> Away Official Review -> Review retained (OR stays 1)
+  await sbo.page.getByRole('button', { name: 'End timeout' }).click();
+  await expect(arena.locator('.phase-line')).toContainText('Lineup');
+  await sbo.page.getByRole('button', { name: 'Away review' }).click();
+  await expect(sbo.page.getByRole('button', { name: 'Review retained' })).toBeVisible();
+  await sbo.page.getByRole('button', { name: 'Review retained' }).click();
+  await expect(arena.locator('.away')).toContainText('OR 1');
+  await wt.step(
+    'Away Official Review retained restores the OR pip to 1',
+    { sbo: sbo.page, arena },
+    {
+      summary: 'Marking an Official Review as retained restores the team’s OR indicator automatically for both the scoreboard and StatsBook.',
+      roles: ['sbo-jt'],
+    },
+  );
+
+  wt.write();
+  assertNoQaFindings(wt);
+});

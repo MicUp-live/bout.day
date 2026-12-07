@@ -25,6 +25,102 @@ export function sanitizeDisplayUrl(rawUrl) {
   return qs ? `${pathname}?${qs}` : pathname;
 }
 
+export const ROLE_GUIDES = [
+  {
+    id: 'hnso',
+    slug: 'role-hnso',
+    title: 'Head NSO (HNSO)',
+    shortTitle: 'Head NSO',
+    codes: ['hnso'],
+    summary: 'Pre-bout setup, QR crew onboarding, safe read-only peek & takeover, live penalty/roster edits, expulsions, and StatsBook export.',
+    intro: [
+      'Only the Head NSO signs in—volunteers join via QR code or 6-digit PIN with zero account creation.',
+      'Tap any station to inspect it read-only without interrupting the active NSO; toggle Take control only when you need to intervene.',
+      'All Penalties, Edit rosters, Remove skater, Finalize bout, and Export StatsBook live in one zero-scroll Mission Control Hub.',
+    ],
+  },
+  {
+    id: 'sbo-jt',
+    slug: 'role-sbo-jt',
+    title: 'Scoreboard Operator & Jam Timer (SBO / eJT)',
+    shortTitle: 'SBO & Jam Timer',
+    codes: ['sbo', 'jt'],
+    summary: 'Master Clock control, keyboard shortcuts, Undo recovery, timeouts & official reviews, Overtime, active eJT infield control, and clock failover.',
+    intro: [
+      'SBO holds the single Master Clock lease (Space for Start/End Jam, T for Timeout, Z for Undo); Start Jam is automatically guarded during active timeouts.',
+      'Jam Timer (jt) defaults to a zero-login read-only infield clock, or can be claimed as an active eJT for thumb-friendly Start/End Jam and Undo.',
+      'If an SBO device dies mid-bout, approving a spare device transfers the Master Clock lease atomically and demotes the old device to Standby.',
+    ],
+  },
+  {
+    id: 'scorekeeper',
+    slug: 'role-scorekeeper',
+    title: 'Scorekeeper (SK / SK1 / SK2)',
+    shortTitle: 'Scorekeeper',
+    codes: ['sk', 'sk1', 'sk2'],
+    summary: 'Solo both-teams or split Home/Away scoring decks, Lead/Lost/Call-Off toggles, Star Pass & Clear Star Pass, and offline outbox resilience.',
+    intro: [
+      'Staff two dedicated scorekeepers (sk1 Home, sk2 Away) or one solo operator (sk Both Teams) on tablet or phone.',
+      'Quick 0–4 trip buttons, Lead/Lost/Call-Off toggles, Star Pass (and Clear Star Pass), and Remove Trip keep pace with fast jams.',
+      'Brief Wi-Fi drops buffer taps locally in an IndexedDB FIFO outbox and flush in order automatically on reconnect.',
+    ],
+  },
+  {
+    id: 'penalty-tracker',
+    slug: 'role-penalty-tracker',
+    title: 'Penalty Tracker (PT / PT1 / PT2)',
+    shortTitle: 'Penalty Tracker',
+    codes: ['pt', 'pt1', 'pt2'],
+    summary: 'Zero-scroll 3-tab penalty entry matching referee call order, 20-second quick Undo, and automatic 7-penalty foul-out tracking.',
+    intro: [
+      'Switch between By Team (Team → # → Code), By Number (# → Team → Code), and By Penalty (Code → # → Team) depending on how refs call penalties.',
+      'Every logged penalty surfaces a 20-second quick Undo bar for instant misclick recovery.',
+      'When a skater hits 7 penalties, foul-out status propagates live to Lineup Trackers and the HNSO Hub.',
+    ],
+  },
+  {
+    id: 'lineup-tracker',
+    slug: 'role-lineup-tracker',
+    title: 'Lineup Tracker (PLT / PLT1 / PLT2)',
+    shortTitle: 'Lineup Tracker',
+    codes: ['plt', 'plt1', 'plt2'],
+    summary: 'Solo or split lineup declarations with tap/hold-slide [Jammer | Blocker | Pivot] picker, Injury (Sit 3) lockouts, and foul-out/expulsion guards.',
+    intro: [
+      'Assign Jammer, Blocker, and Pivot per jam via a fast tap-to-open or press-slide-release popover on phone or tablet.',
+      'Fouled-out, injured (Sit 3), and expelled skaters are automatically disabled on the roster grid so ineligible skaters cannot be fielded.',
+      'Recording an Injury (Sit 3) stops the jam and locks the skater out for the next 3 jams automatically.',
+    ],
+  },
+  {
+    id: 'penalty-box',
+    slug: 'role-penalty-box',
+    title: 'Penalty Box Timer (PBT)',
+    shortTitle: 'Penalty Box Timer',
+    codes: ['pbt'],
+    summary: 'Side-by-side Home/Away 30-second countdowns, +1/-1 penalties, Stand/Release cues, 3rd-blocker Queue, Pause/Resume, Jammer Swap, and Box Substitution.',
+    intro: [
+      'Seat skaters from either team in one tap with live 30-second timers and Stand/Done cues.',
+      'Automatically queues a 3rd blocker (Queued badge), handles WFTDA Jammer Swap shortening/release, and supports Pause/Resume.',
+      'Between jams, use Sub to transfer remaining box time to a substitute skater cleanly.',
+    ],
+  },
+  {
+    id: 'displays',
+    slug: 'role-displays',
+    title: 'Venue Displays & Broadcast (Arena / Projector / LED / OBS / Fans)',
+    shortTitle: 'Displays & Broadcast',
+    codes: ['arena', 'projector', 'led', 'overlay'],
+    summary: 'Every spectator, venue, and stream output from one /b/:code route: Arena TV, high-contrast Projector, Low-res LED, OBS overlays, and Fan Phone.',
+    intro: [
+      'Launch Arena TV (?mode=arena), bright-room Projector (?mode=projector), Low-res LED (?mode=led), or transparent OBS Browser Sources directly from the HNSO Hub.',
+      'High-contrast jersey framing keeps even Black vs. White scrimmages legible across dark Arena TVs and white Projector walls.',
+      'Intermission and timeout sponsor slides run on Arena TV while OBS overlays, LED walls, and all NSO consoles stay strictly ad-free.',
+    ],
+  },
+];
+
+const ROLE_BY_ID = new Map(ROLE_GUIDES.map((r) => [r.id, r]));
+
 export const REFERENCE_GUIDES = [
   {
     slug: 'quickstart',
@@ -143,25 +239,33 @@ body {
 }
 a { color: var(--accent); text-underline-offset: 0.2em; }
 code { font-family: var(--mono); font-size: 0.88em; background: var(--surface-2); padding: 0.12rem 0.4rem; border-radius: 6px; }
-.layout { display: grid; grid-template-columns: 260px 1fr; min-block-size: 100dvh; }
+.layout { display: grid; grid-template-columns: 270px 1fr; min-block-size: 100dvh; }
 .sidebar {
   position: sticky; top: 0; block-size: 100dvh; overflow-y: auto;
   background: var(--surface); border-inline-end: 1px solid var(--line); padding: 1.25rem 1rem;
-  display: grid; align-content: start; gap: 1.15rem;
+  display: grid; align-content: start; gap: 1.1rem;
 }
 .brand { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; text-decoration: none; color: var(--text); }
 .brand strong { font-family: var(--font-display); font-size: 1.65rem; letter-spacing: 0.04em; text-transform: uppercase; }
-.nav-group { display: grid; gap: 0.25rem; }
+.nav-group { display: grid; gap: 0.2rem; }
 .nav-label { font-family: var(--font-display); font-size: 0.82rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); padding-inline: 0.5rem; margin-block-end: 0.15rem; }
 .nav-link {
-  display: block; padding: 0.42rem 0.6rem; border-radius: 8px; text-decoration: none; color: var(--text); font-size: 0.9rem;
+  display: flex; align-items: baseline; gap: 0.45rem; padding: 0.4rem 0.6rem; border-radius: 8px;
+  text-decoration: none; color: var(--text); font-size: 0.88rem;
 }
 .nav-link:hover { background: var(--surface-2); }
 .nav-link.active { background: rgba(34, 211, 238, 0.14); color: var(--accent); font-weight: 600; }
+.nav-num { font-family: var(--mono); font-size: 0.75rem; color: var(--muted); min-inline-size: 1.1rem; }
+.nav-link.active .nav-num { color: var(--accent); }
 .main { max-inline-size: 76rem; inline-size: 100%; margin-inline: auto; padding: 2rem 2.25rem 4rem; display: grid; gap: 1.75rem; align-content: start; }
-.page-head { border-block-end: 1px solid var(--line); padding-block-end: 1rem; display: grid; gap: 0.4rem; }
+.page-head { border-block-end: 1px solid var(--line); padding-block-end: 1rem; display: grid; gap: 0.45rem; }
+.page-kicker { font-family: var(--font-display); font-size: 0.88rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); }
 .page-head h1 { margin: 0; font-family: var(--font-display); font-size: clamp(2rem, 4vw, 2.8rem); text-transform: uppercase; letter-spacing: 0.03em; line-height: 1.05; }
 .page-head p { margin: 0; color: var(--muted); font-size: 1.02rem; }
+.stack { display: grid; gap: 0.85rem; }
+.section-head { display: grid; gap: 0.2rem; }
+.section-head h2 { margin: 0; font-family: var(--font-display); font-size: 1.65rem; text-transform: uppercase; letter-spacing: 0.03em; }
+.section-head p { margin: 0; color: var(--muted); font-size: 0.94rem; }
 .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: 1rem; }
 .hub-card {
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden;
@@ -169,12 +273,24 @@ code { font-family: var(--mono); font-size: 0.88em; background: var(--surface-2)
 }
 .hub-card:hover { border-color: var(--accent); }
 .hub-card img { inline-size: 100%; block-size: 165px; object-fit: cover; object-position: top; background: #090c12; border-block-end: 1px solid var(--line); }
-.hub-card-body { padding: 0.9rem 1rem; display: grid; gap: 0.35rem; }
+.hub-card-body { padding: 0.9rem 1rem; display: grid; gap: 0.4rem; }
+.hub-card-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; font-size: 0.76rem; color: var(--muted); }
 .hub-card h3 { margin: 0; font-family: var(--font-display); font-size: 1.3rem; text-transform: uppercase; letter-spacing: 0.03em; }
 .hub-card p { margin: 0; font-size: 0.88rem; color: var(--muted); }
-.step-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.25rem; display: grid; gap: 0.9rem; }
+.role-intro { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.15rem 1.4rem; display: grid; gap: 0.55rem; }
+.role-intro h2 { margin: 0; font-family: var(--font-display); font-size: 1.25rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent); }
+.step-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.25rem; display: grid; gap: 0.85rem; scroll-margin-top: 1.5rem; }
+.step-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.6rem; }
 .step-card h2 { margin: 0; font-family: var(--font-display); font-size: 1.55rem; text-transform: uppercase; letter-spacing: 0.03em; }
-.step-summary { margin: 0; color: var(--muted); font-size: 0.95rem; }
+.step-tags { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+.role-tag {
+  display: inline-block; padding: 0.12rem 0.55rem; border-radius: 999px; background: rgba(34, 211, 238, 0.1);
+  border: 1px solid rgba(34, 211, 238, 0.32); color: var(--accent); text-decoration: none; font-size: 0.76rem; font-weight: 600;
+}
+.role-tag:hover { background: rgba(34, 211, 238, 0.22); }
+.source-link { font-size: 0.8rem; color: var(--muted); text-decoration: none; }
+.source-link:hover { color: var(--accent); text-decoration: underline; }
+.step-summary { margin: 0; color: #cbd5e1; font-size: 0.96rem; }
 .shots { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; }
 figure {
   margin: 0; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px;
@@ -190,18 +306,35 @@ figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; ali
 .guide-body { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.4rem 1.6rem; display: grid; gap: 0.85rem; }
 .guide-body h3 { margin: 0.5rem 0 0; font-family: var(--font-display); font-size: 1.35rem; text-transform: uppercase; color: var(--accent); }
 .guide-list { margin: 0; padding-inline-start: 1.25rem; display: grid; gap: 0.55rem; }
+.pager {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;
+  border-block-start: 1px solid var(--line); padding-block-start: 1.25rem;
+}
+.pager-link {
+  display: grid; gap: 0.15rem; padding: 0.85rem 1rem; border-radius: var(--radius);
+  background: var(--surface); border: 1px solid var(--line); text-decoration: none; color: var(--text);
+  transition: border-color 120ms ease;
+}
+.pager-link:hover { border-color: var(--accent); }
+.pager-link.next { text-align: end; grid-column: 2; }
+.pager-dir { font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); font-family: var(--font-display); font-weight: 700; }
+.pager-title { font-family: var(--font-display); font-size: 1.2rem; text-transform: uppercase; letter-spacing: 0.03em; color: var(--accent); }
 dialog.lightbox {
-  background: rgba(8, 10, 16, 0.94); border: 1px solid var(--line); border-radius: var(--radius);
+  background: rgba(8, 10, 16, 0.96); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 1rem; max-inline-size: 95vw; max-block-size: 95dvh; color: var(--text);
 }
-dialog.lightbox::backdrop { background: rgba(0, 0, 0, 0.8); backdrop-filter: blur(4px); }
-dialog.lightbox img { display: block; max-inline-size: 90vw; max-block-size: 82dvh; margin-inline: auto; border-radius: 8px; }
-dialog.lightbox .lb-bar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-block-start: 0.65rem; font-size: 0.9rem; color: var(--muted); }
-dialog.lightbox button { background: var(--surface-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 0.35rem 0.8rem; cursor: pointer; }
+dialog.lightbox::backdrop { background: rgba(0, 0, 0, 0.82); backdrop-filter: blur(4px); }
+dialog.lightbox img { display: block; max-inline-size: 90vw; max-block-size: 80dvh; margin-inline: auto; border-radius: 8px; }
+dialog.lightbox .lb-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; margin-block-start: 0.75rem; font-size: 0.9rem; color: var(--muted); }
+dialog.lightbox .lb-actions { display: flex; align-items: center; gap: 0.45rem; }
+dialog.lightbox button { background: var(--surface-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 0.35rem 0.75rem; cursor: pointer; font-size: 0.85rem; }
+dialog.lightbox button:hover { border-color: var(--accent); }
 @media (width <= 820px) {
   .layout { grid-template-columns: 1fr; }
   .sidebar { position: static; block-size: auto; border-inline-end: none; border-block-end: 1px solid var(--line); }
   .main { padding: 1.25rem 1rem 3rem; }
+  .pager { grid-template-columns: 1fr; }
+  .pager-link.next { grid-column: auto; text-align: start; }
 }
 `;
 }
@@ -209,32 +342,92 @@ dialog.lightbox button { background: var(--surface-2); color: var(--text); borde
 export function getHelpJs() {
   return `const dlg = document.createElement('dialog');
 dlg.className = 'lightbox';
-dlg.innerHTML = '<img alt=""><div class="lb-bar"><span class="lb-cap"></span><button type="button">Close (Esc)</button></div>';
+dlg.innerHTML = '<img alt=""><div class="lb-bar"><span class="lb-cap"></span><div class="lb-actions"><button type="button" data-lb="prev" aria-label="Previous screenshot">← Prev</button><span class="lb-count"></span><button type="button" data-lb="next" aria-label="Next screenshot">Next →</button><button type="button" data-lb="close">Close (Esc)</button></div></div>';
 document.body.appendChild(dlg);
 const lbImg = dlg.querySelector('img');
 const lbCap = dlg.querySelector('.lb-cap');
-dlg.querySelector('button').addEventListener('click', () => dlg.close());
-dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+const lbCount = dlg.querySelector('.lb-count');
+let gallery = [];
+let idx = -1;
+
+function show(i) {
+  if (!gallery.length) return;
+  idx = (i + gallery.length) % gallery.length;
+  const img = gallery[idx];
+  lbImg.src = img.src;
+  lbImg.alt = img.alt;
+  const fig = img.closest('figure');
+  const stepTitle = img.closest('.step-card')?.querySelector('h2')?.textContent?.trim();
+  const cap = fig?.querySelector('figcaption')?.textContent?.trim() ?? img.alt;
+  lbCap.textContent = stepTitle ? stepTitle + ' — ' + cap : cap;
+  lbCount.textContent = (idx + 1) + ' / ' + gallery.length;
+}
+
+dlg.addEventListener('click', (e) => {
+  if (e.target === dlg) { dlg.close(); return; }
+  const act = e.target.closest('button')?.dataset.lb;
+  if (act === 'close') dlg.close();
+  else if (act === 'prev') show(idx - 1);
+  else if (act === 'next') show(idx + 1);
+});
+
+document.addEventListener('keydown', (e) => {
+  if (!dlg.open) return;
+  if (e.key === 'ArrowLeft') { e.preventDefault(); show(idx - 1); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); show(idx + 1); }
+});
+
 document.addEventListener('click', (e) => {
   const img = e.target.closest('figure img');
   if (!img) return;
-  lbImg.src = img.src;
-  lbImg.alt = img.alt;
-  lbCap.textContent = img.closest('figure')?.querySelector('figcaption')?.textContent?.trim() ?? img.alt;
+  gallery = [...document.querySelectorAll('figure img')];
+  show(gallery.indexOf(img));
   dlg.showModal();
 });
 `;
 }
 
-function renderShell({ activeSlug, title, chapters, content }) {
+function renderPager(prev, next) {
+  if (!prev && !next) return '';
+  return `<nav class="pager" aria-label="Chapter navigation">
+    ${prev ? `<a class="pager-link prev" href="${prev.href}"><span class="pager-dir">← Previous</span><span class="pager-title">${escapeHtml(prev.label)}</span></a>` : ''}
+    ${next ? `<a class="pager-link next" href="${next.href}"><span class="pager-dir">Next →</span><span class="pager-title">${escapeHtml(next.label)}</span></a>` : ''}
+  </nav>`;
+}
+
+function renderShots(shots) {
+  return `<div class="shots">
+    ${shots
+      .map(
+        (x) => `<figure>
+          <img src="${escapeHtml(x.relPath)}" alt="${escapeHtml(x.name)}" loading="lazy" />
+          <figcaption>
+            <span class="pill">${escapeHtml(x.name)}</span>
+            ${x.route ? `<span class="route-tag">${escapeHtml(x.route)}</span>` : ''}
+          </figcaption>
+        </figure>`,
+      )
+      .join('\n')}
+  </div>`;
+}
+
+function renderShell({ activeSlug, title, chapters, roleGuides, content }) {
+  const walkLinks = chapters
+    .map(
+      (c, i) =>
+        `<a class="nav-link ${activeSlug === c.slug ? 'active' : ''}" href="${c.slug}.html"><span class="nav-num">${i + 1}.</span><span>${escapeHtml(c.shortTitle || c.title)}</span></a>`,
+    )
+    .join('\n');
+  const roleLinks = roleGuides
+    .map(
+      (r) =>
+        `<a class="nav-link ${activeSlug === r.slug ? 'active' : ''}" href="${r.slug}.html">${escapeHtml(r.shortTitle)}</a>`,
+    )
+    .join('\n');
   const guideLinks = REFERENCE_GUIDES.map(
     (g) => `<a class="nav-link ${activeSlug === g.slug ? 'active' : ''}" href="${g.slug}.html">${escapeHtml(g.title)}</a>`,
   ).join('\n');
-  const walkLinks = chapters
-    .map(
-      (c) => `<a class="nav-link ${activeSlug === c.slug ? 'active' : ''}" href="${c.slug}.html">${escapeHtml(c.shortTitle || c.title)}</a>`,
-    )
-    .join('\n');
+
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -248,14 +441,18 @@ function renderShell({ activeSlug, title, chapters, content }) {
     <aside class="sidebar">
       <a class="brand" href="index.html"><strong>bout.day Help</strong></a>
       <a class="nav-link" href="/">← Back to bout.day</a>
+      <a class="nav-link ${activeSlug === 'index' ? 'active' : ''}" href="index.html">Help Center Hub</a>
+      <nav class="nav-group" aria-label="Bout-Night Walkthrough">
+        <span class="nav-label">Bout-Night Walkthrough</span>
+        ${walkLinks}
+      </nav>
+      <nav class="nav-group" aria-label="Station Guides by Role">
+        <span class="nav-label">By Officiating Role</span>
+        ${roleLinks}
+      </nav>
       <nav class="nav-group" aria-label="Reference Guides">
         <span class="nav-label">Reference Guides</span>
-        <a class="nav-link ${activeSlug === 'index' ? 'active' : ''}" href="index.html">Help Center Hub</a>
         ${guideLinks}
-      </nav>
-      <nav class="nav-group" aria-label="Visual Walkthroughs">
-        <span class="nav-label">Visual Walkthroughs</span>
-        ${walkLinks}
       </nav>
     </aside>
     <main class="main">${content}</main>
@@ -271,62 +468,154 @@ export function writeHelpCenter(outDir, chapters, findings) {
   writeFileSync(join(outDir, 'walkthrough.css'), getHelpCss());
   writeFileSync(join(outDir, 'walkthrough.js'), getHelpJs());
 
+  // Collect steps per role across all chapters in chronological order.
+  const roleBuckets = new Map(ROLE_GUIDES.map((r) => [r.id, []]));
+  for (const c of chapters) {
+    c.steps.forEach((s, idx) => {
+      for (const roleId of s.roles ?? []) {
+        if (roleBuckets.has(roleId)) {
+          roleBuckets.get(roleId).push({ chapter: c, stepIndex: idx + 1, step: s });
+        }
+      }
+    });
+  }
+  const activeRoleGuides = ROLE_GUIDES.filter((r) => (roleBuckets.get(r.id)?.length ?? 0) > 0);
+  const roleNavList = activeRoleGuides.length ? activeRoleGuides : ROLE_GUIDES;
+
   // 1. Reference guide pages
-  for (const g of REFERENCE_GUIDES) {
+  REFERENCE_GUIDES.forEach((g, idx) => {
+    const prev = idx > 0 ? { href: `${REFERENCE_GUIDES[idx - 1].slug}.html`, label: REFERENCE_GUIDES[idx - 1].title } : null;
+    const next = idx < REFERENCE_GUIDES.length - 1 ? { href: `${REFERENCE_GUIDES[idx + 1].slug}.html`, label: REFERENCE_GUIDES[idx + 1].title } : null;
     const content = `
       <header class="page-head">
+        <span class="page-kicker">Reference Guide</span>
         <h1>${escapeHtml(g.title)}</h1>
         <p>${escapeHtml(g.summary)}</p>
       </header>
       <article class="guide-body">${g.body}</article>
+      ${renderPager(prev, next)}
     `;
-    writeFileSync(join(outDir, `${g.slug}.html`), renderShell({ activeSlug: g.slug, title: g.title, chapters, content }));
-  }
+    writeFileSync(
+      join(outDir, `${g.slug}.html`),
+      renderShell({ activeSlug: g.slug, title: g.title, chapters, roleGuides: roleNavList, content }),
+    );
+  });
 
-  // 2. Visual walkthrough pages (one per chapter)
-  for (const c of chapters) {
+  // 2. Bout-Night Walkthrough chapter pages
+  chapters.forEach((c, cIdx) => {
     const stepsHtml = c.steps
-      .map(
-        (s, idx) => `
-      <section class="step-card">
-        <h2>${idx + 1}. ${escapeHtml(s.title)}</h2>
-        ${s.summary ? `<p class="step-summary">${escapeHtml(s.summary)}</p>` : ''}
-        <div class="shots">
-          ${s.shots
-            .map(
-              (x) => `<figure>
-                <img src="${escapeHtml(x.relPath)}" alt="${escapeHtml(x.name)}" loading="lazy" />
-                <figcaption>
-                  <span class="pill">${escapeHtml(x.name)}</span>
-                  ${x.route ? `<span class="route-tag">${escapeHtml(x.route)}</span>` : ''}
-                </figcaption>
-              </figure>`,
-            )
-            .join('\n')}
+      .map((s, idx) => {
+        const rolePills = (s.roles ?? [])
+          .map((id) => ROLE_BY_ID.get(id))
+          .filter(Boolean)
+          .map((r) => `<a class="role-tag" href="${r.slug}.html">${escapeHtml(r.shortTitle)}</a>`)
+          .join('');
+        return `
+      <section class="step-card" id="step-${idx + 1}">
+        <div class="step-head">
+          <h2>${idx + 1}. ${escapeHtml(s.title)}</h2>
+          ${rolePills ? `<div class="step-tags">${rolePills}</div>` : ''}
         </div>
-      </section>`,
-      )
+        ${s.summary ? `<p class="step-summary">${escapeHtml(s.summary)}</p>` : ''}
+        ${renderShots(s.shots)}
+      </section>`;
+      })
       .join('\n');
+
+    const prev = cIdx > 0 ? { href: `${chapters[cIdx - 1].slug}.html`, label: `${cIdx}. ${chapters[cIdx - 1].shortTitle || chapters[cIdx - 1].title}` } : null;
+    const next =
+      cIdx < chapters.length - 1
+        ? { href: `${chapters[cIdx + 1].slug}.html`, label: `${cIdx + 2}. ${chapters[cIdx + 1].shortTitle || chapters[cIdx + 1].title}` }
+        : { href: `${roleNavList[0].slug}.html`, label: `Station Guides: ${roleNavList[0].shortTitle}` };
 
     const content = `
       <header class="page-head">
+        <span class="page-kicker">Chapter ${cIdx + 1} of ${chapters.length}${c.phase ? ` · ${escapeHtml(c.phase)}` : ''}</span>
         <h1>${escapeHtml(c.title)}</h1>
         <p>${escapeHtml(c.summary)}</p>
       </header>
       ${stepsHtml}
+      ${renderPager(prev, next)}
     `;
-    writeFileSync(join(outDir, `${c.slug}.html`), renderShell({ activeSlug: c.slug, title: c.title, chapters, content }));
-  }
+    writeFileSync(
+      join(outDir, `${c.slug}.html`),
+      renderShell({ activeSlug: c.slug, title: c.title, chapters, roleGuides: roleNavList, content }),
+    );
+  });
 
-  // 3. Help Center Hub (index.html)
+  // 3. Role-by-Role Station Guide pages
+  roleNavList.forEach((r, rIdx) => {
+    const items = roleBuckets.get(r.id) ?? [];
+    const introHtml = r.intro?.length
+      ? `<section class="role-intro">
+          <h2>Station Overview</h2>
+          <ul class="guide-list">${r.intro.map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>
+        </section>`
+      : '';
+    const stepsHtml = items
+      .map(
+        ({ chapter, stepIndex, step }, idx) => `
+      <section class="step-card" id="step-${idx + 1}">
+        <div class="step-head">
+          <h2>${idx + 1}. ${escapeHtml(step.title)}</h2>
+          <a class="source-link" href="${chapter.slug}.html#step-${stepIndex}">In Bout-Night: ${escapeHtml(chapter.shortTitle || chapter.title)} →</a>
+        </div>
+        ${step.summary ? `<p class="step-summary">${escapeHtml(step.summary)}</p>` : ''}
+        ${renderShots(step.shots)}
+      </section>`,
+      )
+      .join('\n');
+
+    const prev = rIdx > 0 ? { href: `${roleNavList[rIdx - 1].slug}.html`, label: roleNavList[rIdx - 1].shortTitle } : null;
+    const next = rIdx < roleNavList.length - 1 ? { href: `${roleNavList[rIdx + 1].slug}.html`, label: roleNavList[rIdx + 1].shortTitle } : null;
+
+    const content = `
+      <header class="page-head">
+        <span class="page-kicker">Station Guide · ${r.codes.map((c) => `<code>${escapeHtml(c)}</code>`).join(' ')}</span>
+        <h1>${escapeHtml(r.title)}</h1>
+        <p>${escapeHtml(r.summary)}</p>
+      </header>
+      ${introHtml}
+      ${stepsHtml}
+      ${renderPager(prev, next)}
+    `;
+    writeFileSync(
+      join(outDir, `${r.slug}.html`),
+      renderShell({ activeSlug: r.slug, title: r.title, chapters, roleGuides: roleNavList, content }),
+    );
+  });
+
+  // 4. Help Center Hub (index.html)
   const walkCards = chapters
-    .map((c) => {
+    .map((c, i) => {
       const thumb = c.steps.flatMap((s) => s.shots).find((x) => !x.name.includes('scrolled')) ?? c.steps[0]?.shots[0];
       return `<a class="hub-card" href="${c.slug}.html">
         ${thumb ? `<img src="${escapeHtml(thumb.relPath)}" alt="${escapeHtml(c.title)}" loading="lazy" />` : ''}
         <div class="hub-card-body">
+          <div class="hub-card-meta">
+            <span class="pill">Chapter ${i + 1}</span>
+            <span>${c.steps.length} ${c.steps.length === 1 ? 'step' : 'steps'}</span>
+          </div>
           <h3>${escapeHtml(c.shortTitle || c.title)}</h3>
           <p>${escapeHtml(c.summary)}</p>
+        </div>
+      </a>`;
+    })
+    .join('\n');
+
+  const roleCards = roleNavList
+    .map((r) => {
+      const items = roleBuckets.get(r.id) ?? [];
+      const thumb = items.flatMap((x) => x.step.shots).find((x) => !x.name.includes('scrolled')) ?? items[0]?.step.shots[0];
+      return `<a class="hub-card" href="${r.slug}.html">
+        ${thumb ? `<img src="${escapeHtml(thumb.relPath)}" alt="${escapeHtml(r.title)}" loading="lazy" />` : ''}
+        <div class="hub-card-body">
+          <div class="hub-card-meta">
+            <span class="pill">${escapeHtml(r.codes.join(' · '))}</span>
+            <span>${items.length} ${items.length === 1 ? 'walkthrough' : 'walkthroughs'}</span>
+          </div>
+          <h3>${escapeHtml(r.shortTitle)}</h3>
+          <p>${escapeHtml(r.summary)}</p>
         </div>
       </a>`;
     })
@@ -344,17 +633,44 @@ export function writeHelpCenter(outDir, chapters, findings) {
   const hubContent = `
     <header class="page-head">
       <h1>bout.day Help Center</h1>
-      <p>Live roller derby scoreboards, NSO consoles, and venue displays—verified automatically from real multi-device browser walkthroughs.</p>
+      <p>Visual walkthroughs for Head NSOs evaluating bout.day from setup to StatsBook export, plus role-specific station guides for every volunteer official.</p>
     </header>
     <section class="stack">
-      <h2>Visual Walkthroughs</h2>
+      <div class="section-head">
+        <h2>Bout-Night Walkthrough</h2>
+        <p>Follow a complete bout in chronological order—every screenshot is captured automatically from live multi-device runs.</p>
+      </div>
       <div class="card-grid">${walkCards}</div>
     </section>
     <section class="stack">
-      <h2>Reference Guides</h2>
+      <div class="section-head">
+        <h2>Station Guides by Role</h2>
+        <p>Share a single station link with each volunteer lead so they only see the screens and controls for their position.</p>
+      </div>
+      <div class="card-grid">${roleCards}</div>
+    </section>
+    <section class="stack">
+      <div class="section-head">
+        <h2>Reference Guides</h2>
+        <p>Quick-start setup, role mappings, display URLs, offline failover details, and common questions.</p>
+      </div>
       <div class="card-grid">${guideCards}</div>
     </section>
   `;
-  writeFileSync(join(outDir, 'index.html'), renderShell({ activeSlug: 'index', title: 'Help Center', chapters, content: hubContent }));
-  writeFileSync(join(outDir, 'manifest.json'), JSON.stringify({ chapters: chapters.map((c) => ({ slug: c.slug, title: c.title, steps: c.steps.length })), findings }, null, 2));
+  writeFileSync(
+    join(outDir, 'index.html'),
+    renderShell({ activeSlug: 'index', title: 'Help Center', chapters, roleGuides: roleNavList, content: hubContent }),
+  );
+  writeFileSync(
+    join(outDir, 'manifest.json'),
+    JSON.stringify(
+      {
+        chapters: chapters.map((c) => ({ slug: c.slug, title: c.title, steps: c.steps.length })),
+        roles: roleNavList.map((r) => ({ slug: r.slug, title: r.title, steps: (roleBuckets.get(r.id) ?? []).length })),
+        findings,
+      },
+      null,
+      2,
+    ),
+  );
 }
