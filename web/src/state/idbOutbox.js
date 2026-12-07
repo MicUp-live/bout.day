@@ -64,9 +64,9 @@ export function createOutbox(boutId, { token, onResult, onDrop, onDemote, onResy
           count.value = rest.length;
           onResult?.(data, rest.length > 0);
         } catch (err) {
-          if (!(err instanceof ApiError)) {
-            // Network failure: keep the queue and retry; order is preserved because nothing behind it is sent.
-            retryTimer = setTimeout(flush, 2000);
+          if (!(err instanceof ApiError) || err.status >= 500 || err.status === 429) {
+            // Network failure or transient server/rate-limit error: keep the queue and retry with the same Idempotency-Key.
+            retryTimer = setTimeout(flush, 1500);
             break;
           }
           if (err.code === 'LEASE_STALE' || err.code === 'BOUT_FINAL' || err.status === 401) {

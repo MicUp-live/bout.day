@@ -38,6 +38,18 @@ test('jammer swap, 3rd blocker queue, box pause and substitution, injury sit-3, 
     await page.locator('.plt-skater-btn').filter({ has: page.locator('strong', { hasText: new RegExp(`^${num}$`) }) }).click();
     await page.locator('.plt-popover').getByRole('button', { name: pos, exact: true }).click();
   };
+  const pltBoth = await claim(VIEWPORTS.phone, 'plt', 'Casey');
+  await assignPos(pltBoth.page, '3', 'Jammer');
+  await assignPos(pltBoth.page, '7', 'Blocker');
+  // Open the [Jammer | Blocker | Pivot] popover on #12 so it is showcased in the Help Center walkthrough
+  await pltBoth.page.locator('.plt-skater-btn').filter({ has: pltBoth.page.locator('strong', { hasText: /^12$/ }) }).click();
+  await expect(pltBoth.page.locator('.plt-popover')).toBeVisible();
+  await wt.step('Solo Both-Teams Lineup Tracker (plt) with [Jammer | Blocker | Pivot] tap/hold-slide picker', {
+    'plt-both-phone': pltBoth.page,
+  });
+  await pltBoth.page.locator('.plt-popover').getByRole('button', { name: 'Blocker', exact: true }).click();
+  await pltBoth.context.close();
+
   for (const plt of [plt1, plt2]) {
     await assignPos(plt.page, '3', 'Jammer');
     for (const num of ['7', '12', '21']) {

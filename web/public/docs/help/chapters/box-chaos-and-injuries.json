@@ -6,29 +6,19 @@
   "steps": [
     {
       "n": 1,
-      "title": "3rd Home blocker (#21) enters Queue while #7 and #12 occupy the two blocker seats",
+      "title": "Solo Both-Teams Lineup Tracker (plt) with [Jammer | Blocker | Pivot] tap/hold-slide picker",
       "summary": "",
       "shots": [
         {
-          "name": "pbt",
-          "relPath": "shots/box-chaos-and-injuries/01-pbt.png",
-          "route": "/b/:code/nso/pbt"
-        },
-        {
-          "name": "pbt (scrolled)",
-          "relPath": "shots/box-chaos-and-injuries/01-pbt-scrolled.png",
-          "route": "/b/:code/nso/pbt"
-        },
-        {
-          "name": "arena",
-          "relPath": "shots/box-chaos-and-injuries/01-arena.png",
-          "route": "/b/:code?mode=arena"
+          "name": "plt-both-phone",
+          "relPath": "shots/box-chaos-and-injuries/01-plt-both-phone.png",
+          "route": "/b/:code/nso/plt"
         }
       ]
     },
     {
       "n": 2,
-      "title": "Jammer Swap: Away Jammer #3 sits and Home Jammer #3 is immediately released",
+      "title": "3rd Home blocker (#21) enters Queue while #7 and #12 occupy the two blocker seats",
       "summary": "",
       "shots": [
         {
@@ -50,18 +40,18 @@
     },
     {
       "n": 3,
-      "title": "PLT Injury (Sit 3) stops the jam and disables #45 for the next 3 jams",
+      "title": "Jammer Swap: Away Jammer #3 sits and Home Jammer #3 is immediately released",
       "summary": "",
       "shots": [
         {
-          "name": "plt1",
-          "relPath": "shots/box-chaos-and-injuries/03-plt1.png",
-          "route": "/b/:code/nso/plt1"
+          "name": "pbt",
+          "relPath": "shots/box-chaos-and-injuries/03-pbt.png",
+          "route": "/b/:code/nso/pbt"
         },
         {
-          "name": "plt1 (scrolled)",
-          "relPath": "shots/box-chaos-and-injuries/03-plt1-scrolled.png",
-          "route": "/b/:code/nso/plt1"
+          "name": "pbt (scrolled)",
+          "relPath": "shots/box-chaos-and-injuries/03-pbt-scrolled.png",
+          "route": "/b/:code/nso/pbt"
         },
         {
           "name": "arena",
@@ -72,39 +62,61 @@
     },
     {
       "n": 4,
-      "title": "Penalty Box Substitution between jams: #33 takes over #7’s remaining box time",
+      "title": "PLT Injury (Sit 3) stops the jam and disables #45 for the next 3 jams",
       "summary": "",
       "shots": [
         {
-          "name": "pbt",
-          "relPath": "shots/box-chaos-and-injuries/04-pbt.png",
-          "route": "/b/:code/nso/pbt"
+          "name": "plt1",
+          "relPath": "shots/box-chaos-and-injuries/04-plt1.png",
+          "route": "/b/:code/nso/plt1"
         },
         {
-          "name": "pbt (scrolled)",
-          "relPath": "shots/box-chaos-and-injuries/04-pbt-scrolled.png",
-          "route": "/b/:code/nso/pbt"
+          "name": "plt1 (scrolled)",
+          "relPath": "shots/box-chaos-and-injuries/04-plt1-scrolled.png",
+          "route": "/b/:code/nso/plt1"
+        },
+        {
+          "name": "arena",
+          "relPath": "shots/box-chaos-and-injuries/04-arena.png",
+          "route": "/b/:code?mode=arena"
         }
       ]
     },
     {
       "n": 5,
+      "title": "Penalty Box Substitution between jams: #33 takes over #7’s remaining box time",
+      "summary": "",
+      "shots": [
+        {
+          "name": "pbt",
+          "relPath": "shots/box-chaos-and-injuries/05-pbt.png",
+          "route": "/b/:code/nso/pbt"
+        },
+        {
+          "name": "pbt (scrolled)",
+          "relPath": "shots/box-chaos-and-injuries/05-pbt-scrolled.png",
+          "route": "/b/:code/nso/pbt"
+        }
+      ]
+    },
+    {
+      "n": 6,
       "title": "HNSO Expulsion removes #58 from play and locks them out of PLT lineups",
       "summary": "",
       "shots": [
         {
           "name": "hnso",
-          "relPath": "shots/box-chaos-and-injuries/05-hnso.png",
+          "relPath": "shots/box-chaos-and-injuries/06-hnso.png",
           "route": "/b/:code/nso/hnso"
         },
         {
           "name": "plt1",
-          "relPath": "shots/box-chaos-and-injuries/05-plt1.png",
+          "relPath": "shots/box-chaos-and-injuries/06-plt1.png",
           "route": "/b/:code/nso/plt1"
         },
         {
           "name": "plt1 (scrolled)",
-          "relPath": "shots/box-chaos-and-injuries/05-plt1-scrolled.png",
+          "relPath": "shots/box-chaos-and-injuries/06-plt1-scrolled.png",
           "route": "/b/:code/nso/plt1"
         }
       ]

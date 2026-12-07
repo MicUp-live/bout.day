@@ -58,7 +58,7 @@ export const REFERENCE_GUIDES = [
       <h3>Penalties &amp; Lineup</h3>
       <ul class="guide-list">
         <li><strong>Penalty Tracker — Both Teams (<code>pt</code>), Home (<code>pt1</code>), or Away (<code>pt2</code>):</strong> Zero-scroll 3-tab entry matching ref call order—<strong>By Team</strong> (<em>Team → # → Code</em>), <strong>By Number</strong> (<em># → Team → Code</em>), or <strong>By Penalty</strong> (<em>Code → # → Team</em>). Includes a <strong>20-second quick Edit &amp; Undo</strong> bar right after each entry.</li>
-        <li><strong>Penalty Lineup Trackers (<code>plt1</code>, <code>plt2</code>):</strong> Track jammer/pivot/blocker lineups per team, record jam-stopping <strong>Injury (Sit 3)</strong> sit-outs, and display an automatic <strong>Forfeit warning</strong> if fewer than 6 eligible skaters remain.</li>
+        <li><strong>Lineup Trackers — Both Teams (<code>plt</code>), Home (<code>plt1</code>), or Away (<code>plt2</code>):</strong> Track lineups for one team or both teams via tap-to-open or press-slide-release <strong>[Jammer | Blocker | Pivot]</strong> picker, record jam-stopping <strong>Injury (Sit 3)</strong> sit-outs, and display an automatic <strong>Forfeit warning</strong> if fewer than 6 eligible skaters remain.</li>
       </ul>
       <h3>Penalty Box &amp; Head NSO</h3>
       <ul class="guide-list">
