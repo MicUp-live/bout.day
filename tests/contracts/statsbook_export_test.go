@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -26,6 +27,11 @@ func blankTemplate(t *testing.T) []byte {
 	for _, s := range []string{"IGRF", "Score", "Penalties", "Lineups", "Penalty Box"} {
 		_, err := f.NewSheet(s)
 		must(t, err)
+	}
+	// Mirror the WFTDA Score sheet Jam Total SUM formulas so clean-checkout CI evaluates Q/AJ totals without the gitignored template.
+	for row := 4; row <= 83; row++ {
+		must(t, f.SetCellFormula("Score", fmt.Sprintf("Q%d", row), fmt.Sprintf("SUM(H%d:P%d)", row, row)))
+		must(t, f.SetCellFormula("Score", fmt.Sprintf("AJ%d", row), fmt.Sprintf("SUM(AA%d:AI%d)", row, row)))
 	}
 	var buf bytes.Buffer
 	must(t, f.Write(&buf))
