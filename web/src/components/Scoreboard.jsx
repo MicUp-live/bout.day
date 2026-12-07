@@ -48,12 +48,18 @@ function Team({ side, info, team, score }) {
       <div class="team-header">
         <div class="team-name">{info?.name ?? side}</div>
       </div>
-      <div class="score-num" data-testid={`score-${side}`}>{score}</div>
+      <div class="score-num">
+        <span data-testid={`score-${side}`}>{score}</span>
+        {jam?.points > 0 && (
+          <sup class="score-jam-pts" aria-label={`${jam.points} points this jam`}>
+            (+{jam.points})
+          </sup>
+        )}
+      </div>
       <div class="row team-meta">
         {jam?.lead && <span class="badge lead">★ Lead</span>}
         {jam?.lost && <span class="badge">Lost</span>}
         {jam?.star_pass_trip > 0 && <span class="badge star-pass">Star pass</span>}
-        {jam && <span class="badge jam-pts">Jam {jam.points}</span>}
         <span class="badge to-badge"><Pips count={toLeft} total={3} /> TO {toLeft}</span>
         <span class="badge or-badge"><Pips count={orLeft} total={1} /> OR {orLeft}</span>
       </div>

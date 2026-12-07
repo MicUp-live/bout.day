@@ -447,6 +447,11 @@
   }
 
   .score-num {
+    position: relative;
+    display: inline-flex;
+    align-items: flex-start;
+    justify-content: center;
+    margin-inline: auto;
     font-family: var(--font-display);
     font-size: clamp(58px, 18cqi, 136px);
     font-weight: 800;
@@ -454,6 +459,19 @@
     line-height: 0.92;
     letter-spacing: -0.01em;
     text-shadow: 0 4px 18px rgb(0 0 0 / 0.45);
+  }
+
+  .score-jam-pts {
+    position: absolute;
+    inset-inline-start: calc(100% + 0.14em);
+    inset-block-start: 0.08em;
+    font-size: 0.28em;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    color: var(--muted);
+    line-height: 1;
+    white-space: nowrap;
+    text-shadow: none;
   }
 
   .team-meta,
@@ -1413,6 +1431,9 @@
       color: #000;
       text-shadow: none;
     }
+    & .score-jam-pts {
+      color: #333;
+    }
     & .clock-num {
       font-size: clamp(48px, 7.8cqi, 124px);
       color: #000;
@@ -1512,6 +1533,7 @@
     & .clock-label,
     & .clock-bar,
     & .score-bar,
+    & .score-jam-pts,
     & .badge:not(.lead):not(.to-badge) {
       display: none;
     }
@@ -1604,6 +1626,13 @@
     & .score-num {
       font-size: clamp(38px, 4.4cqi, 64px);
       line-height: 0.9;
+      margin-inline: 0;
+    }
+    & .score-jam-pts {
+      position: static;
+      margin-inline-start: 0.14em;
+      margin-block-start: 0.08em;
+      font-size: 0.34em;
     }
     & .clocks {
       background: rgb(7 10 16 / 0.96);
@@ -1921,28 +1950,45 @@
     font-size: 1.35rem;
   }
   .box-timer {
-    font-size: clamp(28px, 5vw, 42px);
+    font-size: clamp(26px, 4.5vw, 38px);
     font-weight: 800;
     line-height: 1;
     color: var(--accent-bright);
   }
   .box-timer[data-cue='stand'] {
-    color: var(--warn);
+    background: var(--warn);
+    color: var(--warn-ink);
   }
   .box-timer[data-cue='done'] {
-    color: var(--ok);
+    background: var(--ok);
+    color: var(--ok-ink);
   }
   .box-trip-actions {
     flex-wrap: wrap;
     gap: 0.35rem;
   }
-  .pbt-seat-dock {
-    position: sticky;
-    inset-block-end: 0;
-    background: var(--bg);
-    padding-block: 0.6rem max(0.5rem, env(safe-area-inset-bottom));
+  .pbt-seat-inline {
+    padding-block-start: 0.55rem;
     border-block-start: 1px solid var(--line);
-    z-index: 10;
+    gap: 0.45rem;
+  }
+  .pbt-seat-label {
+    font-family: var(--font-display);
+    font-size: 0.85rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+  }
+  .nso .nso-grid.pbt-roster {
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0.4rem;
+
+    & > button {
+      min-block-size: 46px;
+      min-inline-size: 0;
+      padding-block: 0.35rem;
+    }
   }
   .pbt-beep-toggle {
     min-block-size: 44px;

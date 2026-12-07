@@ -37,28 +37,28 @@ test('penalty box timing, +1 pen/stand/release, 3rd blocker queue, pause/resume,
   await sbo.page.getByRole('button', { name: 'Start jam' }).click();
   await expect(arena.getByText(/Period 1 · Jam 1 · Jam/)).toBeVisible();
 
-  // 1. Basic PBT controls: seat Away #7, +1 pen, Stand toggle, Release
-  await pbt.page.getByRole('radio', { name: 'Track Titans' }).click();
-  await pbt.page.locator('.nso-grid.skaters').getByRole('button', { name: /^7/ }).click();
-  await expect(pbt.page.locator('.box-trip')).toHaveCount(1);
-  await pbt.page.getByRole('button', { name: '+1 pen' }).click();
-  await pbt.page.getByRole('button', { name: 'Stand', exact: true }).click();
+  const homeBox = pbt.page.locator('.box-card.home');
+  const awayBox = pbt.page.locator('.box-card.away');
+
+  // 1. Basic PBT controls: seat Away #7 directly inside Track Titans box, +1 pen, Stand toggle, Release
+  await awayBox.locator('.nso-grid.skaters').getByRole('button', { name: /^7$/ }).click();
+  await expect(awayBox.locator('.box-trip')).toHaveCount(1);
+  await awayBox.getByRole('button', { name: '+1 pen' }).click();
+  await awayBox.getByRole('button', { name: 'Stand', exact: true }).click();
   await wt.step(
     'Seated skater with live 30s countdown, +1 penalty, and Stand cue',
     { 'pbt-active': pbt.page },
     {
-      summary: 'Seat any skater in one tap, add extra penalties on the fly with +1 pen, toggle Stand at 10 seconds remaining, and tap Release when cleared.',
+      summary: 'Seat any skater in one tap directly inside their team’s box, add extra penalties on the fly with +1 pen, toggle Stand at 10 seconds remaining, and tap Release when cleared.',
       roles: ['penalty-box'],
     },
   );
-  await pbt.page.getByRole('button', { name: 'Release' }).click();
-  await expect(pbt.page.locator('.box-trip')).toHaveCount(0);
+  await awayBox.getByRole('button', { name: 'Release' }).click();
+  await expect(awayBox.locator('.box-trip')).toHaveCount(0);
 
   // 2. 3rd Blocker In Queue (WFTDA 4.4.1) + Pause/Resume
-  await pbt.page.getByRole('radio', { name: 'Rink Rockets' }).click();
-  const homeBox = pbt.page.locator('.box-card').first();
   for (const num of ['7', '12', '21']) {
-    await pbt.page.locator('.nso-grid.skaters').getByRole('button', { name: new RegExp(`^${num}$`) }).click();
+    await homeBox.locator('.nso-grid.skaters').getByRole('button', { name: new RegExp(`^${num}$`) }).click();
   }
   await expect(homeBox.locator('.box-trip')).toHaveCount(3);
   await expect(homeBox.getByText('Queued', { exact: true })).toBeVisible();
@@ -78,13 +78,11 @@ test('penalty box timing, +1 pen/stand/release, 3rd blocker queue, pause/resume,
   );
 
   // 3. WFTDA Jammer Swap (4.4.2): Home Jammer #3 sits, then Away Jammer #3 sits -> Home #3 released immediately
-  await pbt.page.locator('.nso-grid.skaters').getByRole('button', { name: /^3$/ }).click();
+  await homeBox.locator('.nso-grid.skaters').getByRole('button', { name: /^3$/ }).click();
   await expect(homeBox.locator('.box-trip').filter({ hasText: '#3' })).toBeVisible();
   await pbt.page.waitForTimeout(1200);
-  await pbt.page.getByRole('radio', { name: 'Track Titans' }).click();
-  await pbt.page.locator('.nso-grid.skaters').getByRole('button', { name: /^3$/ }).click();
+  await awayBox.locator('.nso-grid.skaters').getByRole('button', { name: /^3$/ }).click();
   await expect(homeBox.locator('.box-trip').filter({ hasText: '#3' })).toHaveCount(0);
-  const awayBox = pbt.page.locator('.box-card').nth(1);
   await expect(awayBox.locator('.box-trip').filter({ hasText: '#3' })).toBeVisible();
   await wt.step(
     'WFTDA Jammer Swap: opposing Jammer sits and first Jammer is released immediately',

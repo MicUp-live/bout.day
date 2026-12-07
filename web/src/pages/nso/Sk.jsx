@@ -35,7 +35,7 @@ function TeamScorer({ ctx, s, team, info, compact }) {
         <div class="scorer-head row">
           <h2>{info?.name ?? team}</h2>
           <span class="badge">Trip {trip}{afterStar ? ' ★' : ''}: {tripPts} pts</span>
-          <span class="badge jam-pts">Jam {jam.points}</span>
+          <span class="badge jam-pts" aria-label={`${jam.points} points this jam`}>+{jam.points} pts</span>
         </div>
       ) : (
         <h2>Trip {trip}{afterStar ? ' (after star pass)' : ''}: {tripPts} pts</h2>

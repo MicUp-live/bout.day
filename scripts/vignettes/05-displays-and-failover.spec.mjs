@@ -36,8 +36,7 @@ test('all venue/broadcast displays, intermission sponsors, offline outbox flush,
 
   await pt.page.locator('.pt-team-card.away').getByRole('button', { name: /^7/ }).click();
   await pt.page.getByRole('button', { name: /^B Back block$/ }).click();
-  await pbt.page.getByRole('radio', { name: 'Track Titans' }).click();
-  await pbt.page.locator('.nso-grid.skaters').getByRole('button', { name: /^7/ }).click();
+  await pbt.page.locator('.box-card.away .nso-grid.skaters').getByRole('button', { name: /^7$/ }).click();
   await expect(fans.tablet.getByText(/^Box /)).toBeVisible();
 
   // =========================================================================
