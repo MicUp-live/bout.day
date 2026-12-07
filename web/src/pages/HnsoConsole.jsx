@@ -30,16 +30,16 @@ function PenaltyAudit({ ctx, onBack }) {
 
   const saveEdit = (e) => {
     e.preventDefault();
-    const f = new FormData(e.currentTarget);
     const cur = editing.value;
+    if (!cur) return;
     ctx.send({
       type: 'edit_penalty',
       penalty_id: cur.penalty_id,
-      team: f.get('team'),
-      skater_id: f.get('skater_id'),
-      code: f.get('code'),
-      period: Number(f.get('period')),
-      jam: Number(f.get('jam')),
+      team: cur.team,
+      skater_id: cur.skater_id,
+      code: cur.code,
+      period: Number(cur.period),
+      jam: Number(cur.jam),
     });
     dialog.current?.close();
   };
@@ -95,21 +95,21 @@ function PenaltyAudit({ ctx, onBack }) {
                   editing.value = { ...editing.value, team: t, skater_id: firstSkater };
                 }}
               >
-                <option value="home">{nso.teams.home.name}</option>
-                <option value="away">{nso.teams.away.name}</option>
+                <option value="home" selected={editing.value.team === 'home'}>{nso.teams.home.name}</option>
+                <option value="away" selected={editing.value.team === 'away'}>{nso.teams.away.name}</option>
               </select>
             </label>
             <label class="stack">Skater
               <select name="skater_id" value={editing.value.skater_id} onChange={(e) => (editing.value = { ...editing.value, skater_id: e.currentTarget.value })}>
                 {rosterOf(editing.value.team).map((sk) => (
-                  <option key={sk.id} value={sk.id}>#{sk.number} {sk.name}</option>
+                  <option key={sk.id} value={sk.id} selected={sk.id === editing.value.skater_id}>#{sk.number} {sk.name}</option>
                 ))}
               </select>
             </label>
             <label class="stack">Penalty code
               <select name="code" value={editing.value.code} onChange={(e) => (editing.value = { ...editing.value, code: e.currentTarget.value })}>
                 {penaltyCodes.map(([c, label]) => (
-                  <option key={c} value={c}>{c} — {label}</option>
+                  <option key={c} value={c} selected={c === editing.value.code}>{c} — {label}</option>
                 ))}
               </select>
             </label>
