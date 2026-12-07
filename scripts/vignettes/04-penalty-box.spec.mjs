@@ -20,6 +20,7 @@ test('penalty box timing, +1 pen/stand/release, 3rd blocker queue, pause/resume,
   const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
   const plt1 = await claim(VIEWPORTS.phone, 'plt1', 'Taylor');
   const plt2 = await claim(VIEWPORTS.phone, 'plt2', 'Jordan');
+  const pt = await claim(VIEWPORTS.tablet, 'pt', 'Pat');
   const pbt = await claim(VIEWPORTS.tablet, 'pbt', 'Bo');
 
   // Declare Jam 1 lineups so PBT knows Jammer (#3) vs. Blockers (#7, #12, #21)
@@ -40,17 +41,24 @@ test('penalty box timing, +1 pen/stand/release, 3rd blocker queue, pause/resume,
   const homeBox = pbt.page.locator('.box-card.home');
   const awayBox = pbt.page.locator('.box-card.away');
 
-  // 1. Basic PBT controls: seat Away #7 directly inside Track Titans box, +1 pen, Stand toggle, Release
-  await awayBox.locator('.nso-grid.skaters').getByRole('button', { name: /^7$/ }).click();
+  // 1. PT logs two stacked penalties on Away #7 (B + X) -> PBT sees amber cue + read-only Called Penalties feed, seats #7, adds +1 pen, Stand, Release
+  await pt.page.locator('.pt-team-card.away').getByRole('button', { name: /^7\b/ }).click();
+  await pt.page.getByRole('button', { name: /^B Back block$/ }).click();
+  await pt.page.locator('.pt-team-card.away').getByRole('button', { name: /^7\b/ }).click();
+  await pt.page.getByRole('button', { name: /^X Cut$/ }).click();
+  await expect(pbt.page.getByRole('region', { name: 'called penalties' })).toContainText('#7');
+  await expect(awayBox.locator('.nso-grid.skaters button[data-called="true"]')).toContainText('B+X');
+
+  await awayBox.locator('.nso-grid.skaters').getByRole('button', { name: /^7\b/ }).click();
   await expect(awayBox.locator('.box-trip')).toHaveCount(1);
   await awayBox.getByRole('button', { name: '+1 pen' }).click();
   await awayBox.getByRole('button', { name: 'Stand', exact: true }).click();
   await wt.step(
-    'Seated skater with live 30s countdown, +1 penalty, and Stand cue',
+    'Seated skater with live 30s countdown, stacked PT cue (B + X), +1 pen, and Stand',
     { 'pbt-active': pbt.page },
     {
-      summary: 'Seat any skater in one tap directly inside their team’s box, add extra penalties on the fly with +1 pen, toggle Stand at 10 seconds remaining, and tap Release when cleared.',
-      roles: ['penalty-box'],
+      summary: 'PBT stays 100% standalone while displaying a read-only feed of PT’s called penalties and amber seat cues (e.g. B + X) so timers spot incoming skaters and stacked +1 penalties immediately.',
+      roles: ['penalty-box', 'penalty-tracker'],
     },
   );
   await awayBox.getByRole('button', { name: 'Release' }).click();
@@ -58,7 +66,7 @@ test('penalty box timing, +1 pen/stand/release, 3rd blocker queue, pause/resume,
 
   // 2. 3rd Blocker In Queue (WFTDA 4.4.1) + Pause/Resume
   for (const num of ['7', '12', '21']) {
-    await homeBox.locator('.nso-grid.skaters').getByRole('button', { name: new RegExp(`^${num}$`) }).click();
+    await homeBox.locator('.nso-grid.skaters').getByRole('button', { name: new RegExp(`^${num}\\b`) }).click();
   }
   await expect(homeBox.locator('.box-trip')).toHaveCount(3);
   await expect(homeBox.getByText('Queued', { exact: true })).toBeVisible();
@@ -78,10 +86,10 @@ test('penalty box timing, +1 pen/stand/release, 3rd blocker queue, pause/resume,
   );
 
   // 3. WFTDA Jammer Swap (4.4.2): Home Jammer #3 sits, then Away Jammer #3 sits -> Home #3 released immediately
-  await homeBox.locator('.nso-grid.skaters').getByRole('button', { name: /^3$/ }).click();
+  await homeBox.locator('.nso-grid.skaters').getByRole('button', { name: /^3\b/ }).click();
   await expect(homeBox.locator('.box-trip').filter({ hasText: '#3' })).toBeVisible();
   await pbt.page.waitForTimeout(1200);
-  await awayBox.locator('.nso-grid.skaters').getByRole('button', { name: /^3$/ }).click();
+  await awayBox.locator('.nso-grid.skaters').getByRole('button', { name: /^3\b/ }).click();
   await expect(homeBox.locator('.box-trip').filter({ hasText: '#3' })).toHaveCount(0);
   await expect(awayBox.locator('.box-trip').filter({ hasText: '#3' })).toBeVisible();
   await wt.step(

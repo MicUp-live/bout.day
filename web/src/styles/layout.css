@@ -2048,10 +2048,52 @@
     gap: 0.4rem;
 
     & > button {
-      min-block-size: 46px;
+      min-block-size: 48px;
       min-inline-size: 0;
-      padding-block: 0.35rem;
+      padding-block: 0.3rem;
+      display: grid;
+      place-items: center;
+      gap: 0.05rem;
+
+      & small {
+        font-size: 0.7rem;
+        line-height: 1;
+      }
+      &[data-called='true'] {
+        border-color: var(--warn);
+        background: color-mix(in oklch, var(--warn) 16%, var(--surface-2));
+      }
     }
+  }
+  .pbt-called-code {
+    color: var(--warn);
+    font-weight: 800;
+  }
+  .pbt-code-badge {
+    border-color: color-mix(in oklch, var(--warn) 65%, var(--line));
+    color: var(--warn);
+  }
+  .pbt-penalties {
+    padding: 0.7rem 0.9rem;
+    gap: 0.45rem;
+  }
+  .pbt-pen-empty {
+    margin: 0;
+    font-size: 0.85rem;
+  }
+  .pbt-pen-list {
+    gap: 0.4rem;
+  }
+  .pbt-pen-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.25rem 0.55rem;
+    border-radius: 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-inline-start: 4px solid var(--team, var(--line));
+    font-size: 0.84rem;
   }
   .pbt-beep-toggle {
     min-block-size: 44px;

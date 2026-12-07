@@ -99,9 +99,9 @@ export const ROLE_GUIDES = [
     codes: ['pbt'],
     summary: 'Side-by-side Home/Away 30-second countdowns, +1/-1 penalties, Stand/Release cues, 3rd-blocker Queue, Pause/Resume, Jammer Swap, and Box Substitution.',
     intro: [
-      'Seat skaters from either team in one tap with live 30-second timers and Stand/Done cues.',
-      'Automatically queues a 3rd blocker (Queued badge), handles WFTDA Jammer Swap shortening/release, and supports Pause/Resume.',
-      'Between jams, use Sub to transfer remaining box time to a substitute skater cleanly.',
+      'Seat skaters directly inside each team’s box card in one tap with live 30-second timers and high-contrast STAND / DONE cues.',
+      'Shows a live read-only Called Penalties feed from PT (plus amber seat cues like B+X for stacked penalties) without ever blocking PBT if PT is behind or unstaffed.',
+      'Automatically queues a 3rd blocker (Queued badge), handles WFTDA Jammer Swap shortening/release, supports Pause/Resume, and transfers remaining time via Sub between jams.',
     ],
   },
   {

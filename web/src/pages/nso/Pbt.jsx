@@ -33,13 +33,24 @@ function Remaining({ trip, sound }) {
   );
 }
 
-// Pbt seats skaters directly inside each team's box card, adds served penalties, pauses/substitutes trips, and releases skaters.
+// Pbt seats skaters directly inside each team's box card, adds served penalties, pauses/substitutes trips,
+// releases skaters, and surfaces a read-only feed of PT-recorded penalties as a soft cue.
 export function Pbt({ ctx }) {
   const sound = useSignal(false);
   const subTrip = useSignal(null);
   const subDialog = useRef(null);
   const s = ctx.store.state.value;
   const nso = ctx.nso.value;
+  const totalPenCount = ['home', 'away'].reduce(
+    (sum, t) => sum + Object.values(s?.teams?.[t]?.penalty_counts ?? {}).reduce((a, b) => a + b, 0),
+    0,
+  );
+  const loadedPenCount = nso?.penalties?.length ?? 0;
+  useEffect(() => {
+    if (s && nso && totalPenCount !== loadedPenCount) {
+      ctx.refresh?.();
+    }
+  }, [ctx, !!s, !!nso, totalPenCount, loadedPenCount]);
   if (!s || !nso) return null;
 
   const roster = (t) => nso.teams[t].roster ?? [];
@@ -48,6 +59,18 @@ export function Pbt({ ctx }) {
   const ineligible = (t) => new Set(s.teams?.[t]?.ineligible_skater_ids ?? []);
   const send = (type, extra) => ctx.send({ type, ...extra });
   const canSub = s.phase !== 'jam' && s.phase !== 'scheduled' && s.phase !== 'regulation_ended';
+
+  const allPenalties = nso.penalties ?? [];
+  const recentPenalties = allPenalties.toReversed().slice(0, 12);
+  const jamCodesBySkater = new Map();
+  for (const p of allPenalties) {
+    if (p.period === s.period && p.jam === s.jam) {
+      const key = `${p.team}:${p.skater_id}`;
+      const list = jamCodesBySkater.get(key) ?? [];
+      list.push(p.code);
+      jamCodesBySkater.set(key, list);
+    }
+  }
 
   const openSub = (t, trip) => {
     subTrip.value = { team: t, trip };
@@ -78,51 +101,89 @@ export function Pbt({ ctx }) {
       <div class="box-pair">
         {['home', 'away'].map((t) => {
           const trips = s.teams?.[t]?.box ?? [];
+          const counts = s.teams?.[t]?.penalty_counts ?? {};
           return (
             <div key={t} class={`card box-card ${t} stack`} style={{ '--team': nso.teams[t].color_hex }}>
               <h2>{nso.teams[t].name} box</h2>
-              {trips.map((b) => (
-                <div key={b.box_trip_id} class="stack box-trip">
-                  <div class="row box-trip-head">
-                    <div class="row">
-                      <strong class="box-skater">#{number(t, b.skater_id)}{b.substituted_by ? ` (sub #${number(t, b.substituted_by)})` : ''}</strong>
-                      <span class="badge">{b.role || 'skater'}</span>
+              {trips.map((b) => {
+                const jamCodes = jamCodesBySkater.get(`${t}:${b.skater_id}`) ?? [];
+                return (
+                  <div key={b.box_trip_id} class="stack box-trip">
+                    <div class="row box-trip-head">
+                      <div class="row">
+                        <strong class="box-skater">#{number(t, b.skater_id)}{b.substituted_by ? ` (sub #${number(t, b.substituted_by)})` : ''}</strong>
+                        <span class="badge">{b.role || 'skater'}</span>
+                        {jamCodes.length > 0 && <span class="badge pbt-code-badge">{jamCodes.join(' + ')}</span>}
+                      </div>
+                      {b.in_queue ? <span class="badge">Queued</span> : <Remaining trip={b} sound={sound.value} />}
                     </div>
-                    {b.in_queue ? <span class="badge">Queued</span> : <Remaining trip={b} sound={sound.value} />}
+                    <div class="row box-trip-actions">
+                      <button class="btn-compact" type="button" onClick={() => send('add_box_trip_penalty', { box_trip_id: b.box_trip_id })}>+1 pen</button>
+                      <button class="btn-compact" type="button" onClick={() => send('remove_box_trip_penalty', { box_trip_id: b.box_trip_id })}>−1 pen</button>
+                      {!b.in_queue && (
+                        <button class="btn-compact" type="button" aria-pressed={!!b.timing_stopped} onClick={() => send('set_box_trip_timing_stopped', { box_trip_id: b.box_trip_id, value: !b.timing_stopped })}>
+                          {b.timing_stopped ? 'Resume' : 'Pause'}
+                        </button>
+                      )}
+                      <button class="btn-compact" type="button" disabled={!canSub} onClick={() => openSub(t, b)}>Sub</button>
+                      <button class="btn-compact" type="button" aria-pressed={!!b.standing} onClick={() => send('set_box_trip_standing', { box_trip_id: b.box_trip_id, value: !b.standing })}>Stand</button>
+                      <button class="btn-compact" type="button" onClick={() => send('end_box_trip', { box_trip_id: b.box_trip_id })}>Release</button>
+                    </div>
                   </div>
-                  <div class="row box-trip-actions">
-                    <button class="btn-compact" type="button" onClick={() => send('add_box_trip_penalty', { box_trip_id: b.box_trip_id })}>+1 pen</button>
-                    <button class="btn-compact" type="button" onClick={() => send('remove_box_trip_penalty', { box_trip_id: b.box_trip_id })}>−1 pen</button>
-                    {!b.in_queue && (
-                      <button class="btn-compact" type="button" aria-pressed={!!b.timing_stopped} onClick={() => send('set_box_trip_timing_stopped', { box_trip_id: b.box_trip_id, value: !b.timing_stopped })}>
-                        {b.timing_stopped ? 'Resume' : 'Pause'}
-                      </button>
-                    )}
-                    <button class="btn-compact" type="button" disabled={!canSub} onClick={() => openSub(t, b)}>Sub</button>
-                    <button class="btn-compact" type="button" aria-pressed={!!b.standing} onClick={() => send('set_box_trip_standing', { box_trip_id: b.box_trip_id, value: !b.standing })}>Stand</button>
-                    <button class="btn-compact" type="button" onClick={() => send('end_box_trip', { box_trip_id: b.box_trip_id })}>Release</button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
               <div class="pbt-seat-inline stack">
                 <span class="pbt-seat-label">Seat {nso.teams[t].name} skater</span>
                 <div class="nso-grid skaters pbt-roster">
-                  {roster(t).map((sk) => (
-                    <button
-                      key={sk.id}
-                      type="button"
-                      disabled={seated.has(sk.id)}
-                      onClick={() => send('start_box_trip', { team: t, skater_id: sk.id, penalties: 1 })}
-                    >
-                      <strong>{sk.number}</strong>
-                    </button>
-                  ))}
+                  {roster(t).map((sk) => {
+                    const isSeated = seated.has(sk.id);
+                    const total = counts[sk.id] ?? 0;
+                    const jamCodes = jamCodesBySkater.get(`${t}:${sk.id}`) ?? [];
+                    const calledUnseated = !isSeated && jamCodes.length > 0;
+                    return (
+                      <button
+                        key={sk.id}
+                        type="button"
+                        disabled={isSeated}
+                        data-called={calledUnseated ? 'true' : undefined}
+                        onClick={() => send('start_box_trip', { team: t, skater_id: sk.id, penalties: 1 })}
+                      >
+                        <strong>{sk.number}</strong>
+                        {calledUnseated ? (
+                          <small class="pbt-called-code">{jamCodes.join('+')}</small>
+                        ) : total > 0 ? (
+                          <small class="muted">{total >= 7 ? 'FO' : `${total}p`}</small>
+                        ) : null}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>
           );
         })}
       </div>
+
+      <section class="card stack pbt-penalties" aria-label="called penalties">
+        <div class="row crew-head">
+          <h3>Called Penalties (Read-Only · PT)</h3>
+          <span class="muted">{allPenalties.length} total</span>
+        </div>
+        {recentPenalties.length === 0 ? (
+          <p class="muted pbt-pen-empty">No penalties logged by PT yet.</p>
+        ) : (
+          <div class="row pbt-pen-list">
+            {recentPenalties.map((p) => (
+              <span key={p.penalty_id} class="pbt-pen-chip" style={{ '--team': nso.teams[p.team]?.color_hex }}>
+                <strong class="mono">#{number(p.team, p.skater_id)}</strong>
+                <span>{p.code}</span>
+                <small class="muted">P{p.period}·J{p.jam}</small>
+              </span>
+            ))}
+          </div>
+        )}
+      </section>
+
       <dialog ref={subDialog} aria-label="substitute box skater" closedby="any" onClick={onDialogLightDismiss}>
         {subTrip.value && (
           <form class="stack" onSubmit={confirmSub}>
