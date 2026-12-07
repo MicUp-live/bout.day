@@ -15,6 +15,18 @@ import { Pt } from './Pt.jsx';
 import { Pbt } from './Pbt.jsx';
 import { pinnedTeam, roleNames } from './roles.js';
 
+const errorText = {
+  DRIFT_EXCEEDED: 'Device clock drifted from the server — resyncing automatically.',
+  INVALID_TRANSITION: 'That action is not available in the current phase.',
+  STALE_TRANSITION: 'Another official updated the bout just before that tap.',
+  LEASE_STALE: 'This station was handed to another device.',
+  BOUT_FINAL: 'This bout is final. Commands are closed.',
+  NO_TIMEOUTS_REMAINING: 'No team timeouts remaining.',
+  NO_REVIEWS_REMAINING: 'No official reviews remaining this period.',
+  ROSTER_LIMIT_EXCEEDED: 'Roster exceeds the maximum number of skaters.',
+};
+const friendlyError = (cmd, err) => errorText[err.code] ?? `${cmd.type.replaceAll('_', ' ')} could not be applied (${err.message || err.code}).`;
+
 // The SBO's taps are the record of when a clock started or stopped, so they carry the calibrated tap instant.
 const clockCommands = new Set([
   'start_jam', 'end_jam', 'end_period', 'commit_clock_expiry', 'start_overtime', 'start_additional_jam', 'clock_undo',
@@ -71,7 +83,7 @@ export function useStation(code, role, tokenOverride) {
           if (res.penalty_id || res.box_trip_id) hydrate().catch(() => {});
         },
         onDrop: (cmd, err) => {
-          notice.value = `${cmd.type.replaceAll('_', ' ')} rejected: ${err.code}`;
+          notice.value = friendlyError(cmd, err);
           hydrate().catch(() => {});
         },
         onResync: () => syncClock().catch(() => {}),
@@ -116,6 +128,17 @@ export const panels = { sbo: Sbo, jt: Jt, sk: Sk, sk1: Sk, sk2: Sk, plt1: Plt, p
 
 export function StationFrame({ ctx, role, children }) {
   const { status, notice, store, nso, pending } = ctx;
+  const online = useSignal(typeof navigator === 'undefined' ? true : navigator.onLine);
+  useEffect(() => {
+    const on = () => (online.value = true);
+    const off = () => (online.value = false);
+    addEventListener('online', on);
+    addEventListener('offline', off);
+    return () => {
+      removeEventListener('online', on);
+      removeEventListener('offline', off);
+    };
+  }, []);
   useWakeLock(status.value === 'ready');
   useSignalEffect(() => {
     if (notice.value) {
@@ -129,7 +152,6 @@ export function StationFrame({ ctx, role, children }) {
         <h1>{roleNames[role] ?? role}</h1>
         {nso.value && <span class="muted">{nso.value.official_name}</span>}
         <span class={`badge conn-${store.connection.value}`}>{store.connection.value}</span>
-        {pending.value > 0 && <span class="badge">{pending.value} queued</span>}
       </header>
       {status.value === 'standby' && (
         <div class="standby" role="alert">
@@ -137,6 +159,13 @@ export function StationFrame({ ctx, role, children }) {
         </div>
       )}
       {(status.value === 'final' || store.final.value) && <div class="standby" role="status">This bout is final. Commands are closed.</div>}
+      {(!online.value || pending.value > 0) && (
+        <div class="offline-banner" role="alert">
+          {!online.value
+            ? `Offline — ${pending.value} queued tap${pending.value === 1 ? '' : 's'} waiting to sync on reconnect.`
+            : `Syncing ${pending.value} queued tap${pending.value === 1 ? '' : 's'}…`}
+        </div>
+      )}
       {notice.value && <p class="error" role="alert">{notice.value}</p>}
       {nso.value && <Scoreboard state={store.state} teams={nso.value.teams} />}
       {status.value === 'ready' && children}
@@ -146,6 +175,7 @@ export function StationFrame({ ctx, role, children }) {
 
 export function Station({ code, role }) {
   const ctx = useStation(code, role);
+  useWakeLock(role === 'jt' && ctx.status.value === 'unclaimed');
   const Panel = panels[role];
   if (!Panel) return <main class="page"><h1>Unknown station</h1><a href={`/b/${code}/nso/join`}>Pick a station</a></main>;
   if (ctx.status.value === 'unclaimed') {

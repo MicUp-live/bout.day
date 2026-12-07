@@ -173,10 +173,10 @@ export function Pt({ ctx, role }) {
     <section class="stack pt-console" aria-label="penalties">
       <div class="pt-tabs" role="tablist" aria-label="penalty entry order">
         {!lockedTeam && (
-          <button type="button" role="tab" aria-selected={tab.value === 'team'} onClick={() => switchTab('team')}>By Team</button>
+          <button id="pt-tab-team" type="button" role="tab" aria-selected={tab.value === 'team'} aria-controls="pt-panel" onClick={() => switchTab('team')}>By Team</button>
         )}
-        <button type="button" role="tab" aria-selected={tab.value === 'number'} onClick={() => switchTab('number')}>By Number</button>
-        <button type="button" role="tab" aria-selected={tab.value === 'penalty'} onClick={() => switchTab('penalty')}>By Penalty</button>
+        <button id="pt-tab-number" type="button" role="tab" aria-selected={tab.value === 'number'} aria-controls="pt-panel" onClick={() => switchTab('number')}>By Number</button>
+        <button id="pt-tab-penalty" type="button" role="tab" aria-selected={tab.value === 'penalty'} aria-controls="pt-panel" onClick={() => switchTab('penalty')}>By Penalty</button>
       </div>
 
       <div class="pt-crumbs row">
@@ -200,6 +200,7 @@ export function Pt({ ctx, role }) {
         </span>
       </div>
 
+      <div id="pt-panel" role="tabpanel" class="stack">
       {step === 'team' && (
         <div class="pt-teams">
           {candidateTeams.map((t) => (
@@ -247,6 +248,8 @@ export function Pt({ ctx, role }) {
           ))}
         </div>
       )}
+
+      </div>
 
       {statusMsg.value && (
         <div class="pt-recorded row" role="status">

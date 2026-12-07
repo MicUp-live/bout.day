@@ -1641,4 +1641,51 @@
       }
     }
   }
+
+  .offline-banner {
+    padding: 0.7rem 0.95rem;
+    border-radius: var(--radius-sm);
+    background: color-mix(in oklch, var(--warn) 22%, var(--surface));
+    border: 1.5px solid var(--warn);
+    color: var(--ink);
+    font-weight: 700;
+  }
+
+  .sbo-danger-row {
+    justify-content: space-between;
+    align-items: center;
+    padding-block-start: 0.5rem;
+    border-block-start: 1px solid var(--line);
+  }
+
+  /* Infield Jam Timer: make the synced jam/lineup/period clocks big, labeled, and readable at arm's length. */
+  main[data-role='jt'] {
+    & .board-grid {
+      grid-template-columns: 1fr 1fr;
+    }
+    & .clocks {
+      grid-column: 1 / -1;
+      grid-row: 1;
+      padding: 1rem 1.25rem;
+      gap: 0.45rem;
+    }
+    & .home {
+      grid-column: 1;
+      grid-row: 2;
+    }
+    & .away {
+      grid-column: 2;
+      grid-row: 2;
+    }
+    & .clock-label {
+      display: block;
+    }
+    & .clock-num {
+      font-size: clamp(44px, 12vw, 76px);
+    }
+    & .phase-line {
+      font-size: 0.95rem;
+    }
+  }
+
 }

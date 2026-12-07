@@ -29,6 +29,9 @@ test('HNSO safe takeover, 7-penalty foul-out, penalty box controls, and penalty 
   const takeSwitch = hnso.getByRole('switch', { name: 'Take control' });
   await expect(takeSwitch).toHaveAttribute('aria-checked', 'false');
   await takeSwitch.click();
+  const takeDlg = hnso.getByRole('dialog', { name: 'confirm take control' });
+  await expect(takeDlg).toBeVisible();
+  await takeDlg.getByRole('button', { name: 'Take control' }).click();
   await expect(hnso.getByRole('switch', { name: 'Release control' })).toHaveAttribute('aria-checked', 'true');
   await sbo.page.getByRole('button', { name: 'End jam' }).click();
   await expect(sbo.page.getByRole('alert').filter({ hasText: 'Standby' })).toBeVisible();

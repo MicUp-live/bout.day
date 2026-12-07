@@ -72,11 +72,11 @@ export function Jt({ ctx }) {
       <button class="primary tap-xl" type="button" disabled={inTimeout} onClick={() => send(inJam ? 'end_jam' : 'start_jam')}>
         {inJam ? 'End jam' : 'Start jam'}
       </button>
-      <div class="nso-grid">
-        <button type="button" onClick={() => send(inTimeout ? 'end_timeout' : 'start_official_timeout')}>
-          {inTimeout ? 'End timeout' : 'Official timeout'}
-        </button>
-        <button type="button" onClick={() => send('clock_undo')}>Undo</button>
+      <button type="button" onClick={() => send(inTimeout ? 'end_timeout' : 'start_official_timeout')}>
+        {inTimeout ? 'End timeout' : 'Official timeout'}
+      </button>
+      <div class="row" style={{ justifyContent: 'flex-end' }}>
+        <button type="button" class="btn-compact" onClick={() => send('clock_undo')}>Undo</button>
       </div>
     </section>
   );

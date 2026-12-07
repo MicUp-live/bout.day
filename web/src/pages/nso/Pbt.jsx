@@ -22,10 +22,12 @@ function Remaining({ trip, sound }) {
     if (sound && cue.value) beep();
   }, [cue.value, sound]);
   return (
-    <span class="box-timer mono" data-cue={cue.value} aria-live="polite">
+    <span class="box-timer mono" data-cue={cue.value}>
       {formatClock(ms.value)}
-      {cue.value === 'stand' && <strong> STAND</strong>}
-      {cue.value === 'done' && <strong> DONE</strong>}
+      <span aria-live="polite">
+        {cue.value === 'stand' && <strong> STAND</strong>}
+        {cue.value === 'done' && <strong> DONE</strong>}
+      </span>
     </span>
   );
 }

@@ -131,13 +131,11 @@ function PenaltyAudit({ ctx, onBack }) {
 function RolePeek({ ctx, role, holder, boutId, onBack, onRefresh }) {
   const locked = useSignal(false);
   const busy = useSignal(false);
+  const confirmTake = useRef(null);
   const Panel = panels[role];
+  const panelCtx = locked.value ? ctx : { ...ctx, send: () => Promise.resolve() };
 
-  const toggleLock = async () => {
-    if (locked.value) {
-      locked.value = false;
-      return;
-    }
+  const executeTake = async () => {
     busy.value = true;
     try {
       if (holder) {
@@ -148,6 +146,18 @@ function RolePeek({ ctx, role, holder, boutId, onBack, onRefresh }) {
     } finally {
       busy.value = false;
     }
+  };
+
+  const toggleLock = () => {
+    if (locked.value) {
+      locked.value = false;
+      return;
+    }
+    if (holder) {
+      confirmTake.current?.showModal();
+      return;
+    }
+    void executeTake();
   };
 
   return (
@@ -170,8 +180,18 @@ function RolePeek({ ctx, role, holder, boutId, onBack, onRefresh }) {
         </button>
       </div>
       <fieldset class="peek-fieldset" disabled={!locked.value}>
-        <Panel ctx={ctx} role={role} />
+        <Panel ctx={panelCtx} role={role} readOnly={!locked.value} />
       </fieldset>
+      <dialog ref={confirmTake} aria-label="confirm take control">
+        <form method="dialog" class="stack">
+          <h2>Take control from {holder}?</h2>
+          <p class="muted">{holder} will be moved to read-only Standby on {roleNames[role] ?? role}.</p>
+          <div class="row">
+            <button type="submit" value="cancel">Cancel</button>
+            <button class="danger" type="submit" value="confirm" onClick={() => void executeTake()}>Take control</button>
+          </div>
+        </form>
+      </dialog>
     </section>
   );
 }
@@ -182,6 +202,9 @@ function CrewHub({ ctx, boutId, code }) {
   const error = useSignal('');
   const view = useSignal('hub'); // 'hub' | 'penalties' | <role>
   const confirmFinal = useRef(null);
+  const confirmPin = useRef(null);
+  const confirmRevoke = useRef(null);
+  const revoking = useSignal(null);
   const qrDialog = useRef(null);
   const removeDialog = useRef(null);
   const removeTeam = useSignal('home');
@@ -250,7 +273,7 @@ function CrewHub({ ctx, boutId, code }) {
           <span class="muted">PIN</span>
           <strong class="mono pin-code" data-testid="join-pin">{l.join_pin}</strong>
           <button class="btn-compact" type="button" onClick={() => qrDialog.current?.showModal()}>Show QR</button>
-          <button class="btn-compact" type="button" onClick={act(() => post(`/api/bouts/${boutId}/rotate-pin`))}>New PIN</button>
+          <button class="btn-compact" type="button" onClick={() => confirmPin.current?.showModal()}>New PIN</button>
         </div>
       </div>
       <p class="join-strip">
@@ -300,7 +323,16 @@ function CrewHub({ ctx, boutId, code }) {
                       </span>
                     </button>
                     {st.official_name && (
-                      <button class="btn-compact danger" type="button" onClick={act(() => post(`/api/bouts/${boutId}/role-locks/revoke`, { role: st.role }))}>Revoke</button>
+                      <button
+                        class="btn-compact danger"
+                        type="button"
+                        onClick={() => {
+                          revoking.value = st;
+                          confirmRevoke.current?.showModal();
+                        }}
+                      >
+                        Revoke
+                      </button>
                     )}
                   </li>
                 ))}
@@ -447,6 +479,28 @@ function CrewHub({ ctx, boutId, code }) {
             <div class="row">
               <button type="button" onClick={() => removeDialog.current?.close()}>Cancel</button>
               <button class="danger" type="submit">Remove skater</button>
+            </div>
+          </form>
+        )}
+      </dialog>
+      <dialog ref={confirmPin} aria-label="confirm new pin">
+        <form method="dialog" class="stack">
+          <h2>Generate a new PIN?</h2>
+          <p class="muted">Anyone still typing the old PIN will need the new code. Already-approved officials stay connected.</p>
+          <div class="row">
+            <button type="submit" value="cancel">Cancel</button>
+            <button class="primary" type="submit" value="confirm" onClick={act(() => post(`/api/bouts/${boutId}/rotate-pin`))}>Generate new PIN</button>
+          </div>
+        </form>
+      </dialog>
+      <dialog ref={confirmRevoke} aria-label="confirm revoke station">
+        {revoking.value && (
+          <form method="dialog" class="stack">
+            <h2>Revoke {revoking.value.official_name}?</h2>
+            <p class="muted">{revoking.value.official_name} will lose control of {roleNames[revoking.value.role] ?? revoking.value.role}.</p>
+            <div class="row">
+              <button type="submit" value="cancel">Cancel</button>
+              <button class="danger" type="submit" value="confirm" onClick={act(() => post(`/api/bouts/${boutId}/role-locks/revoke`, { role: revoking.value.role }))}>Revoke</button>
             </div>
           </form>
         )}
