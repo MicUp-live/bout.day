@@ -247,6 +247,140 @@ function RolePeek({ ctx, role, holder, boutId, onBack, onRefresh }) {
   );
 }
 
+const masterPanels = [
+  { id: 'sbo', label: 'Clocks', roles: ['sbo'], panelRole: 'sbo' },
+  { id: 'sk', label: 'Scoring', roles: ['sk', 'sk1', 'sk2'], panelRole: 'sk' },
+  { id: 'pt', label: 'Penalties', roles: ['pt', 'pt1', 'pt2'], panelRole: 'pt' },
+  { id: 'plt', label: 'Lineups', roles: ['plt', 'plt1', 'plt2'], panelRole: 'plt' },
+  { id: 'pbt', label: 'Penalty Box', roles: ['pbt'], panelRole: 'pbt' },
+];
+
+function MasterControl({ ctx, byRole, boutId, onBack, onRefresh }) {
+  const enabled = useSignal({ sbo: true, sk: true, pt: false, plt: false, pbt: false });
+  const overrides = useSignal({});
+  const busy = useSignal(false);
+  const pendingTake = useSignal(null);
+  const confirmTake = useRef(null);
+
+  const holdersOf = (p) =>
+    p.roles
+      .map((r) => byRole.get(r))
+      .filter((st) => st?.official_name);
+
+  const togglePanel = (id) => {
+    enabled.value = { ...enabled.value, [id]: !enabled.value[id] };
+  };
+
+  const executeTake = async (p) => {
+    busy.value = true;
+    try {
+      for (const st of holdersOf(p)) {
+        await post(`/api/bouts/${boutId}/role-locks/revoke`, { role: st.role });
+      }
+      await onRefresh();
+      overrides.value = { ...overrides.value, [p.id]: true };
+    } finally {
+      busy.value = false;
+      pendingTake.value = null;
+    }
+  };
+
+  const requestTake = (p) => {
+    const holders = holdersOf(p);
+    if (!holders.length) {
+      overrides.value = { ...overrides.value, [p.id]: true };
+      return;
+    }
+    pendingTake.value = { panel: p, holders };
+    confirmTake.current?.showModal();
+  };
+
+  const activePanels = masterPanels.filter((p) => enabled.value[p.id]);
+
+  return (
+    <section class="stack master-desk" aria-label="master control">
+      <div class="card row master-bar">
+        <button class="btn-compact" type="button" onClick={onBack}>← Crew</button>
+        <strong>Master Control</strong>
+        <div class="row master-toggles" role="group" aria-label="desk panels">
+          {masterPanels.map((p) => {
+            const holders = holdersOf(p);
+            const isOn = !!enabled.value[p.id];
+            return (
+              <button
+                key={p.id}
+                type="button"
+                class="btn-compact master-toggle"
+                aria-pressed={isOn}
+                onClick={() => togglePanel(p.id)}
+              >
+                <span class={`station-dot ${holders.length ? 'live' : ''}`} aria-hidden="true" />
+                <span>{p.label}</span>
+                {holders.length > 0 && <small class="muted">· {holders.map((h) => h.official_name).join(', ')}</small>}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {activePanels.length === 0 ? (
+        <p class="muted">Toggle one or more station panels above to build your operator desk.</p>
+      ) : (
+        <div class="master-grid">
+          {activePanels.map((p) => {
+            const Panel = panels[p.panelRole];
+            const holders = holdersOf(p);
+            const readOnly = holders.length > 0 && !overrides.value[p.id];
+            const panelCtx = readOnly ? { ...ctx, send: () => Promise.resolve() } : ctx;
+            return (
+              <section key={p.id} class={`card stack master-panel master-panel-${p.id}`} aria-label={`master ${p.label}`}>
+                <div class="row master-panel-head">
+                  <h2>{p.label}</h2>
+                  {readOnly ? (
+                    <div class="row">
+                      <span class="muted">Held by {holders.map((h) => h.official_name).join(', ')}</span>
+                      <button
+                        type="button"
+                        class="btn-compact primary"
+                        disabled={busy.value}
+                        onClick={() => requestTake(p)}
+                      >
+                        Take control
+                      </button>
+                    </div>
+                  ) : (
+                    <span class="badge">{holders.length ? 'Control active' : 'Open · Ready'}</span>
+                  )}
+                </div>
+                <fieldset class="peek-fieldset" disabled={readOnly}>
+                  <Panel ctx={panelCtx} role={p.panelRole} readOnly={readOnly} />
+                </fieldset>
+              </section>
+            );
+          })}
+        </div>
+      )}
+
+      <dialog ref={confirmTake} aria-label="confirm master take control">
+        {pendingTake.value && (
+          <form method="dialog" class="stack">
+            <h2>Take control of {pendingTake.value.panel.label}?</h2>
+            <p class="muted">
+              {pendingTake.value.holders.map((h) => h.official_name).join(', ')} will be moved to read-only Standby.
+            </p>
+            <div class="row">
+              <button type="submit" value="cancel">Cancel</button>
+              <button class="danger" type="submit" value="confirm" onClick={() => void executeTake(pendingTake.value.panel)}>
+                Take control
+              </button>
+            </div>
+          </form>
+        )}
+      </dialog>
+    </section>
+  );
+}
+
 function CrewHub({ ctx, boutId, code }) {
   const locks = useSignal(null);
   const statsbook = useSignal(null);
@@ -301,6 +435,9 @@ function CrewHub({ ctx, boutId, code }) {
   }
 
   const byRole = new Map(l.stations.map((st) => [st.role, st]));
+  if (view.value === 'master') {
+    return <MasterControl ctx={ctx} byRole={byRole} boutId={boutId} onBack={() => (view.value = 'hub')} onRefresh={load} />;
+  }
   if (view.value !== 'hub' && panels[view.value]) {
     return (
       <RolePeek
@@ -403,6 +540,9 @@ function CrewHub({ ctx, boutId, code }) {
       </div>
 
       <div class="row crew-actions">
+        <button class="btn-compact primary" type="button" onClick={() => (view.value = 'master')}>
+          Master Control
+        </button>
         <button class="btn-compact" type="button" onClick={() => (view.value = 'penalties')}>
           All Penalties ({penCount})
         </button>

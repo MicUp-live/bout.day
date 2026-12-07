@@ -244,6 +244,21 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
     },
   );
 
+  // Laptop Master Control: composable multi-panel desk for solo or understaffed bouts
+  await hnso.getByRole('button', { name: '← Crew' }).click();
+  await hnso.setViewportSize(VIEWPORTS.laptop);
+  await hnso.getByRole('button', { name: 'Master Control' }).click();
+  await expect(hnso.getByRole('region', { name: 'master Clocks' })).toBeVisible();
+  await expect(hnso.getByRole('region', { name: 'master Scoring' })).toBeVisible();
+  await wt.step(
+    'Laptop Master Control: composable Clocks + Scoring desk with safe volunteer coexistence',
+    { 'hnso-master-control-laptop': hnso },
+    {
+      summary: 'For scrimmages or understaffed bouts, Master Control opens Clocks (SBO) and Both-Teams Scoring side-by-side on a laptop, with 1-click toggles to dock Penalties, Lineups, or Penalty Box. Open stations are live immediately; volunteer-held stations stay safely read-only unless you click Take control.',
+      roles: ['hnso', 'sbo-jt', 'scorekeeper'],
+    },
+  );
+
   wt.write();
   assertNoQaFindings(wt);
 });

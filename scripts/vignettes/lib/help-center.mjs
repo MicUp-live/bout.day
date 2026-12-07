@@ -32,10 +32,10 @@ export const ROLE_GUIDES = [
     title: 'Head NSO (HNSO)',
     shortTitle: 'Head NSO',
     codes: ['hnso'],
-    summary: 'Pre-bout setup, QR crew onboarding, safe read-only peek & takeover, live penalty/roster edits, expulsions, and StatsBook export.',
+    summary: 'Pre-bout setup, QR crew onboarding, safe read-only peek & takeover, laptop Master Control for understaffed bouts, live edits, and StatsBook export.',
     intro: [
       'Only the Head NSO signs in—volunteers join via QR code or 6-digit PIN with zero account creation.',
-      'Tap any station to inspect it read-only without interrupting the active NSO; toggle Take control only when you need to intervene.',
+      'Tap any station to inspect it read-only without interrupting the active NSO, or open Master Control on a laptop to run Clocks, Scoring, and any unfilled stations side-by-side.',
       'All Penalties, Edit rosters, Remove skater, Finalize bout, and Export StatsBook live in one zero-scroll Mission Control Hub.',
     ],
   },
