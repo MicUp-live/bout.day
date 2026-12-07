@@ -1,7 +1,7 @@
 variable "domain_name" {
-  description = "Primary domain name for JamLine"
+  description = "Primary domain name for bout.day (e.g., bout.day)"
   type        = string
-  default     = "jamline.app"
+  default     = "bout.day"
 
   validation {
     condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.domain_name))

@@ -152,6 +152,15 @@ resource "aws_cloudfront_function" "spa_rewrite" {
         };
       }
 
+      if (uri === '/docs/help' || uri === '/docs/walkthrough' || uri === '/docs/walkthrough/' || uri === '/docs/walkthrough/index.html') {
+        return {
+          statusCode: 301,
+          statusDescription: 'Moved Permanently',
+          headers: {
+            location: { value: '/docs/help/' }
+          }
+        };
+      }
       if (uri.startsWith('/docs/')) {
         if (uri.endsWith('/')) {
           request.uri = uri + 'index.html';

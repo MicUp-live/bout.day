@@ -3,9 +3,9 @@ provider "aws" {
 
   default_tags {
     tags = {
-      service     = "jamline"
-      environment = var.environment
-      managed_by  = "opentofu"
+      Project     = "JamLine"
+      Environment = var.environment
+      ManagedBy   = "OpenTofu"
     }
   }
 }
@@ -17,9 +17,9 @@ provider "aws" {
 
   default_tags {
     tags = {
-      service     = "jamline"
-      environment = var.environment
-      managed_by  = "opentofu"
+      Project     = "JamLine"
+      Environment = var.environment
+      ManagedBy   = "OpenTofu"
     }
   }
 }

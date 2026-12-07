@@ -12,16 +12,16 @@ on:
         default: "dev"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-web:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
       - run: mise run build:web
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: web-dist
           path: web/dist
@@ -55,9 +55,9 @@ jobs:
             ext: ".exe"
             archive: zip
     steps:
-      - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: web-dist
           path: web/dist
@@ -65,10 +65,11 @@ jobs:
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           VERSION="${GITHUB_REF_NAME}"
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            VERSION="${{ inputs.version }}"
+            VERSION="$INPUT_VERSION"
           fi
           mkdir -p dist/stage
           CGO_ENABLED=0 go build \
@@ -85,12 +86,12 @@ jobs:
           else
             tar -czf "dist/${ASSET}.tar.gz" -C dist/stage "jamline${{ matrix.ext }}" LICENSE README.md
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: binary-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/stage/jamline${{ matrix.ext }}
           retention-days: 1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: archive-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/jamline_*.${{ matrix.archive }}
@@ -116,7 +117,7 @@ jobs:
             ext: ".exe"
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: binary-${{ matrix.goos }}-${{ matrix.goarch }}
           path: smoke
@@ -168,13 +169,15 @@ jobs:
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: smoke-test
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: jdx/mise-action@v2
-      - uses: actions/download-artifact@v4
+      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: archive-*
           path: release-assets
@@ -183,7 +186,7 @@ jobs:
         run: |
           (cd release-assets && sha256sum jamline_* > checksums.txt)
           mise exec -- convco changelog --max-versions 1 > RELEASE_NOTES.md || echo "Offline binary release ${GITHUB_REF_NAME}" > RELEASE_NOTES.md
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           body_path: RELEASE_NOTES.md
           files: |

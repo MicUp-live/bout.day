@@ -84,6 +84,25 @@ data "aws_iam_policy_document" "site" {
       values   = [aws_cloudfront_distribution.jamline.arn]
     }
   }
+
+  statement {
+    sid     = "DenyInsecureTransport"
+    effect  = "Deny"
+    actions = ["s3:*"]
+    resources = [
+      aws_s3_bucket.site.arn,
+      "${aws_s3_bucket.site.arn}/*",
+    ]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
 }
 
 resource "aws_s3_bucket_policy" "site" {
@@ -138,4 +157,32 @@ resource "aws_s3_bucket_lifecycle_configuration" "statsbooks" {
       days_after_initiation = 1
     }
   }
+}
+
+data "aws_iam_policy_document" "statsbooks" {
+  statement {
+    sid     = "DenyInsecureTransport"
+    effect  = "Deny"
+    actions = ["s3:*"]
+    resources = [
+      aws_s3_bucket.statsbooks.arn,
+      "${aws_s3_bucket.statsbooks.arn}/*",
+    ]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "statsbooks" {
+  bucket = aws_s3_bucket.statsbooks.id
+  policy = data.aws_iam_policy_document.statsbooks.json
+
+  depends_on = [aws_s3_bucket_public_access_block.statsbooks]
 }
