@@ -116,12 +116,13 @@ export const ROLE_GUIDES = [
     title: 'Bench Coach (Home / Away)',
     shortTitle: 'Bench Coach',
     codes: ['coach1', 'coach2'],
-    deviceRec: 'Tablet or Phone on the team bench: multiple approved coaches per team stay synced on live box timers, skater rest/penalties, and the Next Jam planner.',
-    summary: 'Ad-free, read-only team bench view with live Active Penalty Box timers, J/P/B & rest tracking, penalty warnings, and a team-synced Next Jam planner.',
+    deviceRec: 'Tablet or Phone on the team bench: multiple approved coaches per team stay synced on live inline box timers, skater rest/penalties, and 1-tap Next Jam roster highlights.',
+    summary: 'Ad-free, read-only team bench view with scoreboard clocks, inline Penalty Box countdowns, J/P/B & rest tracking, and a 1-tap team-synced Next Jam lineup planner.',
     intro: [
-      'Join via the dedicated Coach QR or /b/:code/coach/join link with the bout PIN—multiple approved devices per team stay active at once without taking any NSO station lease.',
-      'Strict own-team isolation: each coach sees only their own team’s roster, lineups, penalties, active box countdowns, and private Next Jam plan.',
-      'Next Jam plans sync across all coaches on the same team and automatically clear the moment SBO starts that jam.',
+      'Join via the dedicated Coach QR or /b/:code/coach/join link with the bout PIN—multiple approved devices per team stay active at once without taking any NSO station lease, and each coach sees only their own team’s data.',
+      'Plan the Next Jam directly on the Roster Tracker: select Jammer, Pivot, or Blocker in the position bar and tap skater rows to highlight them (gold J, cyan P, green B). The brush auto-advances Jammer → Pivot → Blocker (or tap Blocker directly if skating no Pivot); tap a highlighted skater again to remove them, or tap Clear to reset.',
+      'Sort the roster in 1 tap by # (default), Rest (most jams since last first, with ineligible skaters dimmed at the bottom), or Penalties (highest first). Skaters currently in the penalty box are highlighted in amber with their live 30-second countdown timer right on their row.',
+      'Picking a skater who is in the penalty box, has 5–6 penalties, or is ineligible shows a soft inline warning without blocking your plan. Every tap syncs automatically across all coaches on your team and clears automatically the moment SBO starts that jam.',
     ],
   },
   {

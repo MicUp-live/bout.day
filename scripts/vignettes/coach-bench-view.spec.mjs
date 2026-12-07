@@ -91,10 +91,10 @@ test('bench coach multi-device join, live box timer, J/P/B rest tracker, synced 
   await expect(plannerB.getByRole('status').first()).toContainText('#12 Rocket 12 is currently in the penalty box');
 
   await wt.step(
-    'Live Bench Coach view with Active Penalty Box countdown and 1-tap Next Jam highlights in Roster Tracker',
+    'Plan Next Jam with 1-tap roster highlights, inline Penalty Box timer, and soft warnings',
     { 'coach-bench': coach1A.page, hnso },
     {
-      summary: 'Multiple approved coaches on the same team stay synced on live 30-second penalty box countdowns, skater J/P/B & rest metrics, soft box/penalty warnings, and 1-tap Jammer/Pivot/Blocker highlights directly on the roster.',
+      summary: 'Select Jammer, Pivot, or Blocker in the position bar and tap skater rows to highlight your Next Jam lineup (gold J, cyan P, green B); the brush auto-advances Jammer → Pivot → Blocker and syncs across every approved coach on your team. Skaters serving a penalty show their live 30-second countdown inline on their row, and picking a boxed, 5–6 penalty, or ineligible skater surfaces a soft inline warning.',
       roles: ['bench-coach', 'hnso'],
     },
   );
@@ -115,6 +115,15 @@ test('bench coach multi-device join, live box timer, J/P/B rest tracker, synced 
 
   // After Jam 2 starts without Jam 2 lineup, Jam 1 skaters (#3) show 1 jam since last.
   await expect(coach1A.page.getByTestId('rest-3')).toHaveText('1');
+
+  await wt.step(
+    'Next Jam highlights auto-clear when the jam starts and rest counts advance',
+    { 'coach-cleared': coach1A.page },
+    {
+      summary: 'The moment SBO starts the planned jam, the previous Next Jam highlights clear automatically across all team devices, the header advances to the next upcoming jam (P1 · J3), and skater rest counts update so coaches can immediately plan the following jam.',
+      roles: ['bench-coach'],
+    },
+  );
 
   // 5. HNSO revokes Casey (Coach 1B) via confirmation dialog; Morgan (Coach 1A) stays connected.
   const caseyRow = benchSection.getByRole('listitem').filter({ hasText: 'Casey' });
