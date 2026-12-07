@@ -103,11 +103,14 @@ export function useStation(code, role, tokenOverride) {
       };
       void outbox.flush();
       const stopConn = connectBout({ boutId: pub.bout_id, code, realtime: pub.realtime, token, store, isBusy: () => outbox.count.value > 0 });
-      const stopRoster = store.lastEvent.subscribe((ev) => {
-        if (ev?.type === 'set_team_roster') hydrate().catch(() => {});
+      const penaltyEvents = new Set(['record_penalty', 'edit_penalty', 'remove_penalty']);
+      const stopEvents = store.lastEvent.subscribe((ev) => {
+        if (ev?.type === 'set_team_roster' || (role === 'hnso' && penaltyEvents.has(ev?.type))) {
+          hydrate().catch(() => {});
+        }
       });
       stop = () => {
-        stopRoster();
+        stopEvents();
         stopConn();
       };
     })().catch((err) => {

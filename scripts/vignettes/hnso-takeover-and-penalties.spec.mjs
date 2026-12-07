@@ -75,7 +75,7 @@ test('HNSO safe takeover, 7-penalty foul-out, penalty box controls, and penalty 
 
   // 4. HNSO All Penalties Audit -> Edit Away #7 B to #12 X -> verify on Fan Penalties modal
   await hnso.getByRole('button', { name: /All Penalties/ }).click();
-  const awayRow = hnso.locator('.penalty-audit-row').filter({ hasText: 'Track Titans' }).first();
+  const awayRow = hnso.locator('.penalty-audit-row').filter({ hasText: '#7' }).filter({ hasText: 'Track Titans' }).first();
   await expect(awayRow).toBeVisible();
   await awayRow.getByRole('button', { name: 'Edit' }).click();
   const editDlg = hnso.getByRole('dialog', { name: 'edit penalty' });
