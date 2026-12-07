@@ -2,7 +2,7 @@
   .page {
     max-inline-size: 72rem;
     margin-inline: auto;
-    padding: 1.15rem;
+    padding: 1.15rem 1.15rem max(1.5rem, calc(1.15rem + env(safe-area-inset-bottom)));
     display: grid;
     gap: 1rem;
   }
@@ -1647,7 +1647,7 @@
     border-radius: var(--radius-sm);
     background: color-mix(in oklch, var(--warn) 22%, var(--surface));
     border: 1.5px solid var(--warn);
-    color: var(--ink);
+    color: var(--text);
     font-weight: 700;
   }
 
@@ -1781,11 +1781,15 @@
       flex-direction: column;
     }
     & .card,
+    & .clocks {
+      background: var(--surface);
+      box-shadow: none;
+    }
     & .team-card,
-    & .clocks,
     & .scorer-card,
     & .box-card {
-      background: var(--surface);
+      background: color-mix(in oklch, var(--team, var(--line)) 7%, var(--surface));
+      border-block-start-width: 8px;
       box-shadow: none;
     }
     & .team-card {
@@ -1822,6 +1826,40 @@
   }
   .crew-finalize {
     margin-inline-start: auto;
+  }
+
+
+  /* Penalty Box Timer: make countdown timers the dominant element on screen */
+  .box-trip {
+    padding: 0.65rem 0.75rem;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    border: 1px solid var(--line-strong);
+    gap: 0.5rem;
+  }
+  .box-trip-head {
+    justify-content: space-between;
+    align-items: center;
+  }
+  .box-skater {
+    font-family: var(--font-display);
+    font-size: 1.35rem;
+  }
+  .box-timer {
+    font-size: clamp(28px, 5vw, 42px);
+    font-weight: 800;
+    line-height: 1;
+    color: var(--accent-bright);
+  }
+  .box-timer[data-cue='stand'] {
+    color: var(--warn);
+  }
+  .box-timer[data-cue='done'] {
+    color: var(--ok);
+  }
+  .box-trip-actions {
+    flex-wrap: wrap;
+    gap: 0.35rem;
   }
 
 }

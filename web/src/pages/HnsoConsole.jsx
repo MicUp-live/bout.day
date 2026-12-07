@@ -13,7 +13,9 @@ function PenaltyAudit({ ctx, onBack }) {
     ctx.refresh?.();
   }, [ctx]);
   const editing = useSignal(null);
+  const deleting = useSignal(null);
   const dialog = useRef(null);
+  const deleteDialog = useRef(null);
   const nso = ctx.nso.value;
   if (!nso) return null;
 
@@ -45,7 +47,8 @@ function PenaltyAudit({ ctx, onBack }) {
   };
 
   const remove = (pen) => {
-    ctx.send({ type: 'remove_penalty', penalty_id: pen.penalty_id });
+    deleting.value = pen;
+    deleteDialog.current?.showModal();
   };
 
   return (
@@ -120,6 +123,18 @@ function PenaltyAudit({ ctx, onBack }) {
             <div class="row">
               <button type="button" onClick={() => dialog.current?.close()}>Cancel</button>
               <button class="primary" type="submit">Save</button>
+            </div>
+          </form>
+        )}
+      </dialog>
+      <dialog ref={deleteDialog} aria-label="confirm delete penalty">
+        {deleting.value && (
+          <form method="dialog" class="stack">
+            <h2>Delete penalty?</h2>
+            <p class="muted">Remove #{numberOf(deleting.value.team, deleting.value.skater_id)} {deleting.value.code} ({nso.teams[deleting.value.team]?.name}, P{deleting.value.period} · J{deleting.value.jam})?</p>
+            <div class="row">
+              <button type="submit" value="cancel">Cancel</button>
+              <button class="danger" type="submit" value="confirm" onClick={() => ctx.send({ type: 'remove_penalty', penalty_id: deleting.value.penalty_id })}>Delete</button>
             </div>
           </form>
         )}

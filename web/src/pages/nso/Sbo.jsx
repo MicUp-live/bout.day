@@ -83,7 +83,6 @@ export function Sbo({ ctx, readOnly = false }) {
         <button type="button" aria-label="Away review" onClick={() => send('start_official_review', { team: 'away' })}>
           {away?.color_hex && <span class="swatch" style={{ background: away.color_hex }} />} {away?.name ?? 'Away'} review
         </button>
-        <button type="button" onClick={() => send('clock_undo')} aria-keyshortcuts="Z">Undo</button>
         {s.phase === 'regulation_ended' && s.in_overtime === false && (s.score?.home ?? 0) === (s.score?.away ?? 0) && (
           <button type="button" onClick={() => send('start_overtime')}>Overtime</button>
         )}
@@ -115,7 +114,10 @@ export function Sbo({ ctx, readOnly = false }) {
       )}
       <div class="row sbo-danger-row">
         <p class="muted">Space start/end jam · T timeout · Z undo · ↑/↓ period clock ±1s while stopped</p>
-        <button type="button" class="btn-compact danger" disabled={inJam} onClick={() => endPeriodDialog.current?.showModal()}>End period</button>
+        <div class="row">
+          <button type="button" class="btn-compact" onClick={() => send('clock_undo')} aria-keyshortcuts="Z">Undo</button>
+          <button type="button" class="btn-compact danger" disabled={inJam} onClick={() => endPeriodDialog.current?.showModal()}>End period</button>
+        </div>
       </div>
       <dialog ref={endPeriodDialog} aria-label="confirm end period">
         <form method="dialog" class="stack">

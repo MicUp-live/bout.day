@@ -35,6 +35,8 @@ export function Dashboard() {
   const editingTeam = useSignal(null);
   const editRosterText = useSignal('');
   const editTeamDialog = useRef(null);
+  const deletingSponsor = useSignal(null);
+  const deleteSponsorDialog = useRef(null);
 
   useSignalEffect(() => {
     get('/api/auth/me')
@@ -231,7 +233,7 @@ export function Dashboard() {
                     <span>{s.name}</span>
                     <span class="badge">{s.tier}</span>
                   </div>
-                  <button class="btn-compact danger" type="button" onClick={() => deleteSponsor(s.sponsor_id)}>Delete</button>
+                  <button class="btn-compact danger" type="button" onClick={() => { deletingSponsor.value = s; deleteSponsorDialog.current?.showModal(); }}>Delete</button>
                 </li>
               ))}
             </ul>
@@ -264,6 +266,18 @@ export function Dashboard() {
             <div class="row">
               <button type="button" onClick={() => editTeamDialog.current?.close()}>Cancel</button>
               <button class="primary" type="submit">Save roster</button>
+            </div>
+          </form>
+        )}
+      </dialog>
+      <dialog ref={deleteSponsorDialog} aria-label="confirm delete sponsor">
+        {deletingSponsor.value && (
+          <form method="dialog" class="stack">
+            <h2>Delete sponsor {deletingSponsor.value.name}?</h2>
+            <p class="muted">This removes the sponsor from your library.</p>
+            <div class="row">
+              <button type="submit" value="cancel">Cancel</button>
+              <button class="danger" type="submit" value="confirm" onClick={() => void deleteSponsor(deletingSponsor.value.sponsor_id)}>Delete</button>
             </div>
           </form>
         )}

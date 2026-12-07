@@ -151,7 +151,7 @@ export function StationFrame({ ctx, role, children }) {
       <header class="row">
         <h1>{roleNames[role] ?? role}</h1>
         {nso.value && <span class="muted">{nso.value.official_name}</span>}
-        <span class={`badge conn-${store.connection.value}`}>{store.connection.value}</span>
+        <span class={`badge conn-${!online.value ? 'offline' : store.connection.value}`}>{!online.value ? 'offline' : store.connection.value}</span>
       </header>
       {status.value === 'standby' && (
         <div class="standby" role="alert">
@@ -159,7 +159,7 @@ export function StationFrame({ ctx, role, children }) {
         </div>
       )}
       {(status.value === 'final' || store.final.value) && <div class="standby" role="status">This bout is final. Commands are closed.</div>}
-      {(!online.value || pending.value > 0) && (
+      {(!online.value || store.connection.value === 'offline' || pending.value > 0) && (
         <div class="offline-banner" role="alert">
           {!online.value
             ? `Offline — ${pending.value} queued tap${pending.value === 1 ? '' : 's'} waiting to sync on reconnect.`

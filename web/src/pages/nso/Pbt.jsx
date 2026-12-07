@@ -78,20 +78,26 @@ export function Pbt({ ctx }) {
         <div key={t} class="card box-card" style={{ '--team': nso.teams[t].color_hex }}>
           <h2>{nso.teams[t].name} box</h2>
           {(s.teams?.[t]?.box ?? []).map((b) => (
-            <div key={b.box_trip_id} class="row box-trip">
-              <strong>#{number(t, b.skater_id)}{b.substituted_by ? ` (sub #${number(t, b.substituted_by)})` : ''}</strong>
-              <span class="badge">{b.role || 'skater'}</span>
-              {b.in_queue ? <span class="badge">Queued</span> : <Remaining trip={b} sound={sound.value} />}
-              <button type="button" onClick={() => send('add_box_trip_penalty', { box_trip_id: b.box_trip_id })}>+1 pen</button>
-              <button type="button" onClick={() => send('remove_box_trip_penalty', { box_trip_id: b.box_trip_id })}>−1 pen</button>
-              {!b.in_queue && (
-                <button type="button" aria-pressed={!!b.timing_stopped} onClick={() => send('set_box_trip_timing_stopped', { box_trip_id: b.box_trip_id, value: !b.timing_stopped })}>
-                  {b.timing_stopped ? 'Resume' : 'Pause'}
-                </button>
-              )}
-              <button type="button" disabled={!canSub} onClick={() => openSub(t, b)}>Sub</button>
-              <button type="button" aria-pressed={!!b.standing} onClick={() => send('set_box_trip_standing', { box_trip_id: b.box_trip_id, value: !b.standing })}>Stand</button>
-              <button class="primary" type="button" onClick={() => send('end_box_trip', { box_trip_id: b.box_trip_id })}>Release</button>
+            <div key={b.box_trip_id} class="stack box-trip">
+              <div class="row box-trip-head">
+                <div class="row">
+                  <strong class="box-skater">#{number(t, b.skater_id)}{b.substituted_by ? ` (sub #${number(t, b.substituted_by)})` : ''}</strong>
+                  <span class="badge">{b.role || 'skater'}</span>
+                </div>
+                {b.in_queue ? <span class="badge">Queued</span> : <Remaining trip={b} sound={sound.value} />}
+              </div>
+              <div class="row box-trip-actions">
+                <button class="btn-compact" type="button" onClick={() => send('add_box_trip_penalty', { box_trip_id: b.box_trip_id })}>+1 pen</button>
+                <button class="btn-compact" type="button" onClick={() => send('remove_box_trip_penalty', { box_trip_id: b.box_trip_id })}>−1 pen</button>
+                {!b.in_queue && (
+                  <button class="btn-compact" type="button" aria-pressed={!!b.timing_stopped} onClick={() => send('set_box_trip_timing_stopped', { box_trip_id: b.box_trip_id, value: !b.timing_stopped })}>
+                    {b.timing_stopped ? 'Resume' : 'Pause'}
+                  </button>
+                )}
+                <button class="btn-compact" type="button" disabled={!canSub} onClick={() => openSub(t, b)}>Sub</button>
+                <button class="btn-compact" type="button" aria-pressed={!!b.standing} onClick={() => send('set_box_trip_standing', { box_trip_id: b.box_trip_id, value: !b.standing })}>Stand</button>
+                <button class="btn-compact" type="button" onClick={() => send('end_box_trip', { box_trip_id: b.box_trip_id })}>Release</button>
+              </div>
             </div>
           ))}
         </div>
