@@ -84,9 +84,9 @@ export const ROLE_GUIDES = [
     title: 'Lineup Tracker (PLT / PLT1 / PLT2)',
     shortTitle: 'Lineup Tracker',
     codes: ['plt', 'plt1', 'plt2'],
-    summary: 'Solo or split lineup declarations with tap/hold-slide [Jammer | Blocker | Pivot] picker, Injury (Sit 3) lockouts, and foul-out/expulsion guards.',
+    summary: 'Solo or split lineup declarations with a 1-tap Position Brush (Jammer → Pivot → Blocker auto-advance per team), Injury (Sit 3) lockouts, and foul-out/expulsion guards.',
     intro: [
-      'Assign Jammer, Blocker, and Pivot per jam via a fast tap-to-open or press-slide-release popover on phone or tablet.',
+      'Assign a full 5-skater lineup in 5 single taps: the brush auto-advances Jammer → Pivot → Blocker per team (tap Blocker directly if skating no Pivot).',
       'Fouled-out, injured (Sit 3), and expelled skaters are automatically disabled on the roster grid so ineligible skaters cannot be fielded.',
       'Recording an Injury (Sit 3) stops the jam and locks the skater out for the next 3 jams automatically.',
     ],
@@ -154,7 +154,7 @@ export const REFERENCE_GUIDES = [
       <h3>Penalties &amp; Lineup</h3>
       <ul class="guide-list">
         <li><strong>Penalty Tracker — Both Teams (<code>pt</code>), Home (<code>pt1</code>), or Away (<code>pt2</code>):</strong> Zero-scroll 3-tab entry matching ref call order—<strong>By Team</strong> (<em>Team → # → Code</em>), <strong>By Number</strong> (<em># → Team → Code</em>), or <strong>By Penalty</strong> (<em>Code → # → Team</em>). Includes a <strong>20-second quick Edit &amp; Undo</strong> bar right after each entry.</li>
-        <li><strong>Lineup Trackers — Both Teams (<code>plt</code>), Home (<code>plt1</code>), or Away (<code>plt2</code>):</strong> Track lineups for one team or both teams via tap-to-open or press-slide-release <strong>[Jammer | Blocker | Pivot]</strong> picker, record jam-stopping <strong>Injury (Sit 3)</strong> sit-outs, and display an automatic <strong>Forfeit warning</strong> if fewer than 6 eligible skaters remain.</li>
+        <li><strong>Lineup Trackers — Both Teams (<code>plt</code>), Home (<code>plt1</code>), or Away (<code>plt2</code>):</strong> Track lineups for one team or both teams via a 1-tap <strong>Jammer · Pivot · Blocker</strong> brush (auto-advancing Jammer → Pivot → Blocker per team), record jam-stopping <strong>Injury (Sit 3)</strong> sit-outs, and display an automatic <strong>Forfeit warning</strong> if fewer than 6 eligible skaters remain.</li>
       </ul>
       <h3>Penalty Box &amp; Head NSO</h3>
       <ul class="guide-list">

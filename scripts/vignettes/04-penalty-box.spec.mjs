@@ -23,14 +23,13 @@ test('penalty box timing, +1 pen/stand/release, 3rd blocker queue, pause/resume,
   const pbt = await claim(VIEWPORTS.tablet, 'pbt', 'Bo');
 
   // Declare Jam 1 lineups so PBT knows Jammer (#3) vs. Blockers (#7, #12, #21)
-  const assignPos = async (page, num, pos) => {
-    await page.locator('.plt-skater-btn').filter({ has: page.locator('strong', { hasText: new RegExp(`^${num}$`) }) }).click();
-    await page.locator('.plt-popover').getByRole('button', { name: pos, exact: true }).click();
-  };
+  const tapSkater = (page, num) =>
+    page.locator('.plt-skater-btn').filter({ has: page.locator('strong', { hasText: new RegExp(`^${num}$`) }) }).click();
   for (const plt of [plt1, plt2]) {
-    await assignPos(plt.page, '3', 'Jammer');
+    await tapSkater(plt.page, '3'); // Jammer -> auto-advances to Pivot
+    await plt.page.getByRole('radio', { name: /Blocker/ }).click();
     for (const num of ['7', '12', '21']) {
-      await assignPos(plt.page, num, 'Blocker');
+      await tapSkater(plt.page, num);
     }
     await plt.page.getByRole('button', { name: /Save .*lineup|Save lineup/ }).click();
   }

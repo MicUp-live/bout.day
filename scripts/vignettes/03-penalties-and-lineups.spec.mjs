@@ -26,30 +26,32 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
   const plt1 = await claim(VIEWPORTS.phone, 'plt1', 'Taylor');
   const plt2 = await claim(VIEWPORTS.phone, 'plt2', 'Jordan');
 
-  // 1. Solo Both-Teams Lineup Tracker (plt) with [Jammer | Blocker | Pivot] popover
-  const assignPos = async (page, num, pos) => {
-    await page.locator('.plt-skater-btn').filter({ has: page.locator('strong', { hasText: new RegExp(`^${num}$`) }) }).click();
-    await page.locator('.plt-popover').getByRole('button', { name: pos, exact: true }).click();
-  };
-  await assignPos(plt.page, '3', 'Jammer');
-  await assignPos(plt.page, '7', 'Blocker');
-  await plt.page.locator('.plt-skater-btn').filter({ has: plt.page.locator('strong', { hasText: /^12$/ }) }).click();
-  await expect(plt.page.locator('.plt-popover')).toBeVisible();
+  // 1. Solo Both-Teams Lineup Tracker (plt) with 1-tap Position Brush (auto-advances Jammer -> Pivot -> Blocker per team)
+  const tapSkater = (page, num) =>
+    page.locator('.plt-skater-btn').filter({ has: page.locator('strong', { hasText: new RegExp(`^${num}$`) }) }).click();
+  // Starts in Jammer mode -> tap #3 (auto-advances to Pivot) -> tap #21 (auto-advances to Blocker) -> tap #7 & #12
+  await expect(plt.page.getByRole('radio', { name: /Jammer/ })).toHaveAttribute('aria-checked', 'true');
+  await tapSkater(plt.page, '3');
+  await expect(plt.page.getByRole('radio', { name: /Pivot/ })).toHaveAttribute('aria-checked', 'true');
+  await tapSkater(plt.page, '21');
+  await expect(plt.page.getByRole('radio', { name: /Blocker/ })).toHaveAttribute('aria-checked', 'true');
+  await tapSkater(plt.page, '7');
+  await tapSkater(plt.page, '12');
   await wt.step(
-    'Lineup Tracker [Jammer | Blocker | Pivot] tap or hold-slide picker',
+    'Lineup Tracker 1-tap Position Brush (Jammer → Pivot → Blocker auto-advance)',
     { 'plt-both-phone': plt.page, 'plt1-home-phone': plt1.page },
     {
-      summary: 'Lineup Trackers can run solo (both teams) or split (Home/Away) and assign Jammer, Blocker, or Pivot with a quick tap or press-slide-release popover.',
+      summary: 'Lineup Trackers run solo (both teams, compact clock-only header) or split (Home/Away) with a 1-tap Position Brush that auto-advances Jammer → Pivot → Blocker per team so a full 5-skater lineup takes 5 single taps.',
       roles: ['lineup-tracker'],
     },
   );
-  await plt.page.locator('.plt-popover').getByRole('button', { name: 'Blocker', exact: true }).click();
   await plt.context.close();
 
   for (const tracker of [plt1, plt2]) {
-    await assignPos(tracker.page, '3', 'Jammer');
+    await tapSkater(tracker.page, '3'); // Jammer -> auto-advances to Pivot
+    await tracker.page.getByRole('radio', { name: /Blocker/ }).click();
     for (const num of ['7', '12', '21']) {
-      await assignPos(tracker.page, num, 'Blocker');
+      await tapSkater(tracker.page, num);
     }
     await tracker.page.getByRole('button', { name: /Save .*lineup|Save lineup/ }).click();
   }
