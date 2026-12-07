@@ -118,6 +118,26 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
   await pt.page.getByRole('button', { name: /^B Back block$/ }).click();
   await expect(pt.page.getByText(/Track Titans #7 B/)).toBeVisible();
 
+  // Log an explicit '?' (Unknown) penalty on Away #33 -> appears in persistent Needs code strip -> resolve in 1 tap
+  await pt.page.locator('.pt-team-card.away').getByRole('button', { name: /^33\b/ }).click();
+  await pt.page.getByRole('button', { name: '? Unknown' }).click();
+  const pendingRegion = pt.page.getByRole('region', { name: 'penalties needing code' });
+  await expect(pendingRegion).toBeVisible();
+  await expect(pendingRegion).toContainText('#33');
+  await wt.step(
+    'Penalty Tracker: explicit ? (Unknown) code with persistent Needs code resolver',
+    { 'pt-unknown-pending': pt.page },
+    {
+      summary: 'When a tracker catches Team + Number but misses the signal, tapping ? Unknown logs the penalty immediately (alerting PBT and foul-out counts) and pins it in a Needs code strip for 1-tap resolution later—no HNSO escalation needed.',
+      roles: ['penalty-tracker'],
+    },
+  );
+  await pendingRegion.getByRole('button', { name: /#33/ }).click();
+  await expect(pt.page.getByText(/Resolving Track Titans #33/)).toBeVisible();
+  await pt.page.getByRole('button', { name: /^D Direction$/ }).click();
+  await expect(pt.page.getByText(/Resolved: Track Titans #33 D/)).toBeVisible();
+  await expect(pendingRegion).toBeHidden();
+
   await pt.page.getByRole('tab', { name: 'By Team' }).focus();
   await pt.page.keyboard.press('ArrowRight');
   await expect(pt.page.getByRole('tab', { name: 'By Number' })).toHaveAttribute('aria-selected', 'true');

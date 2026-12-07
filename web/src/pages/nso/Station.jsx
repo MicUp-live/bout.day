@@ -104,8 +104,9 @@ export function useStation(code, role, tokenOverride) {
       void outbox.flush();
       const stopConn = connectBout({ boutId: pub.bout_id, code, realtime: pub.realtime, token, store, isBusy: () => outbox.count.value > 0 });
       const penaltyEvents = new Set(['record_penalty', 'edit_penalty', 'remove_penalty']);
+      const penaltySyncRoles = new Set(['hnso', 'pbt', 'pt', 'pt1', 'pt2']);
       const stopEvents = store.lastEvent.subscribe((ev) => {
-        if (ev?.type === 'set_team_roster' || ((role === 'hnso' || role === 'pbt') && penaltyEvents.has(ev?.type))) {
+        if (ev?.type === 'set_team_roster' || (penaltySyncRoles.has(role) && penaltyEvents.has(ev?.type))) {
           hydrate().catch(() => {});
         }
       });

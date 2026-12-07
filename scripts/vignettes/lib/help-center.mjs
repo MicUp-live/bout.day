@@ -74,8 +74,8 @@ export const ROLE_GUIDES = [
     summary: 'Zero-scroll 3-tab penalty entry matching referee call order, 20-second quick Undo, and automatic 7-penalty foul-out tracking.',
     intro: [
       'Switch between By Team (Team → # → Code), By Number (# → Team → Code), and By Penalty (Code → # → Team) depending on how refs call penalties.',
-      'Every logged penalty surfaces a 20-second quick Undo bar for instant misclick recovery.',
-      'When a skater hits 7 penalties, foul-out status propagates live to Lineup Trackers and the HNSO Hub.',
+      'Not sure of the signal? Tap ? Unknown to log Team + Number immediately and resolve it from the persistent Needs code strip in 1 tap once confirmed—no HNSO needed.',
+      'Every logged penalty also surfaces a 20-second quick Undo bar, and hitting 7 penalties marks foul-out live across Lineup Trackers and the HNSO Hub.',
     ],
   },
   {

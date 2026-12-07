@@ -112,7 +112,7 @@ function PenaltyAudit({ ctx, onBack }) {
             </label>
             <label class="stack">Penalty code
               <select name="code" value={editing.value.code} onChange={(e) => (editing.value = { ...editing.value, code: e.currentTarget.value })}>
-                {penaltyCodes.map(([c, label]) => (
+                {[...penaltyCodes, ['?', 'Unknown']].map(([c, label]) => (
                   <option key={c} value={c} selected={c === editing.value.code}>{c} — {label}</option>
                 ))}
               </select>
@@ -697,6 +697,14 @@ function CrewHub({ ctx, boutId, code }) {
         <form method="dialog" class="stack">
           <h2>Finalize the bout?</h2>
           <p>Every station is closed and the score is locked. This cannot be undone.</p>
+          {(() => {
+            const unknownCount = (ctx.nso.value?.penalties ?? []).filter((p) => p.code === '?').length;
+            return unknownCount > 0 ? (
+              <p class="error" role="alert">
+                {unknownCount} {unknownCount === 1 ? 'penalty still has' : 'penalties still have'} an unknown (?) code. You can resolve them in All Penalties first or finalize anyway.
+              </p>
+            ) : null;
+          })()}
           <div class="row">
             <button type="submit" value="cancel">Cancel</button>
             <button class="danger" type="submit" value="final" onClick={act(() => post(`/api/bouts/${boutId}/finalize`))}>Finalize</button>

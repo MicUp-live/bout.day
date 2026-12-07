@@ -1395,3 +1395,31 @@ func TestStatefulRandomizedEngineInvariantsWithClockUndo(t *testing.T) {
 		}
 	}
 }
+
+// Story: PT can record an explicit '?' (Unknown) penalty code for Team + Number and resolve it later via EditPenalty.
+func TestUnknownPenaltyCodeRecordedAndResolved(t *testing.T) {
+	t.Parallel()
+	g := newGame(t, engine.StandardFlatTrackRules())
+	if err := g.StartJam(1000); err != nil {
+		t.Fatalf("StartJam: %v", err)
+	}
+	jam := g.State().Jam
+	jid := engine.JamID{Period: g.State().Period, Number: jam}
+
+	id, err := g.RecordPenalty(2000, engine.Away, "a7", "?", jid, false)
+	if err != nil {
+		t.Fatalf("RecordPenalty(?): %v", err)
+	}
+	pens := g.SkaterPenalties(engine.Away)
+	if len(pens) != 1 || pens[0].ID != id || pens[0].Code != "?" {
+		t.Fatalf("expected 1 unknown penalty, got %+v", pens)
+	}
+
+	if err := g.EditPenalty(3000, id, engine.Away, "a7", "B", jid); err != nil {
+		t.Fatalf("EditPenalty(? -> B): %v", err)
+	}
+	pens = g.SkaterPenalties(engine.Away)
+	if len(pens) != 1 || pens[0].Code != "B" {
+		t.Fatalf("expected resolved penalty code B, got %+v", pens)
+	}
+}

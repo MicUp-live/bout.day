@@ -41,6 +41,7 @@ var validPenaltyCodes = map[string]bool{
 	"N":     true,
 	"I":     true,
 	"G":     true,
+	"?":     true,
 }
 
 func (g *Game) RecordPenalty(serverNowMs int64, team TeamSide, skaterID, code string, jam JamID, captainServed bool) (PenaltyID, error) {
