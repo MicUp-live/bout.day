@@ -54,12 +54,15 @@ func Serve(ctx context.Context, base string, client *http.Client, h Handler) err
 		if trace := resp.Header.Get("Lambda-Runtime-Trace-Id"); trace != "" {
 			_ = os.Setenv("_X_AMZN_TRACE_ID", trace)
 		}
-		ictx, cancel := ctx, context.CancelFunc(func() {})
+		ictx := ctx
+		var cancel context.CancelFunc
 		if ms, err := strconv.ParseInt(resp.Header.Get("Lambda-Runtime-Deadline-Ms"), 10, 64); err == nil {
 			ictx, cancel = context.WithDeadline(ctx, time.UnixMilli(ms))
 		}
 		out, herr := invoke(ictx, h, event)
-		cancel()
+		if cancel != nil {
+			cancel()
+		}
 		path, body := base+"/invocation/"+id+"/response", out
 		if herr != nil {
 			slog.Error("invocation failed", "request_id", id, "error", herr)

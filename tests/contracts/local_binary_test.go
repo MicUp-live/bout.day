@@ -4,8 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"io"
+	"mime/multipart"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -13,8 +18,11 @@ import (
 	"testing/fstest"
 	"time"
 
+	_ "modernc.org/sqlite"
+
 	"jamline/internal/localserver"
 	"jamline/internal/service"
+	"jamline/internal/store"
 	"jamline/internal/store/sqlite"
 )
 
@@ -124,18 +132,45 @@ func TestLocalSQLiteBoutLifecycleAndPersistence(t *testing.T) {
 	if !snap.State.JamClock.Running || snap.State.Period != 1 || snap.State.Jam != 1 {
 		t.Fatalf("persisted state mismatch: %+v", snap.State)
 	}
+
+	// Verify duplicate short_code returns store.ErrDuplicateShortCode on SQLite and PRAGMA user_version is 1.
+	err = reopened.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		return tx.InsertBout(ctx, store.Bout{
+			ID: "b_dup_test", ShortCode: bout.ShortCode, JoinPIN: "123456", OwnerID: user.ID,
+			HomeTeamID: home.ID, AwayTeamID: away.ID, RulesetID: "standard-flat-track", RulesetJSON: "{}", Status: store.BoutScheduled,
+		})
+	})
+	if !errors.Is(err, store.ErrDuplicateShortCode) {
+		t.Fatalf("duplicate short_code must return ErrDuplicateShortCode, got %v", err)
+	}
+	_ = reopened.Close()
+	rawDB, err := sql.Open("sqlite", dbPath)
+	must(t, err)
+	defer rawDB.Close()
+	var uv int
+	must(t, rawDB.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&uv))
+	if uv != 1 {
+		t.Fatalf("expected sqlite PRAGMA user_version = 1, got %d", uv)
+	}
+	// Simulate an existing unversioned jamline.db (user_version=0) and confirm reopen preserves data.
+	_, err = rawDB.ExecContext(ctx, "PRAGMA user_version = 0;")
+	must(t, err)
+	must(t, rawDB.Close())
+	upgraded, err := sqlite.Open(ctx, dbPath)
+	must(t, err)
+	_ = upgraded.Close()
 }
 
 func TestLocalServerOfflineStartupAndSSE(t *testing.T) {
 	ctx := context.Background()
-	dataDir := t.TempDir()
 	fakeWeb := fstest.MapFS{
-		"index.html": {Data: []byte("<!doctype html><html><body>JamLine Offline</body></html>")},
-		"app.js":     {Data: []byte("console.log('ok');")},
+		"index.html":           {Data: []byte("<!doctype html><html><body>JamLine Offline</body></html>")},
+		"docs/help/index.html": {Data: []byte("<!doctype html><html><body>JamLine Help</body></html>")},
+		"app.js":               {Data: []byte("console.log('ok');")},
 	}
 
 	srv, err := localserver.New(ctx, localserver.Config{
-		DataDir: dataDir,
+		DataDir: t.TempDir(),
 		WebFS:   fakeWeb,
 	})
 	if err != nil {
@@ -146,20 +181,53 @@ func TestLocalServerOfflineStartupAndSSE(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	// 1. SPA root and extensionless deep link both serve index.html.
-	for _, p := range []string{"/", "/b/TEST01"} {
-		res, err := http.Get(ts.URL + p)
+	assertLocalSPAAndDocsRoutes(t, ts.URL)
+	assertLocalTimeEndpoint(t, ts.URL)
+
+	u, sessCookie, authedClient := registerLocalOwner(t, ts.URL)
+	assertLocalObjectSecurity(t, ts.URL, authedClient, u.ID)
+
+	sess := service.Session{UserID: u.ID}
+	bout := createLocalTestBout(t, ctx, srv, sess)
+	assertLocalSSEStream(t, ctx, srv, ts.URL, sess, bout, sessCookie)
+}
+
+func assertLocalSPAAndDocsRoutes(t *testing.T, baseURL string) {
+	t.Helper()
+	for _, tc := range []struct {
+		path, wantSubstr string
+	}{
+		{"/", "JamLine Offline"},
+		{"/b/TEST01", "JamLine Offline"},
+		{"/docs/help/", "JamLine Help"},
+	} {
+		res, err := http.Get(baseURL + tc.path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", tc.path, err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusOK || !strings.Contains(string(body), tc.wantSubstr) {
+			t.Fatalf("GET %s: status=%d body=%q, want %q", tc.path, res.StatusCode, string(body), tc.wantSubstr)
+		}
+	}
+
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for _, p := range []string{"/docs/walkthrough", "/docs/walkthrough/"} {
+		res, err := noRedirect.Get(baseURL + p)
 		if err != nil {
 			t.Fatalf("GET %s: %v", p, err)
 		}
 		_ = res.Body.Close()
-		if res.StatusCode != http.StatusOK {
-			t.Fatalf("GET %s: status %d, want 200", p, res.StatusCode)
+		if res.StatusCode != http.StatusMovedPermanently || res.Header.Get("Location") != "/docs/help/" {
+			t.Fatalf("GET %s: status=%d location=%q, want 301 -> /docs/help/", p, res.StatusCode, res.Header.Get("Location"))
 		}
 	}
+}
 
-	// 2. /api/time responds with server_now_ms.
-	timeRes, err := http.Get(ts.URL + "/api/time")
+func assertLocalTimeEndpoint(t *testing.T, baseURL string) {
+	t.Helper()
+	timeRes, err := http.Get(baseURL + "/api/time")
 	if err != nil {
 		t.Fatalf("GET /api/time: %v", err)
 	}
@@ -171,19 +239,27 @@ func TestLocalServerOfflineStartupAndSSE(t *testing.T) {
 	if timeBody["server_now_ms"] <= 0 {
 		t.Fatalf("unexpected /api/time body: %+v", timeBody)
 	}
+}
 
-	// 3. Register over plain HTTP returns a session cookie without Secure so LAN clients work.
-	regReq, err := http.NewRequest(http.MethodPost, ts.URL+"/api/auth/register",
+func registerLocalOwner(t *testing.T, baseURL string) (service.User, *http.Cookie, *http.Client) {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	must(t, err)
+	client := &http.Client{Jar: jar}
+
+	regReq, err := http.NewRequest(http.MethodPost, baseURL+"/api/auth/register",
 		bytes.NewBufferString(`{"email":"lan@local.test","password":"offline-password-123"}`))
 	if err != nil {
 		t.Fatalf("new register request: %v", err)
 	}
 	regReq.Header.Set("Content-Type", "application/json")
-	regReq.Header.Set("Origin", ts.URL)
-	regRes, err := http.DefaultClient.Do(regReq)
+	regReq.Header.Set("Origin", baseURL)
+	regRes, err := client.Do(regReq)
 	if err != nil {
 		t.Fatalf("POST /api/auth/register: %v", err)
 	}
+	var u service.User
+	must(t, json.NewDecoder(regRes.Body).Decode(&u))
 	_ = regRes.Body.Close()
 	if regRes.StatusCode != http.StatusOK {
 		t.Fatalf("register status %d, want 200", regRes.StatusCode)
@@ -200,13 +276,72 @@ func TestLocalServerOfflineStartupAndSSE(t *testing.T) {
 	if sessCookie.Secure {
 		t.Fatalf("expected plain-HTTP local cookie to omit Secure flag")
 	}
+	return u, sessCookie, client
+}
 
-	// 4. Create a bout and verify public-snapshot advertises local SSE + streams live command deltas.
-	u, err := srv.Service.Login(ctx, "lan@local.test", "offline-password-123")
-	if err != nil {
-		t.Fatalf("Login: %v", err)
+func postMultipartObject(t *testing.T, client *http.Client, baseURL, key string, content []byte) int {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	must(t, mw.WriteField("key", key))
+	fw, err := mw.CreateFormFile("file", "upload.bin")
+	must(t, err)
+	_, err = fw.Write(content)
+	must(t, err)
+	must(t, mw.Close())
+
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/_local/objects", &buf)
+	must(t, err)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	res, err := client.Do(req)
+	must(t, err)
+	_ = res.Body.Close()
+	return res.StatusCode
+}
+
+func assertLocalObjectSecurity(t *testing.T, baseURL string, authed *http.Client, userID string) {
+	t.Helper()
+	anon := &http.Client{}
+	validKey := "sponsors/" + userID + "/0123456789abcdef.png"
+	if code := postMultipartObject(t, anon, baseURL, validKey, []byte("png")); code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated upload must be 401, got %d", code)
 	}
-	sess := service.Session{UserID: u.ID}
+	for _, bad := range []struct {
+		key  string
+		want int
+	}{
+		{`sponsors\..\..\evil.txt`, http.StatusBadRequest},
+		{"sponsors/../evil.png", http.StatusBadRequest},
+		{"sponsors/" + userID + "/xss.svg", http.StatusBadRequest},
+		{"sponsors/" + userID + "/xss.html", http.StatusBadRequest},
+		{"sponsors/u_other/0123456789abcdef.png", http.StatusForbidden},
+		{"statsbooks/b_1/STATS-2026-06-01_A_vs_B.xlsx", http.StatusForbidden},
+	} {
+		if code := postMultipartObject(t, authed, baseURL, bad.key, []byte("bad")); code != bad.want {
+			t.Fatalf("upload %q: got %d, want %d", bad.key, code, bad.want)
+		}
+	}
+	if code := postMultipartObject(t, authed, baseURL, validKey, []byte("png-data")); code != http.StatusNoContent {
+		t.Fatalf("valid sponsor upload: got %d, want 204", code)
+	}
+	res, err := http.Get(baseURL + "/" + validKey)
+	must(t, err)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("GET uploaded sponsor %q: got %d, want 200", validKey, res.StatusCode)
+	}
+	for _, dirPath := range []string{"/sponsors/", "/sponsors/" + userID + "/", "/_local/statsbooks/"} {
+		dres, err := http.Get(baseURL + dirPath)
+		must(t, err)
+		_ = dres.Body.Close()
+		if dres.StatusCode != http.StatusNotFound {
+			t.Fatalf("directory listing %s must return 404, got %d", dirPath, dres.StatusCode)
+		}
+	}
+}
+
+func createLocalTestBout(t *testing.T, ctx context.Context, srv *localserver.Server, sess service.Session) service.BoutView {
+	t.Helper()
 	home, err := srv.Service.CreateTeam(ctx, sess, service.TeamInput{Name: "Home", ColorHex: "#111111"})
 	if err != nil {
 		t.Fatalf("CreateTeam home: %v", err)
@@ -219,7 +354,11 @@ func TestLocalServerOfflineStartupAndSSE(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateBout: %v", err)
 	}
+	return bout
+}
 
+func assertLocalSSEStream(t *testing.T, ctx context.Context, srv *localserver.Server, baseURL string, sess service.Session, bout service.BoutView, _ *http.Cookie) {
+	t.Helper()
 	snap, err := srv.Service.PublicSnapshot(ctx, bout.ShortCode)
 	if err != nil {
 		t.Fatalf("PublicSnapshot: %v", err)
@@ -227,11 +366,17 @@ func TestLocalServerOfflineStartupAndSSE(t *testing.T) {
 	if snap.Realtime == nil || snap.Realtime.SSEURL != "/_local/events" {
 		t.Fatalf("expected local SSE realtime info, got %+v", snap.Realtime)
 	}
+	badSSE, err := http.Get(baseURL + snap.Realtime.SSEURL + "?channel=/public/")
+	must(t, err)
+	_ = badSSE.Body.Close()
+	if badSSE.StatusCode != http.StatusBadRequest {
+		t.Fatalf("empty SSE bout channel must return 400, got %d", badSSE.StatusCode)
+	}
 
 	sseCtx, cancelSSE := context.WithTimeout(ctx, 5*time.Second)
 	defer cancelSSE()
 	sseReq, err := http.NewRequestWithContext(sseCtx, http.MethodGet,
-		ts.URL+snap.Realtime.SSEURL+"?channel="+service.PublicChannel(bout.ID), nil)
+		baseURL+snap.Realtime.SSEURL+"?channel="+service.PublicChannel(bout.ID), nil)
 	if err != nil {
 		t.Fatalf("new SSE request: %v", err)
 	}

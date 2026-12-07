@@ -14,7 +14,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 
 	"jamline/internal/pubsub"
 	"jamline/internal/service"
@@ -39,6 +41,7 @@ type Server struct {
 	Repo    *sqlite.Repository
 	Service *service.Service
 	Hub     *pubsub.SSEHub
+	queue   *LocalQueue
 	handler http.Handler
 }
 
@@ -58,11 +61,14 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		return nil, err
 	}
 
-	objects := &localObjects{dir: filepath.Join(cfg.DataDir, "objects")}
-	queue := &localQueue{}
+	var svc *service.Service
+	objects := NewLocalObjects(filepath.Join(cfg.DataDir, "objects"), func(cookie string) (service.Session, error) {
+		return svc.VerifySession(cookie)
+	})
+	queue := NewLocalQueue()
 	hub := pubsub.NewSSEHub()
 
-	svc, err := service.New(service.Config{
+	svc, err = service.New(service.Config{
 		Repo:        repo,
 		Broadcaster: hub,
 		TokenKey:    tokenKey,
@@ -81,7 +87,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	if err != nil {
 		slog.Warn("StatsBook .xlsx export disabled until a blank WFTDA template is provided", "error", err)
 	}
-	queue.worker = &statsbook.Worker{Service: svc, Objects: objects, Template: template}
+	queue.Worker = &statsbook.Worker{Service: svc, Objects: objects, Template: template}
 
 	webFS, err := resolveWebFS(cfg.WebDir, cfg.WebFS)
 	if err != nil {
@@ -92,17 +98,18 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	mux := http.NewServeMux()
 	mux.Handle("/api/", service.NewHandler(svc, service.HandlerConfig{InsecureCookies: !cfg.SecureCookies}))
 	mux.Handle("GET /_local/events", hub)
-	mux.Handle("POST /_local/objects", objects)
-	mux.Handle("GET /sponsors/", http.StripPrefix("/", http.FileServer(http.Dir(objects.dir))))
-	mux.Handle("GET /_local/statsbooks/", http.StripPrefix("/_local/", http.FileServer(http.Dir(objects.dir))))
-	mux.Handle("/", spaHandler(webFS))
+	objects.RegisterRoutes(mux)
+	mux.Handle("/", SPAHandler(webFS))
 
-	return &Server{Repo: repo, Service: svc, Hub: hub, handler: mux}, nil
+	return &Server{Repo: repo, Service: svc, Hub: hub, queue: queue, handler: mux}, nil
 }
 
 func (s *Server) Handler() http.Handler { return s.handler }
 
 func (s *Server) Close() error {
+	if s.queue != nil {
+		s.queue.Wait()
+	}
 	if s.Repo != nil {
 		return s.Repo.Close()
 	}
@@ -147,7 +154,8 @@ func resolveWebFS(webDir string, embedded fs.FS) (fs.FS, error) {
 	return nil, nil
 }
 
-func spaHandler(root fs.FS) http.Handler {
+// SPAHandler serves static files and falls back to index.html for extensionless SPA routes, mirroring CloudFront routing.
+func SPAHandler(root fs.FS) http.Handler {
 	if root == nil {
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "web UI bundle not embedded; build with mise run build:local or pass -web-dir", http.StatusServiceUnavailable)
@@ -155,7 +163,26 @@ func spaHandler(root fs.FS) http.Handler {
 	}
 	files := http.FileServer(http.FS(root))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if path.Ext(r.URL.Path) == "" {
+		p := r.URL.Path
+		if p == "/docs/walkthrough" || p == "/docs/walkthrough/" {
+			target := "/docs/help/"
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusMovedPermanently)
+			return
+		}
+		if strings.HasPrefix(p, "/docs/") {
+			if strings.HasSuffix(p, "/") {
+				if _, err := fs.Stat(root, strings.TrimPrefix(p, "/")+"index.html"); err != nil {
+					http.NotFound(w, r)
+					return
+				}
+			}
+			files.ServeHTTP(w, r)
+			return
+		}
+		if path.Ext(p) == "" {
 			index, err := fs.ReadFile(root, "index.html")
 			if err != nil {
 				http.Error(w, "index.html missing from web bundle", http.StatusInternalServerError)
@@ -169,36 +196,105 @@ func spaHandler(root fs.FS) http.Handler {
 	})
 }
 
-type localQueue struct{ worker *statsbook.Worker }
+// LocalQueue runs StatsBook exports in-process instead of through SQS and tracks in-flight jobs for clean shutdown.
+type LocalQueue struct {
+	Worker *statsbook.Worker
+	mu     sync.Mutex
+	closed bool
+	wg     sync.WaitGroup
+}
 
-func (q *localQueue) EnqueueStatsbook(_ context.Context, boutID string) error {
+func NewLocalQueue() *LocalQueue {
+	return &LocalQueue{}
+}
+
+func (q *LocalQueue) EnqueueStatsbook(_ context.Context, boutID string) error {
+	q.mu.Lock()
+	if q.closed || q.Worker == nil {
+		q.mu.Unlock()
+		return nil
+	}
+	q.wg.Add(1)
+	q.mu.Unlock()
 	go func() {
-		if err := q.worker.Export(context.Background(), boutID); err != nil {
+		defer q.wg.Done()
+		if err := q.Worker.Export(context.Background(), boutID); err != nil {
 			slog.Error("local StatsBook export failed", "bout_id", boutID, "error", err)
 		}
 	}()
 	return nil
 }
 
-type localObjects struct {
-	dir string
+func (q *LocalQueue) Wait() {
+	q.mu.Lock()
+	q.closed = true
+	q.mu.Unlock()
+	q.wg.Wait()
 }
 
-func (o *localObjects) PresignSponsorUpload(_ context.Context, key, contentType string, _ int64) (service.PresignedPost, error) {
+var sponsorAssetRe = regexp.MustCompile(`^[a-f0-9]{8,64}\.(webp|png|jpg)$`)
+
+// LocalObjects stores sponsor assets and StatsBook exports on disk for offline and local dev servers.
+type LocalObjects struct {
+	dir           string
+	verifySession func(string) (service.Session, error)
+}
+
+func NewLocalObjects(dir string, verifySession func(string) (service.Session, error)) *LocalObjects {
+	return &LocalObjects{dir: dir, verifySession: verifySession}
+}
+
+func (o *LocalObjects) RegisterRoutes(mux *http.ServeMux) {
+	files := noDirFS{http.Dir(o.dir)}
+	mux.Handle("POST /_local/objects", o)
+	mux.Handle("GET /sponsors/", http.StripPrefix("/", http.FileServer(files)))
+	mux.Handle("GET /_local/statsbooks/", http.StripPrefix("/_local/", http.FileServer(files)))
+}
+
+type noDirFS struct{ fs http.FileSystem }
+
+func (n noDirFS) Open(name string) (http.File, error) {
+	f, err := n.fs.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	stat, err := f.Stat()
+	if err != nil || stat.IsDir() {
+		_ = f.Close()
+		return nil, fs.ErrNotExist
+	}
+	return f, nil
+}
+
+func (o *LocalObjects) PresignSponsorUpload(_ context.Context, key, contentType string, _ int64) (service.PresignedPost, error) {
 	return service.PresignedPost{URL: "/_local/objects", AssetKey: key, Fields: map[string]string{"key": key, "Content-Type": contentType}}, nil
 }
 
-func (o *localObjects) PresignStatsbookDownload(_ context.Context, key string) (string, error) {
+func (o *LocalObjects) PresignStatsbookDownload(_ context.Context, key string) (string, error) {
 	return "/_local/" + key, nil
 }
 
-func (o *localObjects) PutObject(_ context.Context, _, key, _ string, body []byte) error {
+func (o *LocalObjects) PutObject(_ context.Context, _, key, _ string, body []byte) error {
 	return o.put(key, body)
 }
 
-func (o *localObjects) put(key string, body []byte) error {
+func validObjectKey(key string) bool {
+	if key == "" || strings.Contains(key, "\\") {
+		return false
+	}
 	clean := path.Clean("/" + key)[1:]
-	if clean != key || !(strings.HasPrefix(key, "sponsors/") || strings.HasPrefix(key, "statsbooks/")) {
+	if clean != key || !filepath.IsLocal(filepath.FromSlash(key)) {
+		return false
+	}
+	if strings.HasPrefix(key, "sponsors/") {
+		parts := strings.Split(key, "/")
+		return len(parts) == 3 && parts[1] != "" && sponsorAssetRe.MatchString(parts[2])
+	}
+	return strings.HasPrefix(key, "statsbooks/") && strings.HasSuffix(key, ".xlsx")
+}
+
+func (o *LocalObjects) put(key string, body []byte) error {
+	if !validObjectKey(key) {
 		return fmt.Errorf("refusing object key %q", key)
 	}
 	full := filepath.Join(o.dir, filepath.FromSlash(key))
@@ -208,7 +304,22 @@ func (o *localObjects) put(key string, body []byte) error {
 	return os.WriteFile(full, body, 0o644)
 }
 
-func (o *localObjects) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+// ServeHTTP accepts the same multipart form a browser posts to S3 after verifying an owner session cookie.
+func (o *LocalObjects) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var ownerID string
+	if o.verifySession != nil {
+		c, err := r.Cookie(service.SessionCookie)
+		if err != nil {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		sess, err := o.verifySession(c.Value)
+		if err != nil {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		ownerID = sess.UserID
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 	file, _, err := r.FormFile("file")
 	if err != nil {
@@ -216,9 +327,18 @@ func (o *localObjects) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
+	key := r.FormValue("key")
+	if !validObjectKey(key) {
+		http.Error(w, fmt.Sprintf("refusing object key %q", key), http.StatusBadRequest)
+		return
+	}
+	if ownerID != "" && !strings.HasPrefix(key, "sponsors/"+ownerID+"/") {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	body, err := io.ReadAll(file)
 	if err == nil {
-		err = o.put(r.FormValue("key"), body)
+		err = o.put(key, body)
 	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 
@@ -22,7 +23,9 @@ func main() {
 		err = fmt.Errorf("token key is missing or still the OpenTofu placeholder")
 	}
 	var prev [][]byte
-	if p, _ := param(ctx, aws, "PREVIOUS_TOKEN_KEY_PARAM"); len(p) >= 32 {
+	if p, prevErr := param(ctx, aws, "PREVIOUS_TOKEN_KEY_PARAM"); prevErr != nil {
+		slog.WarnContext(ctx, "failed to load previous token key", "error", prevErr)
+	} else if len(p) >= 32 {
 		prev = append(prev, []byte(p))
 	}
 	var auth *service.RealtimeAuthorizer

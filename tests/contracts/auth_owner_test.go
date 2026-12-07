@@ -2,11 +2,13 @@ package contracts
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 
 	"jamline/internal/service"
+	"jamline/internal/store"
 )
 
 // Story: a Head NSO registers with email and password only, gets an HttpOnly Secure SameSite=Lax cookie, reads /me, signs
@@ -206,5 +208,92 @@ func TestSponsorsAreOwnerPrefixedRasterAssets(t *testing.T) {
 	}
 	if r := b.newOwner(t).do(http.MethodDelete, "/api/sponsors/"+sp.SponsorID, nil, nil); r.status != http.StatusNotFound {
 		t.Fatalf("another owner cannot delete the sponsor, got %d", r.status)
+	}
+}
+
+// Story: saved team rosters allow up to 64 skaters (supporting non-standard rulesets or unlimited rosters), while bout
+// creation enforces the selected ruleset's MaxRosterSize.
+func TestSavedTeamRosterAllowsAboveStandardLimitUpTo64(t *testing.T) {
+	b := newBackend(t)
+	o := b.newOwner(t)
+	skaters := make([]service.SkaterInput, 20)
+	for i := range skaters {
+		skaters[i] = service.SkaterInput{Number: fmt.Sprintf("%02d", i+1), Name: fmt.Sprintf("Skater %d", i+1)}
+	}
+	var bigTeam service.TeamView
+	o.into(o.post("/api/teams", service.TeamInput{Name: "Large League", ColorHex: "#123456", Skaters: skaters}), &bigTeam)
+	if len(bigTeam.Skaters) != 20 {
+		t.Fatalf("expected 20 saved skaters, got %d", len(bigTeam.Skaters))
+	}
+	skaters = append(skaters, service.SkaterInput{Number: "21", Name: "Skater 21"})
+	o.into(o.do(http.MethodPut, "/api/teams/"+bigTeam.ID+"/roster", nil, map[string]any{"skaters": skaters}), &bigTeam)
+	if len(bigTeam.Skaters) != 21 {
+		t.Fatalf("expected 21 updated skaters, got %d", len(bigTeam.Skaters))
+	}
+	tooMany := make([]service.SkaterInput, 65)
+	for i := range tooMany {
+		tooMany[i] = service.SkaterInput{Number: fmt.Sprintf("%d", i+1), Name: "X"}
+	}
+	if r := o.post("/api/teams", service.TeamInput{Name: "Too Many", ColorHex: "#123456", Skaters: tooMany}); r.status != http.StatusBadRequest {
+		t.Fatalf("saved team above 64 skaters must be rejected, got %d", r.status)
+	}
+	if r := o.post("/api/bouts", map[string]any{"home_team_id": bigTeam.ID, "away_team_id": o.away.ID}); r.status != http.StatusUnprocessableEntity {
+		t.Fatalf("default 15-skater ruleset must reject 21-skater roster at bout creation, got %d %s", r.status, r.raw)
+	}
+	if r := o.post("/api/bouts", map[string]any{
+		"home_team_id": bigTeam.ID, "away_team_id": o.away.ID,
+		"ruleset_overrides": map[string]any{"MaxRosterSize": 25},
+	}); r.status != http.StatusCreated {
+		t.Fatalf("custom 25-skater ruleset must accept 21-skater saved team, got %d %s", r.status, r.raw)
+	}
+}
+
+type collisionRepo struct {
+	store.Repository
+	collisionsRemaining int
+	codes               []string
+}
+
+type collisionTx struct {
+	store.Tx
+	parent *collisionRepo
+}
+
+func (r *collisionRepo) WithTx(ctx context.Context, fn func(context.Context, store.Tx) error) error {
+	return r.Repository.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		return fn(ctx, collisionTx{Tx: tx, parent: r})
+	})
+}
+
+func (tx collisionTx) InsertBout(ctx context.Context, b store.Bout) error {
+	tx.parent.codes = append(tx.parent.codes, b.ShortCode)
+	if tx.parent.collisionsRemaining > 0 {
+		tx.parent.collisionsRemaining--
+		return store.ErrDuplicateShortCode
+	}
+	return tx.Tx.InsertBout(ctx, b)
+}
+
+// Story: CreateBout retries with a fresh short code if InsertBout encounters a short_code unique collision.
+func TestCreateBoutRetriesOnShortCodeCollision(t *testing.T) {
+	b := newBackend(t)
+	repo := &collisionRepo{Repository: b.repo, collisionsRemaining: 2}
+	svc, err := service.New(service.Config{
+		Repo:        repo,
+		Broadcaster: b.pub,
+		TokenKey:    []byte(randomID() + randomID() + randomID()),
+	})
+	must(t, err)
+	u, err := svc.Register(context.Background(), "retry-"+randomID()+"@example.org", ownerPassword)
+	must(t, err)
+	sess := service.Session{UserID: u.ID}
+	home, err := svc.CreateTeam(context.Background(), sess, service.TeamInput{Name: "Home", ColorHex: "#111111"})
+	must(t, err)
+	away, err := svc.CreateTeam(context.Background(), sess, service.TeamInput{Name: "Away", ColorHex: "#222222"})
+	must(t, err)
+	bout, err := svc.CreateBout(context.Background(), sess, service.BoutInput{HomeTeamID: home.ID, AwayTeamID: away.ID, Title: "Retry Bout"})
+	must(t, err)
+	if len(repo.codes) != 3 || bout.ShortCode != repo.codes[2] {
+		t.Fatalf("expected 3 attempts ending with %q, got %v", bout.ShortCode, repo.codes)
 	}
 }

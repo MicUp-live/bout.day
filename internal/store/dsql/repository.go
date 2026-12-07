@@ -171,10 +171,15 @@ func scanBout(row pgx.Row) (store.Bout, error) {
 }
 
 func (t txn) InsertBout(ctx context.Context, b store.Bout) error {
-	return t.exec(ctx, `INSERT INTO bouts (bout_id, short_code, join_pin, owner_id, home_team_id, away_team_id, title, venue, event_date,
+	err := t.exec(ctx, `INSERT INTO bouts (bout_id, short_code, join_pin, owner_id, home_team_id, away_team_id, title, venue, event_date,
 		sanctioning_body, ruleset_id, ruleset_json, status) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, '')::date, $10, $11, $12, $13)`,
 		b.ID, b.ShortCode, b.JoinPIN, b.OwnerID, b.HomeTeamID, b.AwayTeamID, b.Title, b.Venue, b.EventDate, b.SanctioningBody,
 		b.RulesetID, b.RulesetJSON, b.Status)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "idx_bouts_short_code" {
+		return fmt.Errorf("%w: %w", store.ErrDuplicateShortCode, err)
+	}
+	return err
 }
 
 func (t txn) Bout(ctx context.Context, boutID string) (store.Bout, error) {

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	// register database/sql "sqlite" driver
 	_ "modernc.org/sqlite"
 
 	"jamline/internal/store"
@@ -71,11 +72,33 @@ func Open(ctx context.Context, path string) (*Repository, error) {
 			return nil, fmt.Errorf("sqlite %s: %w", pragma, err)
 		}
 	}
-	if _, err := db.ExecContext(ctx, schemaSQL); err != nil {
+	if err := applySchema(ctx, db); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("apply sqlite schema: %w", err)
+		return nil, err
 	}
 	return &Repository{db: db}, nil
+}
+
+const currentSchemaVersion = 1
+
+// applySchema tracks schema evolution via PRAGMA user_version while safely upgrading existing unversioned jamline.db files.
+func applySchema(ctx context.Context, db *sql.DB) error {
+	var version int
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&version); err != nil {
+		return fmt.Errorf("read sqlite schema version: %w", err)
+	}
+	if version > currentSchemaVersion {
+		return fmt.Errorf("sqlite schema version %d is newer than supported version %d", version, currentSchemaVersion)
+	}
+	if version < 1 {
+		if _, err := db.ExecContext(ctx, schemaSQL); err != nil {
+			return fmt.Errorf("apply sqlite schema: %w", err)
+		}
+		if _, err := db.ExecContext(ctx, "PRAGMA user_version = 1;"); err != nil {
+			return fmt.Errorf("set sqlite schema version: %w", err)
+		}
+	}
+	return nil
 }
 
 func (r *Repository) Close() error {
@@ -204,10 +227,14 @@ func scanBout(row scanner) (store.Bout, error) {
 }
 
 func (t txn) InsertBout(ctx context.Context, b store.Bout) error {
-	return t.exec(ctx, `INSERT INTO bouts (bout_id, short_code, join_pin, owner_id, home_team_id, away_team_id, title, venue, event_date,
+	err := t.exec(ctx, `INSERT INTO bouts (bout_id, short_code, join_pin, owner_id, home_team_id, away_team_id, title, venue, event_date,
 		sanctioning_body, ruleset_id, ruleset_json, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?)`,
 		b.ID, b.ShortCode, b.JoinPIN, b.OwnerID, b.HomeTeamID, b.AwayTeamID, b.Title, b.Venue, b.EventDate, b.SanctioningBody,
 		b.RulesetID, b.RulesetJSON, b.Status, nowStr())
+	if err != nil && strings.Contains(err.Error(), "bouts.short_code") {
+		return fmt.Errorf("%w: %w", store.ErrDuplicateShortCode, err)
+	}
+	return err
 }
 
 func (t txn) Bout(ctx context.Context, boutID string) (store.Bout, error) {

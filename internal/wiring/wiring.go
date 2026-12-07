@@ -3,8 +3,10 @@ package wiring
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"sync"
@@ -39,44 +41,75 @@ func Load(ctx context.Context) (*Env, error) {
 	if region != "" {
 		e.AWS = awsapi.New(region, awsapi.EnvCredentials)
 	}
+	success := false
+	defer func() {
+		if !success && e.Pool != nil {
+			e.Pool.Close()
+		}
+	}()
+	if err := e.loadPool(ctx, region); err != nil {
+		return nil, err
+	}
+	if err := e.loadSecrets(ctx); err != nil {
+		return nil, err
+	}
+	e.configureAWS(region)
+	success = true
+	return e, nil
+}
+
+func (e *Env) loadPool(ctx context.Context, region string) error {
 	if url := os.Getenv("JAMLINE_DATABASE_URL"); url != "" {
 		pool, err := pgxpool.New(ctx, url)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		e.Pool, e.Dialect = pool, dsql.Postgres
-	} else {
-		endpoint := os.Getenv("DSQL_ENDPOINT")
-		if endpoint == "" || e.AWS == nil {
-			return nil, errors.New("set JAMLINE_DATABASE_URL, or DSQL_ENDPOINT and AWS_REGION")
-		}
-		cfg, err := dsql.IAMPoolConfig(endpoint, region, "admin", awsapi.EnvCredentials)
-		if err != nil {
-			return nil, err
-		}
-		if e.Pool, err = pgxpool.NewWithConfig(ctx, cfg); err != nil {
-			return nil, err
-		}
-		e.Dialect = dsql.AuroraDSQL
+		return nil
 	}
+	endpoint := os.Getenv("DSQL_ENDPOINT")
+	if endpoint == "" || e.AWS == nil {
+		return errors.New("set JAMLINE_DATABASE_URL, or DSQL_ENDPOINT and AWS_REGION")
+	}
+	cfg, err := dsql.IAMPoolConfig(endpoint, region, "admin", awsapi.EnvCredentials)
+	if err != nil {
+		return err
+	}
+	if e.Pool, err = pgxpool.NewWithConfig(ctx, cfg); err != nil {
+		return err
+	}
+	e.Dialect = dsql.AuroraDSQL
+	return nil
+}
+
+func (e *Env) loadSecrets(ctx context.Context) error {
 	key, err := e.secret(ctx, "JAMLINE_TOKEN_KEY", "TOKEN_KEY_PARAM")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if len(key) < minKeyBytes || strings.HasPrefix(key, "PLACEHOLDER") {
-		return nil, fmt.Errorf("token key must be at least %d bytes and not the OpenTofu placeholder", minKeyBytes)
+		return fmt.Errorf("token key must be at least %d bytes and not the OpenTofu placeholder", minKeyBytes)
 	}
 	e.Config = service.Config{Repo: dsql.New(e.Pool), TokenKey: []byte(key), DisableRegistration: os.Getenv("DISABLE_REGISTRATION") == "true"}
-	if prev, _ := e.secret(ctx, "JAMLINE_PREVIOUS_TOKEN_KEY", "PREVIOUS_TOKEN_KEY_PARAM"); len(prev) >= minKeyBytes {
+	if prev, prevErr := e.secret(ctx, "JAMLINE_PREVIOUS_TOKEN_KEY", "PREVIOUS_TOKEN_KEY_PARAM"); prevErr != nil {
+		slog.WarnContext(ctx, "failed to load previous token key", "error", prevErr)
+	} else if len(prev) >= minKeyBytes {
 		e.Config.PreviousTokenKeys = [][]byte{[]byte(prev)}
 	}
-	if e.Handler.OriginVerifySecret, err = e.secret(ctx, "", "ORIGIN_VERIFY_PARAM"); err != nil {
-		return nil, err
+	e.Handler.OriginVerifySecret, err = e.secret(ctx, "", "ORIGIN_VERIFY_PARAM")
+	if err != nil {
+		return err
 	}
 	e.Handler.SiteOrigin = os.Getenv("SITE_ORIGIN")
+	return nil
+}
+
+func (e *Env) configureAWS(region string) {
 	if domain := os.Getenv("APPSYNC_HTTP_DOMAIN"); domain != "" && e.AWS != nil {
 		e.Config.Broadcaster = pubsub.NewAppSyncEvents("https://"+domain+"/event", region, awsapi.EnvCredentials, nil)
-		e.Config.Realtime = e.publicRealtime(domain, os.Getenv("APPSYNC_REALTIME_DOMAIN"), os.Getenv("APPSYNC_PUBLIC_KEY_PARAM"))
+		if keyParam := os.Getenv("APPSYNC_PUBLIC_KEY_PARAM"); keyParam != "" {
+			e.Config.Realtime = e.publicRealtime(domain, os.Getenv("APPSYNC_REALTIME_DOMAIN"), keyParam)
+		}
 	} else {
 		e.Config.Broadcaster = discard{}
 	}
@@ -86,7 +119,6 @@ func Load(ctx context.Context) (*Env, error) {
 	if queue := os.Getenv("STATSBOOK_QUEUE_URL"); queue != "" && e.AWS != nil {
 		e.Config.Statsbooks = sqsQueue{aws: e.AWS, url: queue}
 	}
-	return e, nil
 }
 
 // secret prefers the plain local variable and otherwise reads the named SSM parameter; both empty is an empty secret.
@@ -106,6 +138,9 @@ func (e *Env) secret(ctx context.Context, localVar, paramVar string) (string, er
 
 // The public subscribe key rotates through SSM, so it is re-read every few minutes instead of once per cold start.
 func (e *Env) publicRealtime(httpDomain, realtimeDomain, keyParam string) func(context.Context) (*service.RealtimeInfo, error) {
+	if keyParam == "" {
+		return func(context.Context) (*service.RealtimeInfo, error) { return nil, nil }
+	}
 	var mu sync.Mutex
 	var cached service.RealtimeInfo
 	var fetched time.Time
@@ -151,5 +186,11 @@ type sqsQueue struct {
 }
 
 func (q sqsQueue) EnqueueStatsbook(ctx context.Context, boutID string) error {
-	return q.aws.SendMessage(ctx, q.url, `{"bout_id":"`+boutID+`"}`)
+	body, err := json.Marshal(struct {
+		BoutID string `json:"bout_id"`
+	}{BoutID: boutID})
+	if err != nil {
+		return err
+	}
+	return q.aws.SendMessage(ctx, q.url, string(body))
 }

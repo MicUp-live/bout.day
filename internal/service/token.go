@@ -33,6 +33,7 @@ type Claims struct {
 	BoutID       string `json:"bout_id"`
 	Role         string `json:"role"`
 	DeviceID     string `json:"device_id"`
+	RequestID    string `json:"request_id,omitempty"`
 	OfficialName string `json:"official_name"`
 	LeaseEpoch   int64  `json:"lease_epoch"`
 	IssuedAt     int64  `json:"iat"`

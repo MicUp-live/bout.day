@@ -50,17 +50,16 @@ type boxTripDetail struct {
 	EndedBetweenJams   bool     `json:"ended_between_jams,omitempty"`
 }
 
+func teamIDForBout(bout store.Bout, side engine.TeamSide) string {
+	if side == engine.Away {
+		return bout.AwayTeamID
+	}
+	return bout.HomeTeamID
+}
+
 // project evaluates box timers at the last applied instant, so before/after diffs see the same settlement the stored rows did.
 func (r *liveBout) project(bout store.Bout) projection {
-	game := r.game
-	atMs := r.atMs
-	team := func(side engine.TeamSide) string {
-		if side == engine.Away {
-			return bout.AwayTeamID
-		}
-		return bout.HomeTeamID
-	}
-	st := game.State()
+	st := r.game.State()
 	p := projection{
 		clocks: []store.Clock{
 			clockRow("period", st.PeriodClock), clockRow("jam", st.JamClock), clockRow("lineup", st.LineupClock), clockRow("timeout", st.TimeoutClock),
@@ -72,33 +71,26 @@ func (r *liveBout) project(bout store.Bout) projection {
 	if st.Phase == engine.PhaseBetweenPeriods {
 		p.clocks = append(p.clocks, clockRow("intermission", st.LineupClock))
 	}
+	projectJams(r.game, bout, st, &p)
+	served := projectBoxTrips(r.game, bout, r.atMs, &p)
+	projectPenalties(r.game, bout, served, &p)
+	for _, to := range r.timeouts {
+		p.timeouts[to.ID] = to
+	}
+	return p
+}
+
+func projectJams(game *engine.Game, bout store.Bout, st engine.GameState, p *projection) {
 	for _, jam := range game.JamIDs() {
 		jk := store.JamKey{Period: jam.Period, Jam: jam.Number}
 		row := store.Jam{}
 		for _, side := range []engine.TeamSide{engine.Home, engine.Away} {
-			key := jamTeamKey{jk, team(side)}
+			key := jamTeamKey{jk, teamIDForBout(bout, side)}
 			if score, ok := game.TeamJamScore(jam, side); ok {
-				jt := store.JamTeam{
-					Lead: score.Lead, LostLead: score.Lost, StarPass: score.StarPassTrip > 0, CallOff: score.Calloff, Injury: score.Injury,
-					NoInitial: !score.ImmediateScoring && len(score.Trips) <= 1,
-				}
-				trips := make([]store.ScoringTrip, len(score.Trips))
-				for i, t := range score.Trips {
-					trips[i] = store.ScoringTrip{TripNo: i + 1, Points: t.BeforeStarPass + t.AfterStarPass, AfterSP: score.StarPassTrip > 0 && i+1 >= score.StarPassTrip}
-					jt.JamPoints += trips[i].Points
-				}
 				row.CallOff = row.CallOff || score.Calloff
-				p.jamTeams[key] = jt
-				p.trips[key] = trips
+				p.jamTeams[key], p.trips[key] = projectTeamJamScore(score)
 			}
-			if jammer, pivot, blockers, ok := game.JamLineup(jam, side); ok {
-				fieldings := []store.Fielding{{Position: "jammer", SkaterID: jammer}}
-				if pivot != "" {
-					fieldings = append(fieldings, store.Fielding{Position: "pivot", SkaterID: pivot})
-				}
-				for i, b := range blockers {
-					fieldings = append(fieldings, store.Fielding{Position: "blocker" + strconv.Itoa(i+1), SkaterID: b})
-				}
+			if fieldings, ok := projectJamFieldings(game, jam, side); ok {
 				p.fieldings[key] = fieldings
 			}
 		}
@@ -110,6 +102,37 @@ func (r *liveBout) project(bout store.Bout) projection {
 			p.jams[cur] = row
 		}
 	}
+}
+
+func projectTeamJamScore(score engine.TeamJamScore) (store.JamTeam, []store.ScoringTrip) {
+	jt := store.JamTeam{
+		Lead: score.Lead, LostLead: score.Lost, StarPass: score.StarPassTrip > 0, CallOff: score.Calloff, Injury: score.Injury,
+		NoInitial: !score.ImmediateScoring && len(score.Trips) <= 1,
+	}
+	trips := make([]store.ScoringTrip, len(score.Trips))
+	for i, t := range score.Trips {
+		trips[i] = store.ScoringTrip{TripNo: i + 1, Points: t.BeforeStarPass + t.AfterStarPass, AfterSP: score.StarPassTrip > 0 && i+1 >= score.StarPassTrip}
+		jt.JamPoints += trips[i].Points
+	}
+	return jt, trips
+}
+
+func projectJamFieldings(game *engine.Game, jam engine.JamID, side engine.TeamSide) ([]store.Fielding, bool) {
+	jammer, pivot, blockers, ok := game.JamLineup(jam, side)
+	if !ok {
+		return nil, false
+	}
+	fieldings := []store.Fielding{{Position: "jammer", SkaterID: jammer}}
+	if pivot != "" {
+		fieldings = append(fieldings, store.Fielding{Position: "pivot", SkaterID: pivot})
+	}
+	for i, b := range blockers {
+		fieldings = append(fieldings, store.Fielding{Position: "blocker" + strconv.Itoa(i+1), SkaterID: b})
+	}
+	return fieldings, true
+}
+
+func projectBoxTrips(game *engine.Game, bout store.Bout, atMs int64, p *projection) map[engine.BoxTripID]bool {
 	served := map[engine.BoxTripID]bool{}
 	for _, trip := range game.BoxTrips(atMs) {
 		served[trip.ID] = trip.Ended
@@ -121,11 +144,15 @@ func (r *liveBout) project(bout store.Bout) projection {
 		})
 		row := store.BoxTrip{
 			ID: strconv.Itoa(int(trip.ID)), Period: trip.StartedInJam.Period, StartJam: trip.StartedInJam.Number, EndJam: trip.EndedInJam.Number,
-			TeamID: team(trip.Team), SkaterID: trip.SkaterID, IsCurrent: !trip.Ended, ClockRunning: trip.Served.Running && !trip.TimingStopped,
+			TeamID: teamIDForBout(bout, trip.Team), SkaterID: trip.SkaterID, IsCurrent: !trip.Ended, ClockRunning: trip.Served.Running && !trip.TimingStopped,
 			BaseMs: trip.DurationMs - trip.Served.BaseMs, StartedAtServerMs: trip.Served.StartedAtServerMs, DetailJSON: string(detail),
 		}
 		p.boxTrips[row.ID] = row
 	}
+	return served
+}
+
+func projectPenalties(game *engine.Game, bout store.Bout, served map[engine.BoxTripID]bool, p *projection) {
 	for _, side := range []engine.TeamSide{engine.Home, engine.Away} {
 		removed := map[string]bool{}
 		for _, sk := range game.TeamRoster(side) {
@@ -139,15 +166,11 @@ func (r *liveBout) project(bout store.Bout) projection {
 		for _, pen := range pens {
 			id := strconv.Itoa(int(pen.ID))
 			p.penalties[id] = store.Penalty{
-				ID: id, Period: pen.Jam.Period, Jam: pen.Jam.Number, TeamID: team(side), SkaterID: pen.SkaterID, Code: pen.Code,
+				ID: id, Period: pen.Jam.Period, Jam: pen.Jam.Number, TeamID: teamIDForBout(bout, side), SkaterID: pen.SkaterID, Code: pen.Code,
 				Served: pen.BoxTripID != 0 && served[pen.BoxTripID], FoExp: removed[pen.SkaterID] && last[pen.SkaterID] == id,
 			}
 		}
 	}
-	for _, to := range r.timeouts {
-		p.timeouts[to.ID] = to
-	}
-	return p
 }
 
 func keys[K comparable, V any](a, b map[K]V) []K {

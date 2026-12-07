@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 )
 
 type HandlerConfig struct {
@@ -27,6 +26,9 @@ const (
 	maxBodyBytes       = 16 << 10
 	originVerifyHeader = "X-Origin-Verify"
 	claimSecretHeader  = "X-Claim-Secret"
+	headerCacheControl = "Cache-Control"
+	cacheNoStore       = "no-store"
+	csrfRejectedMsg    = "cookie mutations must be same-origin application/json"
 )
 
 type errorBody struct {
@@ -34,300 +36,60 @@ type errorBody struct {
 	Message string `json:"message,omitempty"`
 }
 
+type apiRouter struct {
+	s   *Service
+	cfg HandlerConfig
+}
+
+func (a apiRouter) session(w http.ResponseWriter, r *http.Request) (Session, bool) {
+	c, err := r.Cookie(SessionCookie)
+	if err != nil {
+		writeJSON(w, r, http.StatusUnauthorized, errorBody{Error: "UNAUTHORIZED", Message: ErrNoSession.Error()})
+		return Session{}, false
+	}
+	sess, err := a.s.VerifySession(c.Value)
+	if err != nil {
+		writeJSON(w, r, http.StatusUnauthorized, errorBody{Error: "UNAUTHORIZED", Message: ErrNoSession.Error()})
+		return Session{}, false
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOrigin(r, a.cfg.SiteOrigin) {
+		writeJSON(w, r, http.StatusForbidden, errorBody{Error: "CSRF_REJECTED", Message: csrfRejectedMsg})
+		return Session{}, false
+	}
+	return sess, true
+}
+
+func (a apiRouter) hnso(h func(w http.ResponseWriter, r *http.Request, sess Session)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if sess, ok := a.session(w, r); ok {
+			h(w, r, sess)
+		}
+	}
+}
+
+func respond(w http.ResponseWriter, r *http.Request, status int, v any, err error) {
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, r, status, v)
+}
+
 func NewHandler(s *Service, cfg HandlerConfig) http.Handler {
 	mux := http.NewServeMux()
-
-	// session resolves the HNSO cookie; cookie-authenticated mutations must also prove same-origin with a JSON body,
-	// which a cross-site form post or simple fetch cannot do.
-	session := func(w http.ResponseWriter, r *http.Request) (Session, bool) {
-		c, err := r.Cookie(SessionCookie)
-		if err != nil {
-			writeJSON(w, r, http.StatusUnauthorized, errorBody{Error: "UNAUTHORIZED", Message: ErrNoSession.Error()})
-			return Session{}, false
-		}
-		sess, err := s.VerifySession(c.Value)
-		if err != nil {
-			writeJSON(w, r, http.StatusUnauthorized, errorBody{Error: "UNAUTHORIZED", Message: ErrNoSession.Error()})
-			return Session{}, false
-		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOrigin(r, cfg.SiteOrigin) {
-			writeJSON(w, r, http.StatusForbidden, errorBody{Error: "CSRF_REJECTED", Message: "cookie mutations must be same-origin application/json"})
-			return Session{}, false
-		}
-		return sess, true
-	}
-	hnso := func(h func(w http.ResponseWriter, r *http.Request, sess Session)) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			if sess, ok := session(w, r); ok {
-				h(w, r, sess)
-			}
-		}
-	}
-	respond := func(w http.ResponseWriter, r *http.Request, status int, v any, err error) {
-		if err != nil {
-			writeError(w, r, err)
-			return
-		}
-		writeJSON(w, r, status, v)
-	}
+	a := apiRouter{s: s, cfg: cfg}
 
 	mux.HandleFunc("GET /api/time", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set(headerCacheControl, cacheNoStore)
 		writeJSON(w, r, http.StatusOK, map[string]int64{"server_now_ms": s.now().UnixMilli()})
 	})
 
-	authed := func(w http.ResponseWriter, r *http.Request, u User, err error) {
-		if err != nil {
-			writeError(w, r, err)
-			return
-		}
-		value, exp := s.MintSession(u.ID)
-		http.SetCookie(w, &http.Cookie{
-			Name: SessionCookie, Value: value, Path: "/", Expires: exp, MaxAge: int(time.Until(exp).Seconds()),
-			HttpOnly: true, Secure: !cfg.InsecureCookies, SameSite: http.SameSiteLaxMode,
-		})
-		writeJSON(w, r, http.StatusOK, u)
-	}
-	type credentials struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
-	}
-	mux.HandleFunc("POST /api/auth/register", func(w http.ResponseWriter, r *http.Request) {
-		var c credentials
-		if !sameOriginOrReject(w, r, cfg.SiteOrigin) || !decode(w, r, &c) {
-			return
-		}
-		u, err := s.Register(r.Context(), c.Email, c.Password)
-		authed(w, r, u, err)
-	})
-	mux.HandleFunc("POST /api/auth/login", func(w http.ResponseWriter, r *http.Request) {
-		var c credentials
-		if !sameOriginOrReject(w, r, cfg.SiteOrigin) || !decode(w, r, &c) {
-			return
-		}
-		u, err := s.Login(r.Context(), c.Email, c.Password)
-		authed(w, r, u, err)
-	})
-	mux.HandleFunc("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) {
-		if !sameOriginOrReject(w, r, cfg.SiteOrigin) {
-			return
-		}
-		http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: !cfg.InsecureCookies, SameSite: http.SameSiteLaxMode})
-		writeJSON(w, r, http.StatusOK, map[string]bool{"signed_out": true})
-	})
-	mux.HandleFunc("GET /api/auth/me", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		w.Header().Set("Cache-Control", "no-store")
-		u, err := s.Me(r.Context(), sess)
-		respond(w, r, http.StatusOK, u, err)
-	}))
-
-	mux.HandleFunc("GET /api/teams", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		teams, err := s.Teams(r.Context(), sess)
-		respond(w, r, http.StatusOK, map[string]any{"teams": teams}, err)
-	}))
-	mux.HandleFunc("POST /api/teams", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		var in TeamInput
-		if decode(w, r, &in) {
-			t, err := s.CreateTeam(r.Context(), sess, in)
-			respond(w, r, http.StatusCreated, t, err)
-		}
-	}))
-	mux.HandleFunc("PUT /api/teams/{id}/roster", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		var in struct {
-			Skaters []SkaterInput `json:"skaters"`
-		}
-		if decode(w, r, &in) {
-			t, err := s.ReplaceRoster(r.Context(), sess, r.PathValue("id"), in.Skaters)
-			respond(w, r, http.StatusOK, t, err)
-		}
-	}))
-
-	mux.HandleFunc("GET /api/bouts", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		bouts, err := s.Bouts(r.Context(), sess)
-		respond(w, r, http.StatusOK, map[string]any{"bouts": bouts}, err)
-	}))
-	mux.HandleFunc("POST /api/bouts", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		var in BoutInput
-		if decode(w, r, &in) {
-			b, err := s.CreateBout(r.Context(), sess, in)
-			respond(w, r, http.StatusCreated, b, err)
-		}
-	}))
-	mux.HandleFunc("GET /api/bouts/{id}", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		w.Header().Set("Cache-Control", "no-store")
-		b, err := s.Bout(r.Context(), sess, r.PathValue("id"))
-		respond(w, r, http.StatusOK, b, err)
-	}))
-	mux.HandleFunc("PUT /api/bouts/{id}/sponsors", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		var in struct {
-			SponsorIDs []string `json:"sponsor_ids"`
-		}
-		if decode(w, r, &in) {
-			err := s.SetBoutSponsors(r.Context(), sess, r.PathValue("id"), in.SponsorIDs)
-			respond(w, r, http.StatusOK, map[string]any{"sponsor_ids": in.SponsorIDs}, err)
-		}
-	}))
-
-	mux.HandleFunc("GET /api/bouts/{code}/public-snapshot", func(w http.ResponseWriter, r *http.Request) {
-		snap, err := s.PublicSnapshot(r.Context(), r.PathValue("code"))
-		if err == nil {
-			w.Header().Set("Cache-Control", "public, max-age=2")
-		}
-		respond(w, r, http.StatusOK, snap, err)
-	})
-	mux.HandleFunc("GET /api/bouts/{id}/nso-snapshot", func(w http.ResponseWriter, r *http.Request) {
-		token, ok := bearerToken(r)
-		if !ok {
-			writeError(w, r, ErrInvalidToken)
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		snap, err := s.NSOSnapshot(r.Context(), token, r.PathValue("id"))
-		respond(w, r, http.StatusOK, snap, err)
-	})
-	mux.HandleFunc("GET /api/bouts/{id}/coach-snapshot", func(w http.ResponseWriter, r *http.Request) {
-		token, ok := bearerToken(r)
-		if !ok {
-			writeError(w, r, ErrInvalidToken)
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		snap, err := s.CoachSnapshot(r.Context(), token, r.PathValue("id"))
-		respond(w, r, http.StatusOK, snap, err)
-	})
-	mux.HandleFunc("PUT /api/bouts/{id}/coach-plan", func(w http.ResponseWriter, r *http.Request) {
-		token, ok := bearerToken(r)
-		if !ok {
-			writeError(w, r, ErrInvalidToken)
-			return
-		}
-		var in CoachPlanInput
-		if !decode(w, r, &in) {
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		plan, err := s.SaveCoachPlan(r.Context(), token, r.PathValue("id"), in)
-		respond(w, r, http.StatusOK, plan, err)
-	})
-	mux.HandleFunc("GET /api/bouts/{id}/events", func(w http.ResponseWriter, r *http.Request) {
-		token, ok := bearerToken(r)
-		if !ok {
-			writeError(w, r, ErrInvalidToken)
-			return
-		}
-		afterTs, err := strconv.ParseInt(r.URL.Query().Get("after_ts"), 10, 64)
-		if err != nil || afterTs < 0 {
-			writeJSON(w, r, http.StatusBadRequest, errorBody{Error: "INVALID_REQUEST", Message: "after_ts must be a non-negative integer"})
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		page, err := s.EventsAfter(r.Context(), token, r.PathValue("id"), afterTs)
-		respond(w, r, http.StatusOK, page, err)
-	})
-	mux.HandleFunc("POST /api/bouts/{id}/commands", func(w http.ResponseWriter, r *http.Request) {
-		token, ok := bearerToken(r)
-		if !ok {
-			writeError(w, r, ErrInvalidToken)
-			return
-		}
-		var cmd Command
-		if !decode(w, r, &cmd) {
-			return
-		}
-		result, err := s.ApplyCommand(r.Context(), token, r.PathValue("id"), r.Header.Get("Idempotency-Key"), cmd)
-		if err == nil && result.Replayed {
-			w.Header().Set("Idempotency-Replayed", "true")
-		}
-		respond(w, r, http.StatusOK, result, err)
-	})
-
-	mux.HandleFunc("POST /api/bouts/{id}/role-requests", func(w http.ResponseWriter, r *http.Request) {
-		var req RoleRequest
-		if decode(w, r, &req) {
-			created, err := s.RequestRole(r.Context(), r.PathValue("id"), req)
-			respond(w, r, http.StatusCreated, created, err)
-		}
-	})
-	mux.HandleFunc("GET /api/bouts/{id}/role-requests/{rid}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		st, err := s.PollRoleRequest(r.Context(), r.PathValue("id"), r.PathValue("rid"), r.Header.Get(claimSecretHeader))
-		status := http.StatusOK
-		switch st.Status {
-		case "pending":
-			status = http.StatusAccepted
-		case "revoked":
-			status = http.StatusGone
-		}
-		respond(w, r, status, st, err)
-	})
-	mux.HandleFunc("GET /api/bouts/{id}/role-locks", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		w.Header().Set("Cache-Control", "no-store")
-		v, err := s.RoleLocks(r.Context(), sess, r.PathValue("id"))
-		respond(w, r, http.StatusOK, v, err)
-	}))
-	mux.HandleFunc("POST /api/bouts/{id}/role-locks/approve", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		var req struct {
-			RequestID string `json:"request_id"`
-		}
-		if decode(w, r, &req) {
-			v, err := s.ApproveRole(r.Context(), sess, r.PathValue("id"), req.RequestID)
-			respond(w, r, http.StatusOK, v, err)
-		}
-	}))
-	mux.HandleFunc("POST /api/bouts/{id}/role-locks/revoke", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		var req RevokeRequest
-		if decode(w, r, &req) {
-			err := s.RevokeRole(r.Context(), sess, r.PathValue("id"), req)
-			respond(w, r, http.StatusOK, map[string]bool{"revoked": true}, err)
-		}
-	}))
-	mux.HandleFunc("POST /api/bouts/{id}/hnso-token", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		g, err := s.HNSOToken(r.Context(), sess, r.PathValue("id"))
-		respond(w, r, http.StatusOK, g, err)
-	}))
-	mux.HandleFunc("POST /api/bouts/{id}/rotate-pin", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		pin, err := s.RotatePIN(r.Context(), sess, r.PathValue("id"))
-		respond(w, r, http.StatusOK, map[string]string{"join_pin": pin}, err)
-	}))
-	mux.HandleFunc("POST /api/bouts/{id}/finalize", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		d, err := s.FinalizeBout(r.Context(), sess, r.PathValue("id"))
-		respond(w, r, http.StatusOK, d, err)
-	}))
-	mux.HandleFunc("POST /api/bouts/{id}/statsbook", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		st, err := s.RequestStatsbook(r.Context(), sess, r.PathValue("id"))
-		respond(w, r, http.StatusAccepted, st, err)
-	}))
-	mux.HandleFunc("GET /api/bouts/{id}/statsbook", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		w.Header().Set("Cache-Control", "no-store")
-		st, err := s.Statsbook(r.Context(), sess, r.PathValue("id"))
-		respond(w, r, http.StatusOK, st, err)
-	}))
-
-	mux.HandleFunc("GET /api/sponsors", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		sps, err := s.Sponsors(r.Context(), sess)
-		respond(w, r, http.StatusOK, map[string]any{"sponsors": sps}, err)
-	}))
-	mux.HandleFunc("POST /api/sponsors/upload-url", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		var req struct {
-			ContentType   string `json:"content_type"`
-			ContentLength int64  `json:"content_length"`
-		}
-		if decode(w, r, &req) {
-			p, err := s.SponsorUploadURL(r.Context(), sess, req.ContentType, req.ContentLength)
-			respond(w, r, http.StatusOK, p, err)
-		}
-	}))
-	mux.HandleFunc("POST /api/sponsors", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		var in SponsorInput
-		if decode(w, r, &in) {
-			sp, err := s.UpsertSponsor(r.Context(), sess, in)
-			respond(w, r, http.StatusOK, sp, err)
-		}
-	}))
-	mux.HandleFunc("DELETE /api/sponsors/{id}", hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		err := s.DeleteSponsor(r.Context(), sess, r.PathValue("id"))
-		respond(w, r, http.StatusOK, map[string]bool{"deleted": true}, err)
-	}))
+	a.registerAuthRoutes(mux)
+	a.registerTeamRoutes(mux)
+	a.registerBoutRoutes(mux)
+	a.registerLiveRoutes(mux)
+	a.registerRoleRoutes(mux)
+	a.registerSponsorRoutes(mux)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -339,6 +101,276 @@ func NewHandler(s *Service, cfg HandlerConfig) http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+func (a apiRouter) authed(w http.ResponseWriter, r *http.Request, u User, err error) {
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	value, exp := a.s.MintSession(u.ID)
+	http.SetCookie(w, &http.Cookie{
+		Name: SessionCookie, Value: value, Path: "/", Expires: exp, MaxAge: int(sessionTTL.Seconds()),
+		HttpOnly: true, Secure: !a.cfg.InsecureCookies, SameSite: http.SameSiteLaxMode,
+	})
+	writeJSON(w, r, http.StatusOK, u)
+}
+
+func (a apiRouter) registerAuthRoutes(mux *http.ServeMux) {
+	type credentials struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	mux.HandleFunc("POST /api/auth/register", func(w http.ResponseWriter, r *http.Request) {
+		var c credentials
+		if !sameOriginOrReject(w, r, a.cfg.SiteOrigin) || !decode(w, r, &c) {
+			return
+		}
+		u, err := a.s.Register(r.Context(), c.Email, c.Password)
+		a.authed(w, r, u, err)
+	})
+	mux.HandleFunc("POST /api/auth/login", func(w http.ResponseWriter, r *http.Request) {
+		var c credentials
+		if !sameOriginOrReject(w, r, a.cfg.SiteOrigin) || !decode(w, r, &c) {
+			return
+		}
+		u, err := a.s.Login(r.Context(), c.Email, c.Password)
+		a.authed(w, r, u, err)
+	})
+	mux.HandleFunc("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) {
+		if !sameOriginOrReject(w, r, a.cfg.SiteOrigin) {
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: !a.cfg.InsecureCookies, SameSite: http.SameSiteLaxMode})
+		writeJSON(w, r, http.StatusOK, map[string]bool{"signed_out": true})
+	})
+	mux.HandleFunc("GET /api/auth/me", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		u, err := a.s.Me(r.Context(), sess)
+		respond(w, r, http.StatusOK, u, err)
+	}))
+}
+
+func (a apiRouter) registerTeamRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/teams", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		teams, err := a.s.Teams(r.Context(), sess)
+		respond(w, r, http.StatusOK, map[string]any{"teams": teams}, err)
+	}))
+	mux.HandleFunc("POST /api/teams", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		var in TeamInput
+		if decode(w, r, &in) {
+			t, err := a.s.CreateTeam(r.Context(), sess, in)
+			respond(w, r, http.StatusCreated, t, err)
+		}
+	}))
+	mux.HandleFunc("PUT /api/teams/{id}/roster", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		var in struct {
+			Skaters []SkaterInput `json:"skaters"`
+		}
+		if decode(w, r, &in) {
+			t, err := a.s.ReplaceRoster(r.Context(), sess, r.PathValue("id"), in.Skaters)
+			respond(w, r, http.StatusOK, t, err)
+		}
+	}))
+}
+
+func (a apiRouter) registerBoutRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/bouts", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		bouts, err := a.s.Bouts(r.Context(), sess)
+		respond(w, r, http.StatusOK, map[string]any{"bouts": bouts}, err)
+	}))
+	mux.HandleFunc("POST /api/bouts", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		var in BoutInput
+		if decode(w, r, &in) {
+			b, err := a.s.CreateBout(r.Context(), sess, in)
+			respond(w, r, http.StatusCreated, b, err)
+		}
+	}))
+	mux.HandleFunc("GET /api/bouts/{id}", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		b, err := a.s.Bout(r.Context(), sess, r.PathValue("id"))
+		respond(w, r, http.StatusOK, b, err)
+	}))
+	mux.HandleFunc("PUT /api/bouts/{id}/sponsors", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		var in struct {
+			SponsorIDs []string `json:"sponsor_ids"`
+		}
+		if decode(w, r, &in) {
+			err := a.s.SetBoutSponsors(r.Context(), sess, r.PathValue("id"), in.SponsorIDs)
+			respond(w, r, http.StatusOK, map[string]any{"sponsor_ids": in.SponsorIDs}, err)
+		}
+	}))
+	mux.HandleFunc("POST /api/bouts/{id}/finalize", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		d, err := a.s.FinalizeBout(r.Context(), sess, r.PathValue("id"))
+		respond(w, r, http.StatusOK, d, err)
+	}))
+	mux.HandleFunc("POST /api/bouts/{id}/statsbook", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		st, err := a.s.RequestStatsbook(r.Context(), sess, r.PathValue("id"))
+		respond(w, r, http.StatusAccepted, st, err)
+	}))
+	mux.HandleFunc("GET /api/bouts/{id}/statsbook", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		st, err := a.s.Statsbook(r.Context(), sess, r.PathValue("id"))
+		respond(w, r, http.StatusOK, st, err)
+	}))
+}
+
+func (a apiRouter) registerLiveRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/bouts/{code}/public-snapshot", func(w http.ResponseWriter, r *http.Request) {
+		snap, err := a.s.PublicSnapshot(r.Context(), r.PathValue("code"))
+		if err == nil {
+			w.Header().Set(headerCacheControl, "public, max-age=2")
+		}
+		respond(w, r, http.StatusOK, snap, err)
+	})
+	mux.HandleFunc("GET /api/bouts/{id}/nso-snapshot", func(w http.ResponseWriter, r *http.Request) {
+		token, ok := bearerTokenOrReject(w, r)
+		if !ok {
+			return
+		}
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		snap, err := a.s.NSOSnapshot(r.Context(), token, r.PathValue("id"))
+		respond(w, r, http.StatusOK, snap, err)
+	})
+	mux.HandleFunc("GET /api/bouts/{id}/coach-snapshot", func(w http.ResponseWriter, r *http.Request) {
+		token, ok := bearerTokenOrReject(w, r)
+		if !ok {
+			return
+		}
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		snap, err := a.s.CoachSnapshot(r.Context(), token, r.PathValue("id"))
+		respond(w, r, http.StatusOK, snap, err)
+	})
+	mux.HandleFunc("PUT /api/bouts/{id}/coach-plan", func(w http.ResponseWriter, r *http.Request) {
+		token, ok := bearerTokenOrReject(w, r)
+		if !ok {
+			return
+		}
+		var in CoachPlanInput
+		if !decode(w, r, &in) {
+			return
+		}
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		plan, err := a.s.SaveCoachPlan(r.Context(), token, r.PathValue("id"), in)
+		respond(w, r, http.StatusOK, plan, err)
+	})
+	mux.HandleFunc("GET /api/bouts/{id}/events", func(w http.ResponseWriter, r *http.Request) {
+		token, ok := bearerTokenOrReject(w, r)
+		if !ok {
+			return
+		}
+		afterTs, err := strconv.ParseInt(r.URL.Query().Get("after_ts"), 10, 64)
+		if err != nil || afterTs < 0 {
+			writeJSON(w, r, http.StatusBadRequest, errorBody{Error: "INVALID_REQUEST", Message: "after_ts must be a non-negative integer"})
+			return
+		}
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		page, err := a.s.EventsAfter(r.Context(), token, r.PathValue("id"), afterTs)
+		respond(w, r, http.StatusOK, page, err)
+	})
+	mux.HandleFunc("POST /api/bouts/{id}/commands", func(w http.ResponseWriter, r *http.Request) {
+		token, ok := bearerTokenOrReject(w, r)
+		if !ok {
+			return
+		}
+		var cmd Command
+		if !decode(w, r, &cmd) {
+			return
+		}
+		result, err := a.s.ApplyCommand(r.Context(), token, r.PathValue("id"), r.Header.Get("Idempotency-Key"), cmd)
+		if err == nil && result.Replayed {
+			w.Header().Set("Idempotency-Replayed", "true")
+		}
+		respond(w, r, http.StatusOK, result, err)
+	})
+}
+
+func (a apiRouter) registerRoleRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/bouts/{id}/role-requests", func(w http.ResponseWriter, r *http.Request) {
+		var req RoleRequest
+		if decode(w, r, &req) {
+			created, err := a.s.RequestRole(r.Context(), r.PathValue("id"), req)
+			respond(w, r, http.StatusCreated, created, err)
+		}
+	})
+	mux.HandleFunc("GET /api/bouts/{id}/role-requests/{rid}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		st, err := a.s.PollRoleRequest(r.Context(), r.PathValue("id"), r.PathValue("rid"), r.Header.Get(claimSecretHeader))
+		status := http.StatusOK
+		switch st.Status {
+		case "pending":
+			status = http.StatusAccepted
+		case "revoked":
+			status = http.StatusGone
+		}
+		respond(w, r, status, st, err)
+	})
+	mux.HandleFunc("GET /api/bouts/{id}/role-locks", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		v, err := a.s.RoleLocks(r.Context(), sess, r.PathValue("id"))
+		respond(w, r, http.StatusOK, v, err)
+	}))
+	mux.HandleFunc("POST /api/bouts/{id}/role-locks/approve", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		var req struct {
+			RequestID string `json:"request_id"`
+		}
+		if decode(w, r, &req) {
+			v, err := a.s.ApproveRole(r.Context(), sess, r.PathValue("id"), req.RequestID)
+			respond(w, r, http.StatusOK, v, err)
+		}
+	}))
+	mux.HandleFunc("POST /api/bouts/{id}/role-locks/revoke", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		var req RevokeRequest
+		if decode(w, r, &req) {
+			err := a.s.RevokeRole(r.Context(), sess, r.PathValue("id"), req)
+			respond(w, r, http.StatusOK, map[string]bool{"revoked": true}, err)
+		}
+	}))
+	mux.HandleFunc("POST /api/bouts/{id}/hnso-token", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		g, err := a.s.HNSOToken(r.Context(), sess, r.PathValue("id"))
+		respond(w, r, http.StatusOK, g, err)
+	}))
+	mux.HandleFunc("POST /api/bouts/{id}/rotate-pin", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		pin, err := a.s.RotatePIN(r.Context(), sess, r.PathValue("id"))
+		respond(w, r, http.StatusOK, map[string]string{"join_pin": pin}, err)
+	}))
+}
+
+func (a apiRouter) registerSponsorRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/sponsors", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		sps, err := a.s.Sponsors(r.Context(), sess)
+		respond(w, r, http.StatusOK, map[string]any{"sponsors": sps}, err)
+	}))
+	mux.HandleFunc("POST /api/sponsors/upload-url", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		var req struct {
+			ContentType   string `json:"content_type"`
+			ContentLength int64  `json:"content_length"`
+		}
+		if decode(w, r, &req) {
+			p, err := a.s.SponsorUploadURL(r.Context(), sess, req.ContentType, req.ContentLength)
+			respond(w, r, http.StatusOK, p, err)
+		}
+	}))
+	mux.HandleFunc("POST /api/sponsors", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		var in SponsorInput
+		if decode(w, r, &in) {
+			sp, err := a.s.UpsertSponsor(r.Context(), sess, in)
+			respond(w, r, http.StatusOK, sp, err)
+		}
+	}))
+	mux.HandleFunc("DELETE /api/sponsors/{id}", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		err := a.s.DeleteSponsor(r.Context(), sess, r.PathValue("id"))
+		respond(w, r, http.StatusOK, map[string]bool{"deleted": true}, err)
+	}))
+}
+
+func bearerTokenOrReject(w http.ResponseWriter, r *http.Request) (string, bool) {
+	token, ok := bearerToken(r)
+	if !ok {
+		writeError(w, r, ErrInvalidToken)
+		return "", false
+	}
+	return token, true
 }
 
 // sameOrigin requires a JSON body plus Sec-Fetch-Site: same-origin or an Origin equal to the site origin. Browsers send at
@@ -365,7 +397,7 @@ func sameOrigin(r *http.Request, siteOrigin string) bool {
 
 func sameOriginOrReject(w http.ResponseWriter, r *http.Request, siteOrigin string) bool {
 	if !sameOrigin(r, siteOrigin) {
-		writeJSON(w, r, http.StatusForbidden, errorBody{Error: "CSRF_REJECTED", Message: "cookie mutations must be same-origin application/json"})
+		writeJSON(w, r, http.StatusForbidden, errorBody{Error: "CSRF_REJECTED", Message: csrfRejectedMsg})
 		return false
 	}
 	return true
@@ -429,7 +461,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		status, code = http.StatusConflict, "EMAIL_TAKEN"
 	case errors.Is(err, ErrBoutNotOver), errors.Is(err, ErrBoutNotFinal), errors.Is(err, ErrRoleRequestRevoked):
 		status, code = http.StatusConflict, "CONFLICT"
-	case errors.Is(err, ErrTooManyRoleRequests), errors.Is(err, ErrTooManyOpenBouts):
+	case errors.Is(err, ErrTooManyRoleRequests), errors.Is(err, ErrTooManyOpenBouts), errors.Is(err, ErrTooManyPINAttempts):
 		status, code = http.StatusTooManyRequests, "TOO_MANY_REQUESTS"
 	case errors.Is(err, ErrIdempotencyKeyRequired):
 		status, code = http.StatusBadRequest, "IDEMPOTENCY_KEY_REQUIRED"

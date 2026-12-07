@@ -79,9 +79,14 @@ func TestRoleRequestsNeedTheJoinPINAndPendingClaimsAreCapped(t *testing.T) {
 		t.Fatalf("the 26th pending request must be 429, got %d", r.status)
 	}
 	var pin map[string]string
-	o.into(o.post("/api/bouts/"+bout.ID+"/rotate-pin", map[string]string{}), &pin)
-	if pin["join_pin"] == bout.JoinPIN && pin["join_pin"] != "" {
-		t.Skip("rotation drew the same PIN by chance")
+	for range 5 {
+		o.into(o.post("/api/bouts/"+bout.ID+"/rotate-pin", map[string]string{}), &pin)
+		if pin["join_pin"] != "" && pin["join_pin"] != bout.JoinPIN {
+			break
+		}
+	}
+	if pin["join_pin"] == "" || pin["join_pin"] == bout.JoinPIN {
+		t.Fatalf("rotate-pin failed to produce a distinct non-empty PIN: %+v", pin)
 	}
 	var locks service.RoleLocksView
 	o.into(o.get("/api/bouts/"+bout.ID+"/role-locks"), &locks)
@@ -115,20 +120,83 @@ func TestTransferMasterClockFencesTheOldLaptop(t *testing.T) {
 	b.command(t, spare, bout.ID, service.Command{Type: "end_jam"})
 	var locks service.RoleLocksView
 	o.into(o.get("/api/bouts/"+bout.ID+"/role-locks"), &locks)
-	revoked := 0
+	var revokedIDs []string
 	for _, rq := range locks.Requests {
 		if rq.Role == "sbo" && rq.Status == "revoked" {
-			revoked++
+			revokedIDs = append(revokedIDs, rq.RequestID)
 		}
 	}
-	if revoked != 1 {
+	if len(revokedIDs) != 1 {
 		t.Fatalf("the replaced SBO request must be revoked: %+v", locks.Requests)
 	}
+	epochBefore := b.count(t, `SELECT lease_epoch FROM bout_role_leases WHERE bout_id = $1 AND role = 'sbo'`, bout.ID)
+	if r := o.post("/api/bouts/"+bout.ID+"/role-locks/revoke", map[string]string{"request_id": revokedIDs[0]}); r.status != http.StatusOK {
+		t.Fatalf("idempotent revoke of already-revoked request: %d %s", r.status, r.raw)
+	}
+	if epochAfter := b.count(t, `SELECT lease_epoch FROM bout_role_leases WHERE bout_id = $1 AND role = 'sbo'`, bout.ID); epochAfter != epochBefore {
+		t.Fatalf("revoking an already-revoked request must not bump lease_epoch: %d -> %d", epochBefore, epochAfter)
+	}
+	b.command(t, spare, bout.ID, service.Command{Type: "start_jam"})
+	b.command(t, spare, bout.ID, service.Command{Type: "end_jam"})
 	if err := o.post("/api/bouts/"+bout.ID+"/role-locks/revoke", map[string]string{"role": "sbo"}); err.status != http.StatusOK {
 		t.Fatalf("free station: %d", err.status)
 	}
 	if err := b.commandErr(spare, bout.ID, service.Command{Type: "start_jam"}); !errors.Is(err, service.ErrStaleLease) {
 		t.Fatalf("a freed station must fence its device, got %v", err)
+	}
+}
+
+// Story: revoking a bench coach request and later re-approving the same device_id (or approving a second request from it)
+// must never restore access to the revoked token.
+func TestCoachReapprovalDoesNotUnrevokeOldToken(t *testing.T) {
+	b := newBackend(t)
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+
+	tok1, req1 := claimCoach(t, b, o, bout, service.RoleCoach1, "coach-ipad", "Morgan")
+	if r := o.post("/api/bouts/"+bout.ID+"/role-locks/revoke", map[string]string{"request_id": req1}); r.status != http.StatusOK {
+		t.Fatalf("revoke req1: %d %s", r.status, r.raw)
+	}
+	tok2, req2 := claimCoach(t, b, o, bout, service.RoleCoach1, "coach-ipad", "Morgan")
+	tok3, _ := claimCoach(t, b, o, bout, service.RoleCoach1, "coach-ipad", "Morgan")
+
+	dev := b.browser(t)
+	if r := dev.do(http.MethodGet, "/api/bouts/"+bout.ID+"/coach-snapshot", bearer(tok1), nil); r.status != http.StatusConflict || r.code() != "LEASE_STALE" {
+		t.Fatalf("revoked coach token must stay rejected after re-approval, got %d %s", r.status, r.raw)
+	}
+	if r := dev.do(http.MethodGet, "/api/bouts/"+bout.ID+"/coach-snapshot", bearer(tok2), nil); r.status != http.StatusOK {
+		t.Fatalf("newly approved coach token must work, got %d %s", r.status, r.raw)
+	}
+	if r := o.post("/api/bouts/"+bout.ID+"/role-locks/revoke", map[string]string{"request_id": req2}); r.status != http.StatusOK {
+		t.Fatalf("revoke req2: %d %s", r.status, r.raw)
+	}
+	if r := dev.do(http.MethodGet, "/api/bouts/"+bout.ID+"/coach-snapshot", bearer(tok2), nil); r.status != http.StatusConflict || r.code() != "LEASE_STALE" {
+		t.Fatalf("revoked req2 token must be fenced even while req3 is active, got %d %s", r.status, r.raw)
+	}
+	if r := dev.do(http.MethodGet, "/api/bouts/"+bout.ID+"/coach-snapshot", bearer(tok3), nil); r.status != http.StatusOK {
+		t.Fatalf("concurrent req3 token must remain active, got %d %s", r.status, r.raw)
+	}
+}
+
+// Story: repeated wrong join-PIN guesses for a bout are throttled with 429 until the window elapses or the PIN rotates.
+func TestJoinPINBruteForceIsRateLimited(t *testing.T) {
+	clock := newTestClock()
+	b := newBackendWith(t, func(c *service.Config, _ *service.HandlerConfig) { c.Now = clock.Now })
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	c := b.browser(t)
+	path := "/api/bouts/" + bout.ID + "/role-requests"
+	for i := range 10 {
+		if r := c.post(path, service.RoleRequest{Role: "sk1", DeviceID: "guess", OfficialName: "Eve", JoinPIN: "badpin"}); r.status != http.StatusForbidden {
+			t.Fatalf("wrong PIN attempt %d must be 403, got %d", i+1, r.status)
+		}
+	}
+	if r := c.post(path, service.RoleRequest{Role: "sk1", DeviceID: "guess", OfficialName: "Eve", JoinPIN: bout.JoinPIN}); r.status != http.StatusTooManyRequests {
+		t.Fatalf("11th attempt inside throttle window must be 429, got %d %s", r.status, r.raw)
+	}
+	clock.advance(2 * time.Minute)
+	if r := c.post(path, service.RoleRequest{Role: "sk1", DeviceID: "valid", OfficialName: "Eve", JoinPIN: bout.JoinPIN}); r.status != http.StatusCreated {
+		t.Fatalf("valid PIN after throttle window must succeed, got %d %s", r.status, r.raw)
 	}
 }
 

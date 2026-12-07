@@ -64,7 +64,8 @@ func (h *SSEHub) subscribe(channel string) (chan []byte, func()) {
 
 func (h *SSEHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	channel := r.URL.Query().Get("channel")
-	if !strings.HasPrefix(channel, "/public/") || len(strings.Split(channel, "/")) != 3 {
+	parts := strings.Split(channel, "/")
+	if !strings.HasPrefix(channel, "/public/") || len(parts) != 3 || parts[2] == "" {
 		http.Error(w, "invalid channel", http.StatusBadRequest)
 		return
 	}

@@ -50,7 +50,7 @@ func TestStationsWriteOnlyTheirOwnDomain(t *testing.T) {
 	b.command(t, hnso, bout.ID, service.Command{Type: "advance_trip", Team: "away", Period: p, Jam: j, Trip: 1})
 	b.command(t, hnso, bout.ID, service.Command{Type: "end_jam"})
 	b.command(t, hnso, bout.ID, service.Command{Type: "remove_skater_from_play", Team: "home", SkaterID: o.skater(o.home, "44"), Reason: "expulsion"})
-	if n := b.count(t, `SELECT COUNT(*) FROM bouts WHERE bout_id = $1 AND status = 'live'`, bout.ID); n != 1 {
+	if b.count(t, `SELECT COUNT(*) FROM bouts WHERE bout_id = $1 AND status = 'live'`, bout.ID) != 1 {
 		t.Fatal("the first start_jam must move the bout from scheduled to live")
 	}
 }
@@ -267,7 +267,7 @@ func TestCommandsHydrateFromTheStateRingNotTheEventLog(t *testing.T) {
 	if got := b.count(t, `SELECT COUNT(*) FROM bout_clock_snapshots WHERE bout_id = $1`, bout.ID); got != 5 {
 		t.Fatalf("the state ring keeps the newest five rows, got %d", got)
 	}
-	if got := b.count(t, `SELECT COUNT(*) FROM bout_clock_snapshots WHERE bout_id = $1 AND snapshot_seq = 7 AND engine_json LIKE '{%'`, bout.ID); got != 1 {
+	if b.count(t, `SELECT COUNT(*) FROM bout_clock_snapshots WHERE bout_id = $1 AND snapshot_seq = 7 AND engine_json LIKE '{%'`, bout.ID) != 1 {
 		t.Fatal("the newest state row must carry the engine state")
 	}
 }
@@ -305,5 +305,57 @@ func TestClockUndoRestoresAnchorsVerbatimAndDeletesTheEmptyJamRow(t *testing.T) 
 	again := b.command(t, c.sbo, bout.ID, service.Command{Type: "start_jam"})
 	if again.State.Jam != 1 || again.State.PeriodClock.StartedAtServerMs < started.State.PeriodClock.StartedAtServerMs {
 		t.Fatalf("the next command must hydrate the undone state, got %+v", again.State)
+	}
+}
+
+// Story: using an official review as a timeout appends a new timeout row without overwriting a prior team timeout, and
+// clock_undo of official review retention reverts timeouts.review_retained in the projection table.
+func TestTimeoutProjectionPreservesHistoryAndUndoesRetainedReview(t *testing.T) {
+	b := newBackend(t)
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	c := o.fullCrew(t, bout)
+
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "start_jam"})
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "end_jam"})
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "start_team_timeout", Team: "home"})
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "end_timeout"})
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "use_official_review_as_timeout", Team: "home"})
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "end_timeout"})
+
+	if got := b.count(t, `SELECT COUNT(*) FROM timeouts WHERE bout_id = $1 AND owner_type = 'team_home'`, bout.ID); got != 2 {
+		t.Fatalf("use_official_review_as_timeout must append a new row, got %d team_home rows", got)
+	}
+	if got := b.count(t, `SELECT COUNT(*) FROM timeouts WHERE bout_id = $1 AND owner_type = 'team_home' AND NOT is_review`, bout.ID); got != 1 {
+		t.Fatalf("original team timeout row must remain non-review, got %d", got)
+	}
+
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "start_official_review", Team: "away"})
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "set_official_review_retained", Team: "away", Value: yes})
+	if got := b.count(t, `SELECT COUNT(*) FROM timeouts WHERE bout_id = $1 AND owner_type = 'team_away' AND review_retained`, bout.ID); got != 1 {
+		t.Fatalf("retained official review must set review_retained=true, got %d", got)
+	}
+
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "clock_undo"})
+	if got := b.count(t, `SELECT COUNT(*) FROM timeouts WHERE bout_id = $1 AND owner_type = 'team_away' AND review_retained`, bout.ID); got != 0 {
+		t.Fatalf("clock_undo of review retention must revert review_retained=false, got %d", got)
+	}
+}
+
+// Story: when a non-clock station ends an active jam (such as SK1 calling off the jam), bouts.in_jam updates immediately.
+func TestNonClockJamEndingUpdatesBoutSummary(t *testing.T) {
+	b := newBackend(t)
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	c := o.fullCrew(t, bout)
+
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "start_jam"})
+	if b.count(t, `SELECT COUNT(*) FROM bouts WHERE bout_id = $1 AND in_jam`, bout.ID) != 1 {
+		t.Fatal("start_jam must set bouts.in_jam = true")
+	}
+	b.command(t, c.sk1, bout.ID, service.Command{Type: "set_lead", Period: 1, Jam: 1, Value: yes})
+	b.command(t, c.sk1, bout.ID, service.Command{Type: "set_calloff", Period: 1, Jam: 1, Value: yes})
+	if b.count(t, `SELECT COUNT(*) FROM bouts WHERE bout_id = $1 AND NOT in_jam`, bout.ID) != 1 {
+		t.Fatal("non-clock command ending a jam must clear bouts.in_jam")
 	}
 }

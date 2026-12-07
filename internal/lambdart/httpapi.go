@@ -39,47 +39,60 @@ type HTTPAPIResponse struct {
 // HTTPAPI adapts an http.Handler to HTTP API invocations, buffering the response because Lambda returns it whole.
 func HTTPAPI(h http.Handler) Handler {
 	return func(ctx context.Context, raw json.RawMessage) (any, error) {
-		var ev HTTPAPIRequest
-		if err := json.Unmarshal(raw, &ev); err != nil {
-			return nil, err
-		}
-		body := []byte(ev.Body)
-		if ev.IsBase64Encoded {
-			var err error
-			if body, err = base64.StdEncoding.DecodeString(ev.Body); err != nil {
-				return nil, err
-			}
-		}
-		target := ev.RawPath
-		if ev.RawQueryString != "" {
-			target += "?" + ev.RawQueryString
-		}
-		req, err := http.NewRequestWithContext(ctx, ev.RequestContext.HTTP.Method, "https://"+ev.RequestContext.DomainName+target, bytes.NewReader(body))
+		req, err := decodeHTTPAPIRequest(ctx, raw)
 		if err != nil {
 			return nil, err
 		}
-		for k, v := range ev.Headers {
-			req.Header.Set(k, v)
-		}
-		if len(ev.Cookies) > 0 {
-			req.Header.Set("Cookie", strings.Join(ev.Cookies, "; "))
-		}
-		req.RemoteAddr = ev.RequestContext.HTTP.SourceIP + ":0"
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
-		res := rec.Result()
-		out := HTTPAPIResponse{StatusCode: res.StatusCode, Headers: map[string]string{}, Cookies: res.Header.Values("Set-Cookie")}
-		for k, v := range res.Header {
-			if k != "Set-Cookie" {
-				out.Headers[k] = strings.Join(v, ", ")
-			}
-		}
-		b := rec.Body.Bytes()
-		if utf8.Valid(b) {
-			out.Body = string(b)
-		} else {
-			out.Body, out.IsBase64Encoded = base64.StdEncoding.EncodeToString(b), true
-		}
-		return out, nil
+		return encodeHTTPAPIResponse(rec), nil
 	}
+}
+
+func decodeHTTPAPIRequest(ctx context.Context, raw json.RawMessage) (*http.Request, error) {
+	var ev HTTPAPIRequest
+	if err := json.Unmarshal(raw, &ev); err != nil {
+		return nil, err
+	}
+	body := []byte(ev.Body)
+	if ev.IsBase64Encoded {
+		var err error
+		if body, err = base64.StdEncoding.DecodeString(ev.Body); err != nil {
+			return nil, err
+		}
+	}
+	target := ev.RawPath
+	if ev.RawQueryString != "" {
+		target += "?" + ev.RawQueryString
+	}
+	req, err := http.NewRequestWithContext(ctx, ev.RequestContext.HTTP.Method, "https://"+ev.RequestContext.DomainName+target, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range ev.Headers {
+		req.Header.Set(k, v)
+	}
+	if len(ev.Cookies) > 0 {
+		req.Header.Set("Cookie", strings.Join(ev.Cookies, "; "))
+	}
+	req.RemoteAddr = ev.RequestContext.HTTP.SourceIP + ":0"
+	return req, nil
+}
+
+func encodeHTTPAPIResponse(rec *httptest.ResponseRecorder) HTTPAPIResponse {
+	res := rec.Result()
+	defer res.Body.Close()
+	out := HTTPAPIResponse{StatusCode: res.StatusCode, Headers: map[string]string{}, Cookies: res.Header.Values("Set-Cookie")}
+	for k, v := range res.Header {
+		if k != "Set-Cookie" {
+			out.Headers[k] = strings.Join(v, ", ")
+		}
+	}
+	b := rec.Body.Bytes()
+	if utf8.Valid(b) {
+		out.Body = string(b)
+	} else {
+		out.Body, out.IsBase64Encoded = base64.StdEncoding.EncodeToString(b), true
+	}
+	return out
 }

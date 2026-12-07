@@ -19,7 +19,11 @@ import (
 var ErrTooManyOpenBouts = errors.New("this account already has the maximum number of open bouts; finalize one first")
 
 // maxOpenBoutsPerOwner caps scheduled+live bouts per account so one account cannot run up shared hosting spend.
-const maxOpenBoutsPerOwner = 20
+const (
+	maxOpenBoutsPerOwner = 20
+	maxSavedRosterSize   = 64
+	maxShortCodeAttempts = 5
+)
 
 // LeaseRoles are the single-device stations pre-seeded for every bout; hnso bypasses the single-device lock and jt is opt-in (read-only until claimed).
 var LeaseRoles = []string{RoleSBO, RoleJT, RoleSK, RoleSK1, RoleSK2, RolePLT, RolePLT1, RolePLT2, RolePT, RolePT1, RolePT2, RolePBT}
@@ -49,9 +53,9 @@ type TeamView struct {
 	Skaters  []SkaterInput `json:"skaters"`
 }
 
-func cleanText(s string, max int) (string, bool) {
+func cleanText(s string, maxLen int) (string, bool) {
 	s = strings.TrimSpace(s)
-	return s, len(s) <= max
+	return s, len(s) <= maxLen
 }
 
 func validSkaters(in []SkaterInput, maxRoster int) ([]store.Skater, bool) {
@@ -97,7 +101,7 @@ func (s *Service) CreateTeam(ctx context.Context, sess Session, in TeamInput) (T
 	if !colorHex.MatchString(in.ColorHex) {
 		return TeamView{}, ErrInvalidInput
 	}
-	skaters, ok := validSkaters(in.Skaters, engine.StandardFlatTrackRules().MaxRosterSize)
+	skaters, ok := validSkaters(in.Skaters, maxSavedRosterSize)
 	if !ok {
 		return TeamView{}, ErrInvalidInput
 	}
@@ -124,7 +128,7 @@ func ownedTeam(ctx context.Context, tx store.Tx, sess Session, teamID string) (s
 
 // ReplaceRoster rewrites a team's saved roster; bouts already created keep the roster they were seeded with.
 func (s *Service) ReplaceRoster(ctx context.Context, sess Session, teamID string, in []SkaterInput) (TeamView, error) {
-	skaters, ok := validSkaters(in, engine.StandardFlatTrackRules().MaxRosterSize)
+	skaters, ok := validSkaters(in, maxSavedRosterSize)
 	if !ok {
 		return TeamView{}, ErrInvalidInput
 	}
@@ -232,125 +236,171 @@ func buildRuleset(override json.RawMessage) (engine.Ruleset, error) {
 	return rules, nil
 }
 
-// CreateBout seeds the bout, both bout_teams rows, all seven station leases (no device, epoch 1), and one set_team_roster
-// event per side from the owner's saved rosters, in one transaction.
-func (s *Service) CreateBout(ctx context.Context, sess Session, in BoutInput) (BoutView, error) {
+type parsedBoutInput struct {
+	title, venue, body, rulesetID string
+	rules                         engine.Ruleset
+	rulesJSON                     string
+}
+
+func parseBoutInput(in BoutInput) (parsedBoutInput, error) {
 	title, ok1 := cleanText(in.Title, 120)
 	venue, ok2 := cleanText(in.Venue, 120)
 	body, ok3 := cleanText(in.SanctioningBody, 64)
-	if !ok1 || !ok2 || !ok3 || in.HomeTeamID == "" || in.HomeTeamID == in.AwayTeamID || in.EventDate != "" && !eventDate.MatchString(in.EventDate) ||
-		len(in.SponsorIDs) > 50 {
-		return BoutView{}, ErrInvalidInput
+	if !ok1 || !ok2 || !ok3 || in.HomeTeamID == "" || in.HomeTeamID == in.AwayTeamID ||
+		in.EventDate != "" && !eventDate.MatchString(in.EventDate) || len(in.SponsorIDs) > 50 {
+		return parsedBoutInput{}, ErrInvalidInput
 	}
 	if in.EventDate != "" {
 		if _, err := time.Parse(time.DateOnly, in.EventDate); err != nil {
-			return BoutView{}, ErrInvalidInput
+			return parsedBoutInput{}, ErrInvalidInput
 		}
 	}
 	rules, err := buildRuleset(in.RulesetOverride)
 	if err != nil {
-		return BoutView{}, err
+		return parsedBoutInput{}, err
 	}
 	rulesJSON, err := json.Marshal(rules)
 	if err != nil {
-		return BoutView{}, err
+		return parsedBoutInput{}, err
 	}
 	rulesetID := in.RulesetID
 	if rulesetID == "" {
 		rulesetID = "standard-flat-track"
 	}
 	if !boutKey.MatchString(rulesetID) {
-		return BoutView{}, ErrInvalidInput
+		return parsedBoutInput{}, ErrInvalidInput
 	}
-	var bout store.Bout
-	err = s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		bout = store.Bout{
-			ID: "b_" + randomHex(10), ShortCode: newShortCode(), JoinPIN: newJoinPIN(), OwnerID: sess.UserID, HomeTeamID: in.HomeTeamID,
-			AwayTeamID: in.AwayTeamID, Title: title, Venue: venue, EventDate: in.EventDate, SanctioningBody: body, RulesetID: rulesetID,
-			RulesetJSON: string(rulesJSON), Status: store.BoutScheduled, CreatedAt: s.now(),
-		}
-		existing, err := tx.BoutsByOwner(ctx, sess.UserID)
-		if err != nil {
-			return err
-		}
-		open := 0
-		for _, b := range existing {
-			if b.Status != store.BoutFinal {
-				open++
-			}
-		}
-		if open >= maxOpenBoutsPerOwner {
-			return ErrTooManyOpenBouts
-		}
-		rosters := map[string][]RosterSkater{}
-		for _, side := range []struct{ id, side string }{{in.HomeTeamID, "home"}, {in.AwayTeamID, "away"}} {
-			if _, err := ownedTeam(ctx, tx, sess, side.id); err != nil {
-				return err
-			}
-			skaters, err := tx.Skaters(ctx, side.id)
-			if err != nil {
-				return err
-			}
-			for _, sk := range skaters {
-				rosters[side.side] = append(rosters[side.side], RosterSkater{ID: sk.ID, Number: sk.Number, Name: sk.Name})
-			}
-			if err := tx.InsertBoutTeam(ctx, bout.ID, store.BoutTeam{
-				TeamID: side.id, Side: side.side, TimeoutsLeft: rules.TeamTimeouts, ReviewsLeft: rules.OfficialReviewsPerPeriod,
-			}); err != nil {
-				return err
-			}
-		}
-		for _, id := range in.SponsorIDs {
-			if _, err := tx.Sponsor(ctx, sess.UserID, id); err != nil {
-				return ErrNotFound
-			}
-		}
-		if err := tx.InsertBout(ctx, bout); err != nil {
-			return err
-		}
-		for _, role := range LeaseRoles {
-			if err := tx.InsertRoleLease(ctx, bout.ID, store.RoleLease{Role: role, LeaseEpoch: 1}); err != nil {
-				return err
-			}
-		}
-		if len(in.SponsorIDs) > 0 {
-			if err := tx.ReplaceBoutSponsors(ctx, bout.ID, sess.UserID, in.SponsorIDs); err != nil {
-				return err
-			}
-		}
-		game, err := engine.NewGame(rules)
-		if err != nil {
-			return err
-		}
-		nowMs := s.now().UnixMilli()
-		for _, side := range []string{"home", "away"} {
-			if len(rosters[side]) == 0 {
-				continue
-			}
-			cmd := Command{Type: "set_team_roster", Team: side, Roster: rosters[side], AtMs: nowMs}
-			if _, err := applyToGame(game, cmd); err != nil {
-				return &RejectedError{Err: err}
-			}
-			payload, _ := json.Marshal(cmd)
-			nowMs++
-			if err := tx.InsertEvent(ctx, store.Event{
-				BoutID: bout.ID, CreatedAtMs: nowMs, EventID: newUUIDv7(nowMs), ActorName: "Head NSO", ActorRole: RoleHNSO,
-				EventType: cmd.Type, PayloadJSON: string(payload),
-			}); err != nil {
-				return err
-			}
-		}
-		seeded := &liveBout{game: game, atMs: nowMs}
-		p := seeded.project(bout)
-		if err := writeProjection(ctx, tx, bout.ID, projection{}, p); err != nil {
-			return err
-		}
-		return seeded.persist(ctx, tx, bout.ID, p)
-	})
+	return parsedBoutInput{
+		title: title, venue: venue, body: body, rulesetID: rulesetID, rules: rules, rulesJSON: string(rulesJSON),
+	}, nil
+}
+
+// CreateBout seeds the bout, both bout_teams rows, all seven station leases (no device, epoch 1), and one set_team_roster
+// event per side from the owner's saved rosters, in one transaction.
+func (s *Service) CreateBout(ctx context.Context, sess Session, in BoutInput) (BoutView, error) {
+	parsed, err := parseBoutInput(in)
 	if err != nil {
 		return BoutView{}, err
 	}
-	return boutView(bout), nil
+	var bout store.Bout
+	for attempt := range maxShortCodeAttempts {
+		err = s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+			bout = store.Bout{
+				ID: "b_" + randomHex(10), ShortCode: newShortCode(), JoinPIN: newJoinPIN(), OwnerID: sess.UserID,
+				HomeTeamID: in.HomeTeamID, AwayTeamID: in.AwayTeamID, Title: parsed.title, Venue: parsed.venue,
+				EventDate: in.EventDate, SanctioningBody: parsed.body, RulesetID: parsed.rulesetID,
+				RulesetJSON: parsed.rulesJSON, Status: store.BoutScheduled, CreatedAt: s.now(),
+			}
+			return s.createBoutTx(ctx, tx, sess, in, parsed.rules, bout)
+		})
+		if errors.Is(err, store.ErrDuplicateShortCode) && attempt < maxShortCodeAttempts-1 {
+			continue
+		}
+		if err != nil {
+			return BoutView{}, err
+		}
+		return boutView(bout), nil
+	}
+	return BoutView{}, err
+}
+
+func (s *Service) createBoutTx(ctx context.Context, tx store.Tx, sess Session, in BoutInput, rules engine.Ruleset, bout store.Bout) error {
+	if err := checkOpenBoutQuota(ctx, tx, sess.UserID); err != nil {
+		return err
+	}
+	rosters, err := loadAndInsertBoutTeams(ctx, tx, sess, bout.ID, in.HomeTeamID, in.AwayTeamID, rules)
+	if err != nil {
+		return err
+	}
+	for _, id := range in.SponsorIDs {
+		if _, err := tx.Sponsor(ctx, sess.UserID, id); err != nil {
+			return ErrNotFound
+		}
+	}
+	if err := tx.InsertBout(ctx, bout); err != nil {
+		return err
+	}
+	for _, role := range LeaseRoles {
+		if err := tx.InsertRoleLease(ctx, bout.ID, store.RoleLease{Role: role, LeaseEpoch: 1}); err != nil {
+			return err
+		}
+	}
+	if len(in.SponsorIDs) > 0 {
+		if err := tx.ReplaceBoutSponsors(ctx, bout.ID, sess.UserID, in.SponsorIDs); err != nil {
+			return err
+		}
+	}
+	return s.seedInitialBoutState(ctx, tx, bout, rules, rosters)
+}
+
+func checkOpenBoutQuota(ctx context.Context, tx store.Tx, userID string) error {
+	existing, err := tx.BoutsByOwner(ctx, userID)
+	if err != nil {
+		return err
+	}
+	open := 0
+	for _, b := range existing {
+		if b.Status != store.BoutFinal {
+			open++
+		}
+	}
+	if open >= maxOpenBoutsPerOwner {
+		return ErrTooManyOpenBouts
+	}
+	return nil
+}
+
+func loadAndInsertBoutTeams(ctx context.Context, tx store.Tx, sess Session, boutID, homeID, awayID string, rules engine.Ruleset) (map[string][]RosterSkater, error) {
+	rosters := map[string][]RosterSkater{}
+	for _, side := range []struct{ id, side string }{{homeID, "home"}, {awayID, "away"}} {
+		if _, err := ownedTeam(ctx, tx, sess, side.id); err != nil {
+			return nil, err
+		}
+		skaters, err := tx.Skaters(ctx, side.id)
+		if err != nil {
+			return nil, err
+		}
+		for _, sk := range skaters {
+			rosters[side.side] = append(rosters[side.side], RosterSkater{ID: sk.ID, Number: sk.Number, Name: sk.Name})
+		}
+		if err := tx.InsertBoutTeam(ctx, boutID, store.BoutTeam{
+			TeamID: side.id, Side: side.side, TimeoutsLeft: rules.TeamTimeouts, ReviewsLeft: rules.OfficialReviewsPerPeriod,
+		}); err != nil {
+			return nil, err
+		}
+	}
+	return rosters, nil
+}
+
+func (s *Service) seedInitialBoutState(ctx context.Context, tx store.Tx, bout store.Bout, rules engine.Ruleset, rosters map[string][]RosterSkater) error {
+	game, err := engine.NewGame(rules)
+	if err != nil {
+		return err
+	}
+	nowMs := s.now().UnixMilli()
+	for _, side := range []string{"home", "away"} {
+		if len(rosters[side]) == 0 {
+			continue
+		}
+		cmd := Command{Type: "set_team_roster", Team: side, Roster: rosters[side], AtMs: nowMs}
+		if _, err := applyToGame(game, cmd); err != nil {
+			return &RejectedError{Err: err}
+		}
+		payload, _ := json.Marshal(cmd)
+		nowMs++
+		if err := tx.InsertEvent(ctx, store.Event{
+			BoutID: bout.ID, CreatedAtMs: nowMs, EventID: newUUIDv7(nowMs), ActorName: "Head NSO", ActorRole: RoleHNSO,
+			EventType: cmd.Type, PayloadJSON: string(payload),
+		}); err != nil {
+			return err
+		}
+	}
+	seeded := &liveBout{game: game, atMs: nowMs}
+	p := seeded.project(bout)
+	if err := writeProjection(ctx, tx, bout.ID, projection{}, p); err != nil {
+		return err
+	}
+	return seeded.persist(ctx, tx, bout.ID, p)
 }
 
 func ownedBout(ctx context.Context, tx store.Tx, sess Session, boutID string, lock bool) (store.Bout, error) {

@@ -208,16 +208,6 @@ func (s *Service) NSOSnapshot(ctx context.Context, token, boutID string) (NSOSna
 		if err != nil {
 			return err
 		}
-		nowMs := s.now().UnixMilli()
-		snap = NSOSnapshot{
-			PublicSnapshot: PublicSnapshot{
-				BoutID: bout.ID, ShortCode: bout.ShortCode, Title: bout.Title, Venue: bout.Venue, EventDate: bout.EventDate,
-				SanctioningBody: bout.SanctioningBody, Status: bout.Status, LastEventTs: r.lastTs, ServerNowMs: nowMs, Teams: teams,
-				State: snapshot(r.game, max(nowMs, r.game.LastCommandMs())), Sponsors: []SponsorSlot{},
-			},
-			Role: claims.Role, DeviceID: claims.DeviceID, OfficialName: claims.OfficialName, LeaseEpoch: claims.LeaseEpoch,
-			Stations: []StationView{}, Penalties: []PenaltyView{}, Lineups: []JamLineupView{},
-		}
 		leases, err := tx.RoleLeases(ctx, boutID)
 		if err != nil {
 			return err
@@ -226,37 +216,67 @@ func (s *Service) NSOSnapshot(ctx context.Context, token, boutID string) (NSOSna
 		if err != nil {
 			return err
 		}
-		for _, l := range leases {
-			st := StationView{Role: l.Role, LeaseEpoch: l.LeaseEpoch}
-			for _, lk := range locks {
-				if lk.Role == l.Role && lk.Status == store.RoleLocked && lk.DeviceID == l.ActiveDeviceID && lk.LeaseEpoch == l.LeaseEpoch {
-					st.OfficialName = lk.OfficialName
-				}
-			}
-			if l.ActiveDeviceID == claims.DeviceID {
-				st.DeviceID = l.ActiveDeviceID
-			}
-			snap.Stations = append(snap.Stations, st)
-		}
-		for _, side := range []engine.TeamSide{engine.Home, engine.Away} {
-			for _, p := range r.game.SkaterPenalties(side) {
-				pv := PenaltyView{PenaltyID: itoa(int(p.ID)), Team: teamID(side), SkaterID: p.SkaterID, Code: p.Code, Period: p.Jam.Period, Jam: p.Jam.Number}
-				if p.BoxTripID != 0 {
-					pv.BoxTripID = itoa(int(p.BoxTripID))
-				}
-				snap.Penalties = append(snap.Penalties, pv)
-			}
-			for _, jam := range r.game.JamIDs() {
-				if jammer, pivot, blockers, ok := r.game.JamLineup(jam, side); ok {
-					snap.Lineups = append(snap.Lineups, JamLineupView{
-						Period: jam.Period, Jam: jam.Number, Team: teamID(side), Lineup: Lineup{Jammer: jammer, Pivot: pivot, Blockers: blockers},
-					})
-				}
-			}
+		nowMs := s.now().UnixMilli()
+		penalties, lineups := collectNSOPenaltiesAndLineups(r.game)
+		snap = NSOSnapshot{
+			PublicSnapshot: PublicSnapshot{
+				BoutID: bout.ID, ShortCode: bout.ShortCode, Title: bout.Title, Venue: bout.Venue, EventDate: bout.EventDate,
+				SanctioningBody: bout.SanctioningBody, Status: bout.Status, LastEventTs: r.lastTs, ServerNowMs: nowMs, Teams: teams,
+				State: snapshot(r.game, max(nowMs, r.game.LastCommandMs())), Sponsors: []SponsorSlot{},
+			},
+			Role: claims.Role, DeviceID: claims.DeviceID, OfficialName: claims.OfficialName, LeaseEpoch: claims.LeaseEpoch,
+			Stations: buildStationViews(leases, locks, claims.DeviceID), Penalties: penalties, Lineups: lineups,
 		}
 		return nil
 	})
-	return snap, err
+	if err != nil {
+		return NSOSnapshot{}, err
+	}
+	if s.realtime != nil {
+		if snap.Realtime, err = s.realtime(ctx); err != nil {
+			return NSOSnapshot{}, err
+		}
+	}
+	return snap, nil
+}
+
+func buildStationViews(leases []store.RoleLease, locks []store.RoleLock, callerDeviceID string) []StationView {
+	stations := make([]StationView, 0, len(leases))
+	for _, l := range leases {
+		st := StationView{Role: l.Role, LeaseEpoch: l.LeaseEpoch}
+		for _, lk := range locks {
+			if lk.Role == l.Role && lk.Status == store.RoleLocked && lk.DeviceID == l.ActiveDeviceID && lk.LeaseEpoch == l.LeaseEpoch {
+				st.OfficialName = lk.OfficialName
+			}
+		}
+		if l.ActiveDeviceID == callerDeviceID {
+			st.DeviceID = l.ActiveDeviceID
+		}
+		stations = append(stations, st)
+	}
+	return stations
+}
+
+func collectNSOPenaltiesAndLineups(game *engine.Game) ([]PenaltyView, []JamLineupView) {
+	penalties := []PenaltyView{}
+	lineups := []JamLineupView{}
+	for _, side := range []engine.TeamSide{engine.Home, engine.Away} {
+		for _, p := range game.SkaterPenalties(side) {
+			pv := PenaltyView{PenaltyID: itoa(int(p.ID)), Team: teamID(side), SkaterID: p.SkaterID, Code: p.Code, Period: p.Jam.Period, Jam: p.Jam.Number}
+			if p.BoxTripID != 0 {
+				pv.BoxTripID = itoa(int(p.BoxTripID))
+			}
+			penalties = append(penalties, pv)
+		}
+		for _, jam := range game.JamIDs() {
+			if jammer, pivot, blockers, ok := game.JamLineup(jam, side); ok {
+				lineups = append(lineups, JamLineupView{
+					Period: jam.Period, Jam: jam.Number, Team: teamID(side), Lineup: Lineup{Jammer: jammer, Pivot: pivot, Blockers: blockers},
+				})
+			}
+		}
+	}
+	return penalties, lineups
 }
 
 type EventView struct {
@@ -332,7 +352,7 @@ func (s *Service) authorizeCoach(ctx context.Context, tx store.Tx, token, boutID
 		return Claims{}, store.Bout{}, 0, "", err
 	}
 	for _, l := range locks {
-		if l.Role == claims.Role && l.DeviceID == claims.DeviceID && l.Status == store.RoleLocked {
+		if l.Role == claims.Role && l.DeviceID == claims.DeviceID && l.RequestID == claims.RequestID && l.Status == store.RoleLocked {
 			return claims, bout, side, sideStr, nil
 		}
 	}
@@ -422,87 +442,9 @@ func coachTeamMeta(ctx context.Context, tx store.Tx, teamID string) (CoachTeamMe
 func (s *Service) CoachSnapshot(ctx context.Context, token, boutID string) (CoachSnapshot, error) {
 	var snap CoachSnapshot
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		claims, bout, side, sideStr, err := s.authorizeCoach(ctx, tx, token, boutID)
-		if err != nil {
-			return err
-		}
-		r, err := loadBout(ctx, tx, bout)
-		if err != nil {
-			return err
-		}
-		homeMeta, err := coachTeamMeta(ctx, tx, bout.HomeTeamID)
-		if err != nil {
-			return err
-		}
-		awayMeta, err := coachTeamMeta(ctx, tx, bout.AwayTeamID)
-		if err != nil {
-			return err
-		}
-		nowMs := s.now().UnixMilli()
-		st := snapshot(r.game, max(nowMs, r.game.LastCommandMs()))
-		// Scrub opponent-private skater/box/penalty details while keeping scoreboard totals and timeouts.
-		var ownBox []BoxState
-		if side == engine.Home {
-			ownBox = st.Teams.Home.Box
-			st.Teams.Away.Box = []BoxState{}
-			st.Teams.Away.PenaltyCounts = map[string]int{}
-			st.Teams.Away.Ineligible = []string{}
-			st.Teams.Away.ForfeitWarning = false
-		} else {
-			ownBox = st.Teams.Away.Box
-			st.Teams.Home.Box = []BoxState{}
-			st.Teams.Home.PenaltyCounts = map[string]int{}
-			st.Teams.Home.Ineligible = []string{}
-			st.Teams.Home.ForfeitWarning = false
-		}
-		next := r.game.NextJamID()
-		curPeriod := r.game.State().Period
-		snap = CoachSnapshot{
-			BoutID: bout.ID, ShortCode: bout.ShortCode, Title: bout.Title, Venue: bout.Venue, EventDate: bout.EventDate,
-			SanctioningBody: bout.SanctioningBody, Status: bout.Status, LastEventTs: r.lastTs, ServerNowMs: nowMs,
-			Role: claims.Role, Side: sideStr, DeviceID: claims.DeviceID, OfficialName: claims.OfficialName,
-			Teams: CoachTeamsMeta{Home: homeMeta, Away: awayMeta}, State: st,
-			Roster: []CoachSkater{}, Jams: []JamRef{}, Lineups: []JamLineupView{}, Penalties: []PenaltyView{}, Box: ownBox,
-			NextPeriod: next.Period, NextJam: next.Number,
-		}
-		for _, sk := range r.game.TeamRoster(side) {
-			snap.Roster = append(snap.Roster, CoachSkater{
-				ID: sk.ID, Number: sk.Number, Name: sk.Name, Captain: sk.Captain, Alternate: sk.Alternate,
-				FouledOut: sk.FouledOut, Expelled: sk.Expelled, SafetyRemoved: sk.SafetyRemoved,
-				InjurySitOut: sk.InjurySitOut, Ineligible: !sk.Eligible(curPeriod),
-			})
-		}
-		for _, p := range r.game.SkaterPenalties(side) {
-			pv := PenaltyView{PenaltyID: itoa(int(p.ID)), Team: sideStr, SkaterID: p.SkaterID, Code: p.Code, Period: p.Jam.Period, Jam: p.Jam.Number}
-			if p.BoxTripID != 0 {
-				pv.BoxTripID = itoa(int(p.BoxTripID))
-			}
-			snap.Penalties = append(snap.Penalties, pv)
-		}
-		for _, jam := range r.game.JamIDs() {
-			snap.Jams = append(snap.Jams, JamRef{Period: jam.Period, Jam: jam.Number})
-			if jammer, pivot, blockers, ok := r.game.JamLineup(jam, side); ok {
-				snap.Lineups = append(snap.Lineups, JamLineupView{
-					Period: jam.Period, Jam: jam.Number, Team: sideStr, Lineup: Lineup{Jammer: jammer, Pivot: pivot, Blockers: blockers},
-				})
-			}
-		}
-		plan, err := tx.CoachPlan(ctx, boutID, sideStr)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return err
-		}
-		if err == nil && plan.TargetPeriod == next.Period && plan.TargetJam == next.Number {
-			var blockers []string
-			if err := json.Unmarshal([]byte(plan.BlockersJSON), &blockers); err != nil || blockers == nil {
-				blockers = []string{}
-			}
-			snap.NextJamPlan = &CoachPlanView{
-				TargetPeriod: plan.TargetPeriod, TargetJam: plan.TargetJam,
-				JammerID: plan.JammerID, PivotID: plan.PivotID, BlockerIDs: blockers,
-				UpdatedAtMs: plan.UpdatedAt.UnixMilli(),
-			}
-		}
-		return nil
+		var err error
+		snap, err = s.coachSnapshotTx(ctx, tx, token, boutID)
+		return err
 	})
 	if err != nil {
 		return CoachSnapshot{}, err
@@ -513,6 +455,112 @@ func (s *Service) CoachSnapshot(ctx context.Context, token, boutID string) (Coac
 		}
 	}
 	return snap, nil
+}
+
+func (s *Service) coachSnapshotTx(ctx context.Context, tx store.Tx, token, boutID string) (CoachSnapshot, error) {
+	claims, bout, side, sideStr, err := s.authorizeCoach(ctx, tx, token, boutID)
+	if err != nil {
+		return CoachSnapshot{}, err
+	}
+	r, err := loadBout(ctx, tx, bout)
+	if err != nil {
+		return CoachSnapshot{}, err
+	}
+	homeMeta, err := coachTeamMeta(ctx, tx, bout.HomeTeamID)
+	if err != nil {
+		return CoachSnapshot{}, err
+	}
+	awayMeta, err := coachTeamMeta(ctx, tx, bout.AwayTeamID)
+	if err != nil {
+		return CoachSnapshot{}, err
+	}
+	nowMs := s.now().UnixMilli()
+	st, ownBox := scrubOpponentState(side, snapshot(r.game, max(nowMs, r.game.LastCommandMs())))
+	next := r.game.NextJamID()
+	roster, penalties, jams, lineups := collectCoachTeamData(r.game, side, sideStr)
+	nextPlan, err := loadNextJamPlan(ctx, tx, boutID, sideStr, next)
+	if err != nil {
+		return CoachSnapshot{}, err
+	}
+	return CoachSnapshot{
+		BoutID: bout.ID, ShortCode: bout.ShortCode, Title: bout.Title, Venue: bout.Venue, EventDate: bout.EventDate,
+		SanctioningBody: bout.SanctioningBody, Status: bout.Status, LastEventTs: r.lastTs, ServerNowMs: nowMs,
+		Role: claims.Role, Side: sideStr, DeviceID: claims.DeviceID, OfficialName: claims.OfficialName,
+		Teams: CoachTeamsMeta{Home: homeMeta, Away: awayMeta}, State: st,
+		Roster: roster, Jams: jams, Lineups: lineups, Penalties: penalties, Box: ownBox,
+		NextPeriod: next.Period, NextJam: next.Number, NextJamPlan: nextPlan,
+	}, nil
+}
+
+// scrubOpponentState hides opponent-private skater/box/penalty details while keeping scoreboard totals and timeouts.
+func scrubOpponentState(side engine.TeamSide, st Snapshot) (Snapshot, []BoxState) {
+	scrub := func(ts *TeamState) {
+		ts.Box = []BoxState{}
+		ts.PenaltyCounts = map[string]int{}
+		ts.Ineligible = []string{}
+		ts.ForfeitWarning = false
+	}
+	if side == engine.Home {
+		ownBox := st.Teams.Home.Box
+		scrub(&st.Teams.Away)
+		return st, ownBox
+	}
+	ownBox := st.Teams.Away.Box
+	scrub(&st.Teams.Home)
+	return st, ownBox
+}
+
+func collectCoachTeamData(game *engine.Game, side engine.TeamSide, sideStr string) ([]CoachSkater, []PenaltyView, []JamRef, []JamLineupView) {
+	curPeriod := game.State().Period
+	roster := []CoachSkater{}
+	for _, sk := range game.TeamRoster(side) {
+		roster = append(roster, CoachSkater{
+			ID: sk.ID, Number: sk.Number, Name: sk.Name, Captain: sk.Captain, Alternate: sk.Alternate,
+			FouledOut: sk.FouledOut, Expelled: sk.Expelled, SafetyRemoved: sk.SafetyRemoved,
+			InjurySitOut: sk.InjurySitOut, Ineligible: !sk.Eligible(curPeriod),
+		})
+	}
+	penalties := []PenaltyView{}
+	for _, p := range game.SkaterPenalties(side) {
+		pv := PenaltyView{PenaltyID: itoa(int(p.ID)), Team: sideStr, SkaterID: p.SkaterID, Code: p.Code, Period: p.Jam.Period, Jam: p.Jam.Number}
+		if p.BoxTripID != 0 {
+			pv.BoxTripID = itoa(int(p.BoxTripID))
+		}
+		penalties = append(penalties, pv)
+	}
+	jams := []JamRef{}
+	lineups := []JamLineupView{}
+	for _, jam := range game.JamIDs() {
+		jams = append(jams, JamRef{Period: jam.Period, Jam: jam.Number})
+		if jammer, pivot, blockers, ok := game.JamLineup(jam, side); ok {
+			lineups = append(lineups, JamLineupView{
+				Period: jam.Period, Jam: jam.Number, Team: sideStr, Lineup: Lineup{Jammer: jammer, Pivot: pivot, Blockers: blockers},
+			})
+		}
+	}
+	return roster, penalties, jams, lineups
+}
+
+func loadNextJamPlan(ctx context.Context, tx store.Tx, boutID, sideStr string, next engine.JamID) (*CoachPlanView, error) {
+	plan, err := tx.CoachPlan(ctx, boutID, sideStr)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if plan.TargetPeriod != next.Period || plan.TargetJam != next.Number {
+		return nil, nil
+	}
+	var blockers []string
+	if err := json.Unmarshal([]byte(plan.BlockersJSON), &blockers); err != nil || blockers == nil {
+		blockers = []string{}
+	}
+	return &CoachPlanView{
+		TargetPeriod: plan.TargetPeriod, TargetJam: plan.TargetJam,
+		JammerID: plan.JammerID, PivotID: plan.PivotID, BlockerIDs: blockers,
+		UpdatedAtMs: plan.UpdatedAt.UnixMilli(),
+	}, nil
 }
 
 // SaveCoachPlan validates and persists the team's upcoming-jam lineup plan without publishing to any public channel.
@@ -530,39 +578,9 @@ func (s *Service) SaveCoachPlan(ctx context.Context, token, boutID string, in Co
 		if err != nil {
 			return err
 		}
-		rosterIDs := make(map[string]struct{})
-		for _, sk := range r.game.TeamRoster(side) {
-			rosterIDs[sk.ID] = struct{}{}
-		}
-		seen := make(map[string]struct{}, 5)
-		check := func(id string, allowEmpty bool) error {
-			if id == "" {
-				if allowEmpty {
-					return nil
-				}
-				return ErrInvalidInput
-			}
-			if _, ok := rosterIDs[id]; !ok {
-				return ErrInvalidInput
-			}
-			if _, dup := seen[id]; dup {
-				return ErrInvalidInput
-			}
-			seen[id] = struct{}{}
-			return nil
-		}
-		if err := check(in.JammerID, true); err != nil {
+		blockers, err := validateCoachPlanSkaters(r.game, side, in)
+		if err != nil {
 			return err
-		}
-		if err := check(in.PivotID, true); err != nil {
-			return err
-		}
-		blockers := make([]string, 0, len(in.BlockerIDs))
-		for _, id := range in.BlockerIDs {
-			if err := check(id, false); err != nil {
-				return err
-			}
-			blockers = append(blockers, id)
 		}
 		rawBlockers, err := json.Marshal(blockers)
 		if err != nil {
@@ -584,4 +602,42 @@ func (s *Service) SaveCoachPlan(ctx context.Context, token, boutID string, in Co
 		return nil
 	})
 	return view, err
+}
+
+func validateCoachPlanSkaters(game *engine.Game, side engine.TeamSide, in CoachPlanInput) ([]string, error) {
+	rosterIDs := make(map[string]struct{})
+	for _, sk := range game.TeamRoster(side) {
+		rosterIDs[sk.ID] = struct{}{}
+	}
+	seen := make(map[string]struct{}, 5)
+	check := func(id string, allowEmpty bool) error {
+		if id == "" {
+			if allowEmpty {
+				return nil
+			}
+			return ErrInvalidInput
+		}
+		if _, ok := rosterIDs[id]; !ok {
+			return ErrInvalidInput
+		}
+		if _, dup := seen[id]; dup {
+			return ErrInvalidInput
+		}
+		seen[id] = struct{}{}
+		return nil
+	}
+	if err := check(in.JammerID, true); err != nil {
+		return nil, err
+	}
+	if err := check(in.PivotID, true); err != nil {
+		return nil, err
+	}
+	blockers := make([]string, 0, len(in.BlockerIDs))
+	for _, id := range in.BlockerIDs {
+		if err := check(id, false); err != nil {
+			return nil, err
+		}
+		blockers = append(blockers, id)
+	}
+	return blockers, nil
 }

@@ -3,18 +3,14 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
-	"path"
-	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
+	"jamline/internal/localserver"
 	"jamline/internal/service"
 	"jamline/internal/statsbook"
 	"jamline/internal/wiring"
@@ -25,15 +21,20 @@ import (
 func serveLocal(ctx context.Context, env *wiring.Env) error {
 	listen := envOr("JAMLINE_LISTEN", "127.0.0.1:8080")
 	// Root-relative URLs keep uploads and downloads same-origin whether the browser says localhost or 127.0.0.1.
-	objects := &localObjects{dir: envOr("JAMLINE_LOCAL_OBJECTS", "bin/local-objects")}
+	var svc *service.Service
+	objects := localserver.NewLocalObjects(envOr("JAMLINE_LOCAL_OBJECTS", "bin/local-objects"), func(cookie string) (service.Session, error) {
+		return svc.VerifySession(cookie)
+	})
 	if env.Config.Objects == nil {
 		env.Config.Objects = objects
 	}
-	queue := &localQueue{}
+	queue := localserver.NewLocalQueue()
+	defer queue.Wait()
 	if env.Config.Statsbooks == nil {
 		env.Config.Statsbooks = queue
 	}
-	svc, err := service.New(env.Config)
+	var err error
+	svc, err = service.New(env.Config)
 	if err != nil {
 		return err
 	}
@@ -41,13 +42,11 @@ func serveLocal(ctx context.Context, env *wiring.Env) error {
 	if err != nil {
 		slog.Warn("local StatsBook exports will be marked failed", "error", err)
 	}
-	queue.worker = &statsbook.Worker{Service: svc, Objects: objects, Template: template}
+	queue.Worker = &statsbook.Worker{Service: svc, Objects: objects, Template: template}
 	mux := http.NewServeMux()
 	mux.Handle("/api/", service.NewHandler(svc, env.Handler))
-	mux.Handle("POST /_local/objects", objects)
-	mux.Handle("GET /sponsors/", http.StripPrefix("/", http.FileServer(http.Dir(objects.dir))))
-	mux.Handle("GET /_local/statsbooks/", http.StripPrefix("/_local/", http.FileServer(http.Dir(objects.dir))))
-	mux.Handle("/", spa(envOr("JAMLINE_WEB_DIR", "web/dist")))
+	objects.RegisterRoutes(mux)
+	mux.Handle("/", localserver.SPAHandler(os.DirFS(envOr("JAMLINE_WEB_DIR", "web/dist"))))
 
 	srv := &http.Server{Addr: listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
@@ -70,76 +69,4 @@ func envOr(name, fallback string) string {
 		return v
 	}
 	return fallback
-}
-
-// spa serves built assets and falls back to index.html for extensionless routes, like the CloudFront function.
-func spa(dir string) http.Handler {
-	files := http.FileServer(http.Dir(dir))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if path.Ext(r.URL.Path) == "" {
-			http.ServeFile(w, r, filepath.Join(dir, "index.html"))
-			return
-		}
-		files.ServeHTTP(w, r)
-	})
-}
-
-// localQueue runs the StatsBook export in-process instead of through SQS.
-type localQueue struct{ worker *statsbook.Worker }
-
-func (q *localQueue) EnqueueStatsbook(_ context.Context, boutID string) error {
-	go func() {
-		if err := q.worker.Export(context.Background(), boutID); err != nil {
-			slog.Error("local StatsBook export failed", "bout_id", boutID, "error", err)
-		}
-	}()
-	return nil
-}
-
-type localObjects struct {
-	dir string
-}
-
-func (o *localObjects) PresignSponsorUpload(_ context.Context, key, contentType string, _ int64) (service.PresignedPost, error) {
-	return service.PresignedPost{URL: "/_local/objects", AssetKey: key, Fields: map[string]string{"key": key, "Content-Type": contentType}}, nil
-}
-
-func (o *localObjects) PresignStatsbookDownload(_ context.Context, key string) (string, error) {
-	return "/_local/" + key, nil
-}
-
-func (o *localObjects) PutObject(_ context.Context, _, key, _ string, body []byte) error {
-	return o.put(key, body)
-}
-
-func (o *localObjects) put(key string, body []byte) error {
-	clean := path.Clean("/" + key)[1:]
-	if clean != key || !(strings.HasPrefix(key, "sponsors/") || strings.HasPrefix(key, "statsbooks/")) {
-		return fmt.Errorf("refusing object key %q", key)
-	}
-	full := filepath.Join(o.dir, filepath.FromSlash(key))
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(full, body, 0o644)
-}
-
-// ServeHTTP accepts the same multipart form a browser posts to S3.
-func (o *localObjects) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
-	file, _, err := r.FormFile("file")
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	defer file.Close()
-	body, err := io.ReadAll(file)
-	if err == nil {
-		err = o.put(r.FormValue("key"), body)
-	}
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }

@@ -86,6 +86,7 @@ type Service struct {
 	objects     ObjectStore
 	statsbooks  StatsbookQueue
 	noRegister  bool
+	pinLimiter  pinTracker
 }
 
 func New(cfg Config) (*Service, error) {

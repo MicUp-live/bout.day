@@ -63,11 +63,17 @@ func (l *liveBout) withTimeouts(ctx context.Context, tx store.Tx, boutID string)
 // apply runs one command against the hydrated engine and keeps the timeouts rows in step with it.
 func (l *liveBout) apply(eventID string, cmd Command) (createdIDs, error) {
 	beforeUndo := l.game.UndoableTransitions()
+	beforeSt := l.game.State()
 	ids, err := applyToGame(l.game, cmd)
 	if err != nil {
 		return ids, err
 	}
 	l.atMs = cmd.AtMs
+	l.syncTimeouts(eventID, cmd, beforeSt, beforeUndo)
+	return ids, nil
+}
+
+func (l *liveBout) syncTimeouts(eventID string, cmd Command, beforeSt engine.GameState, beforeUndo []engine.Transition) {
 	st := l.game.State()
 	switch cmd.Type {
 	case "start_official_timeout", "start_team_timeout", "start_official_review", "use_official_review_as_timeout":
@@ -75,16 +81,10 @@ func (l *liveBout) apply(eventID string, cmd Command) (createdIDs, error) {
 		if st.TimeoutTeam != 0 {
 			owner = "team_" + teamID(st.TimeoutTeam)
 		}
-		to := store.Timeout{
+		l.timeouts = append(l.timeouts, store.Timeout{
 			ID: eventID, Period: st.Period, Jam: st.Jam, OwnerType: owner,
 			IsReview: st.TimeoutKind == engine.TimeoutOfficialReview || st.TimeoutKind == engine.TimeoutReviewAsTimeout,
-		}
-		if cmd.Type == "use_official_review_as_timeout" && len(l.timeouts) > 0 && l.timeouts[len(l.timeouts)-1].OwnerType == owner {
-			to.ID = l.timeouts[len(l.timeouts)-1].ID
-			l.timeouts[len(l.timeouts)-1] = to
-		} else {
-			l.timeouts = append(l.timeouts, to)
-		}
+		})
 	case "set_official_review_retained":
 		for i := len(l.timeouts) - 1; i >= 0; i-- {
 			if l.timeouts[i].IsReview && l.timeouts[i].OwnerType == "team_"+cmd.Team {
@@ -93,12 +93,37 @@ func (l *liveBout) apply(eventID string, cmd Command) (createdIDs, error) {
 			}
 		}
 	case "clock_undo":
+		l.undoTimeoutSideEffect(beforeSt, st, beforeUndo)
+	}
+}
+
+func (l *liveBout) undoTimeoutSideEffect(beforeSt, afterSt engine.GameState, beforeUndo []engine.Transition) {
+	if len(beforeUndo) == 0 {
+		return
+	}
+	switch beforeUndo[0] {
+	case engine.TransitionStartTimeout:
 		// UndoableTransitions is newest-first; undoing a timeout start removes the row that start created.
-		if len(beforeUndo) > 0 && beforeUndo[0] == engine.TransitionStartTimeout && len(l.timeouts) > 0 {
+		if len(l.timeouts) > 0 {
 			l.timeouts = l.timeouts[:len(l.timeouts)-1]
 		}
+	case engine.TransitionRetainOfficialReview:
+		for i, side := range []engine.TeamSide{engine.Home, engine.Away} {
+			if beforeSt.Teams[i].ReviewRetained && !afterSt.Teams[i].ReviewRetained {
+				l.clearRetainedReview(side)
+			}
+		}
 	}
-	return ids, nil
+}
+
+func (l *liveBout) clearRetainedReview(side engine.TeamSide) {
+	owner := "team_" + teamID(side)
+	for i := len(l.timeouts) - 1; i >= 0; i-- {
+		if l.timeouts[i].IsReview && l.timeouts[i].OwnerType == owner && l.timeouts[i].ReviewRetained {
+			l.timeouts[i].ReviewRetained = false
+			break
+		}
+	}
 }
 
 // clockSnapshotsKept bounds the state ring; older rows are pruned in the same transaction.

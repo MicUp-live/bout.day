@@ -6,7 +6,10 @@ import (
 	"time"
 )
 
-var ErrNotFound = errors.New("row not found")
+var (
+	ErrNotFound           = errors.New("row not found")
+	ErrDuplicateShortCode = errors.New("short code already exists")
+)
 
 const (
 	BoutScheduled = "scheduled"
