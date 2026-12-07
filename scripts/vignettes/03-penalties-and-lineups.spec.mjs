@@ -39,10 +39,10 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
   await tapSkater(pltHome, '7');
   await tapSkater(pltHome, '12');
   await wt.step(
-    'Lineup Tracker 1-tap Position Brush (phone tabs & dedicated team view)',
-    { 'plt-both-phone': plt.page, 'plt1-home-phone': plt1.page },
+    'Lineup Tracker 1-tap position selector (solo both-teams & split Home/Away)',
+    { 'plt-both': plt.page, 'plt1-home': plt1.page },
     {
-      summary: 'Lineup Trackers run solo (both teams, compact clock-only header) or split (Home/Away) with a 1-tap Position Brush that auto-advances Jammer → Pivot → Blocker per team.',
+      summary: 'Assign a full 5-skater lineup in 5 taps: the position bar starts on Jammer, automatically advances to Pivot after you tap the Jammer, and then stays on Blocker for the rest of the pack (tap Blocker directly if skating no Pivot, or tap any assigned skater again to clear them).',
       roles: ['lineup-tracker'],
     },
   );
@@ -67,7 +67,7 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
     'Lineup Tracker (Both Teams) on tablet: dedicated side-by-side team panels',
     { 'plt-both-tablet': plt.page },
     {
-      summary: 'When screen width allows (>= 640px), Both-Teams Lineup Tracker expands into side-by-side Home and Away panels with independent per-team brushes.',
+      summary: 'When screen width allows (>= 640px), Both-Teams Lineup Tracker expands into side-by-side Home and Away panels—each team advances its own Jammer → Pivot → Blocker selection independently.',
       roles: ['lineup-tracker'],
     },
   );
