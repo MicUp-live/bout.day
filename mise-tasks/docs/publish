@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#MISE description="Publish generated Help Center (web/public/docs/help) to S3 and invalidate CloudFront"
+set -euo pipefail
+
+if [ ! -f web/public/docs/help/index.html ]; then
+  mise run docs:walkthroughs
+fi
+
+cd infra
+tofu init -input=false
+bucket="$(tofu output -raw site_bucket)"
+distribution="$(tofu output -raw cloudfront_distribution_id)"
+cd ..
+
+aws s3 sync web/public/docs/help "s3://$bucket/docs/help" --delete
+aws cloudfront create-invalidation --distribution-id "$distribution" --paths "/docs/help/*"
