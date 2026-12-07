@@ -16,6 +16,7 @@ const (
 	RoleSK   = "sk"
 	RoleSK1  = "sk1"
 	RoleSK2  = "sk2"
+	RolePLT  = "plt"
 	RolePLT1 = "plt1"
 	RolePLT2 = "plt2"
 	RolePT   = "pt"

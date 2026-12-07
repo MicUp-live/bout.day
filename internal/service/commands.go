@@ -276,6 +276,9 @@ func authorize(role string, cmd *Command) (permission, string, error) {
 	if role == RolePT && p.domain == domainPenalty {
 		lease = RolePT
 	}
+	if role == RolePLT && p.domain == domainLineup {
+		lease = RolePLT
+	}
 	if role == RoleJT && jtCommands[cmd.Type] {
 		lease = RoleJT
 	}

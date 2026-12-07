@@ -6,6 +6,7 @@ export const roleNames = {
   pt: 'Penalty Tracker (Both Teams)',
   pt1: 'Home Penalty Tracker',
   pt2: 'Away Penalty Tracker',
+  plt: 'Lineup Tracker (Both Teams)',
   plt1: 'Home Penalty Lineup Tracker',
   plt2: 'Away Penalty Lineup Tracker',
   pbt: 'Penalty Box Timer',
@@ -15,7 +16,7 @@ export const roleNames = {
 
 export const stationGroups = [
   { label: 'Score & Clocks', roles: ['sbo', 'jt', 'sk', 'sk1', 'sk2'] },
-  { label: 'Penalties & Lineup', roles: ['pt', 'pt1', 'pt2', 'plt1', 'plt2'] },
+  { label: 'Penalties & Lineup', roles: ['pt', 'pt1', 'pt2', 'plt', 'plt1', 'plt2'] },
   { label: 'Penalty Box', roles: ['pbt'] },
 ];
 

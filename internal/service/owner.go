@@ -22,7 +22,7 @@ var ErrTooManyOpenBouts = errors.New("this account already has the maximum numbe
 const maxOpenBoutsPerOwner = 20
 
 // LeaseRoles are the single-device stations pre-seeded for every bout; hnso bypasses the single-device lock and jt is opt-in (read-only until claimed).
-var LeaseRoles = []string{RoleSBO, RoleJT, RoleSK, RoleSK1, RoleSK2, RolePLT1, RolePLT2, RolePT, RolePT1, RolePT2, RolePBT}
+var LeaseRoles = []string{RoleSBO, RoleJT, RoleSK, RoleSK1, RoleSK2, RolePLT, RolePLT1, RolePLT2, RolePT, RolePT1, RolePT2, RolePBT}
 
 var (
 	colorHex  = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)

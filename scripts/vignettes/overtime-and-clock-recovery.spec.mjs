@@ -90,6 +90,7 @@ test('clock undo on early start, timeout guard, call-off, clear star pass, and o
     await expect(arena.locator('.phase-line')).toHaveText(/Period 2 · Jam 2 · Jam/, { timeout: 2_000 });
   }).toPass({ timeout: 75_000 });
 
+  await expect(sk.page.locator('.phase-line')).toHaveText(/Period 2 · Jam 2 · Jam/);
   await expect(homeCard.getByText(/Trip 1: 0 pts/)).toBeVisible();
   await homeCard.getByRole('button', { name: '4', exact: true }).click();
   await expect(arena.getByTestId('score-home')).toHaveText('8');

@@ -124,7 +124,7 @@ export function useStation(code, role, tokenOverride) {
   return ctx;
 }
 
-export const panels = { sbo: Sbo, jt: Jt, sk: Sk, sk1: Sk, sk2: Sk, plt1: Plt, plt2: Plt, pt: Pt, pt1: Pt, pt2: Pt, pbt: Pbt };
+export const panels = { sbo: Sbo, jt: Jt, sk: Sk, sk1: Sk, sk2: Sk, plt: Plt, plt1: Plt, plt2: Plt, pt: Pt, pt1: Pt, pt2: Pt, pbt: Pbt };
 
 export function StationFrame({ ctx, role, children }) {
   const { status, notice, store, nso, pending } = ctx;
@@ -163,7 +163,9 @@ export function StationFrame({ ctx, role, children }) {
         <div class="offline-banner" role="alert">
           {!online.value
             ? `Offline — ${pending.value} queued tap${pending.value === 1 ? '' : 's'} waiting to sync on reconnect.`
-            : `Syncing ${pending.value} queued tap${pending.value === 1 ? '' : 's'}…`}
+            : pending.value > 0
+              ? `Syncing ${pending.value} queued tap${pending.value === 1 ? '' : 's'}…`
+              : 'Reconnecting to server…'}
         </div>
       )}
       {notice.value && <p class="error" role="alert">{notice.value}</p>}

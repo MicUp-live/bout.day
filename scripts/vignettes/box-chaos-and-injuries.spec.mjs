@@ -28,17 +28,22 @@ test('jammer swap, 3rd blocker queue, box pause and substitution, injury sit-3, 
   await rosterDlg.getByLabel(/Roster/).fill(`${curRoster}\n99 Late Arrival`);
   await rosterDlg.getByRole('button', { name: 'Save roster' }).click();
   await expect(rosterDlg).toBeHidden();
-  await plt1.page.reload();
-  await expect(plt1.page.locator('.nso-grid.skaters').getByRole('button', { name: /^99\b/ })).toBeVisible();
+  await expect(async () => {
+    await plt1.page.reload();
+    await expect(plt1.page.locator('.nso-grid.skaters').getByRole('button', { name: /^99\b/ })).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 10_000 });
 
-  // 1. Declare Jam 1 lineups on PLT1 & PLT2 so PBT knows who is Jammer (#3) vs Blockers (#7, #12, #21)
+  // 1. Declare Jam 1 lineups on PLT1 & PLT2 via tap -> [Blocker | Pivot | Jammer] popover
+  const assignPos = async (page, num, pos) => {
+    await page.locator('.plt-skater-btn').filter({ has: page.locator('strong', { hasText: new RegExp(`^${num}$`) }) }).click();
+    await page.locator('.plt-popover').getByRole('button', { name: pos, exact: true }).click();
+  };
   for (const plt of [plt1, plt2]) {
-    await plt.page.locator('.nso-grid.skaters').getByRole('button', { name: /^3\b/ }).click();
-    await plt.page.getByRole('radio', { name: 'blocker' }).click();
+    await assignPos(plt.page, '3', 'Jammer');
     for (const num of ['7', '12', '21']) {
-      await plt.page.locator('.nso-grid.skaters').getByRole('button', { name: new RegExp(`^${num}\\b`) }).click();
+      await assignPos(plt.page, num, 'Blocker');
     }
-    await plt.page.getByRole('button', { name: 'Save lineup' }).click();
+    await plt.page.getByRole('button', { name: /Save .*lineup|Save lineup/ }).click();
   }
 
   await sbo.page.getByRole('button', { name: 'Start jam' }).click();

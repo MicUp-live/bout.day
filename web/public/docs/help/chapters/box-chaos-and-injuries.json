@@ -59,6 +59,11 @@
           "route": "/b/:code/nso/plt1"
         },
         {
+          "name": "plt1 (scrolled)",
+          "relPath": "shots/box-chaos-and-injuries/03-plt1-scrolled.png",
+          "route": "/b/:code/nso/plt1"
+        },
+        {
           "name": "arena",
           "relPath": "shots/box-chaos-and-injuries/03-arena.png",
           "route": "/b/:code?mode=arena"
@@ -95,6 +100,11 @@
         {
           "name": "plt1",
           "relPath": "shots/box-chaos-and-injuries/05-plt1.png",
+          "route": "/b/:code/nso/plt1"
+        },
+        {
+          "name": "plt1 (scrolled)",
+          "relPath": "shots/box-chaos-and-injuries/05-plt1-scrolled.png",
           "route": "/b/:code/nso/plt1"
         }
       ]
