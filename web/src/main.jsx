@@ -7,6 +7,8 @@ import { Login } from './pages/Login.jsx';
 import { Dashboard } from './pages/Dashboard.jsx';
 import { BoutView } from './pages/BoutView.jsx';
 import { NsoJoin } from './pages/NsoJoin.jsx';
+import { CoachJoin } from './pages/CoachJoin.jsx';
+import { CoachView } from './pages/CoachView.jsx';
 import { HnsoConsole } from './pages/HnsoConsole.jsx';
 import { Station } from './pages/nso/Station.jsx';
 
@@ -40,6 +42,10 @@ function App() {
   if (parts[0] === 'dashboard') return <Dashboard />;
   if (parts[0] === 'b' && parts[1]) {
     const code = parts[1].toUpperCase();
+    if (parts[2] === 'coach') {
+      if (parts[3] === 'join' || !parts[3]) return <CoachJoin key={code} code={code} query={query} />;
+      return <CoachView key={`${code}/${parts[3]}`} code={code} role={parts[3]} />;
+    }
     if (parts[2] !== 'nso') return <BoutView key={code} code={code} mode={query.get('mode') ?? 'auto'} query={query} />;
     if (parts[3] === 'join' || !parts[3]) return <NsoJoin key={code} code={code} query={query} />;
     if (parts[3] === 'hnso') return <HnsoConsole key={code} code={code} />;

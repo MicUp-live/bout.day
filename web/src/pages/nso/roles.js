@@ -12,7 +12,11 @@ export const roleNames = {
   pbt: 'Penalty Box Timer',
   jt: 'Jam Timer (eJT)',
   hnso: 'Head NSO',
+  coach1: 'Home Bench Coach',
+  coach2: 'Away Bench Coach',
 };
+
+export const coachRoles = ['coach1', 'coach2'];
 
 export const stationGroups = [
   { label: 'Score & Clocks', roles: ['sbo', 'jt', 'sk', 'sk1', 'sk2'] },

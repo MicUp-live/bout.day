@@ -254,6 +254,9 @@ func validArgs(p permission, cmd *Command) bool {
 // authorize resolves the command's permission for the caller's role, pins team-bound roles to their side, and returns
 // the lease row the command fences on.
 func authorize(role string, cmd *Command) (permission, string, error) {
+	if isCoachRole(role) {
+		return permission{}, "", ErrRoleNotPermitted
+	}
 	p, ok := permissions[cmd.Type]
 	if !ok {
 		return permission{}, "", ErrUnknownCommand

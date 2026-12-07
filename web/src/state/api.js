@@ -27,6 +27,7 @@ export async function api(path, { method = 'GET', body, token, headers = {} } = 
 
 export const get = (path, opts) => api(path, opts).then((r) => r.data);
 export const post = (path, body, opts = {}) => api(path, { ...opts, method: 'POST', body: body ?? {} }).then((r) => r.data);
+export const put = (path, body, opts = {}) => api(path, { ...opts, method: 'PUT', body: body ?? {} }).then((r) => r.data);
 
 export function deviceId() {
   let id = localStorage.getItem('jamline.device');

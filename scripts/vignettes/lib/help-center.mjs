@@ -111,6 +111,20 @@ export const ROLE_GUIDES = [
     ],
   },
   {
+    id: 'bench-coach',
+    slug: 'role-bench-coach',
+    title: 'Bench Coach (Home / Away)',
+    shortTitle: 'Bench Coach',
+    codes: ['coach1', 'coach2'],
+    deviceRec: 'Tablet or Phone on the team bench: multiple approved coaches per team stay synced on live box timers, skater rest/penalties, and the Next Jam planner.',
+    summary: 'Ad-free, read-only team bench view with live Active Penalty Box timers, J/P/B & rest tracking, penalty warnings, and a team-synced Next Jam planner.',
+    intro: [
+      'Join via the dedicated Coach QR or /b/:code/coach/join link with the bout PIN—multiple approved devices per team stay active at once without taking any NSO station lease.',
+      'Strict own-team isolation: each coach sees only their own team’s roster, lineups, penalties, active box countdowns, and private Next Jam plan.',
+      'Next Jam plans sync across all coaches on the same team and automatically clear the moment SBO starts that jam.',
+    ],
+  },
+  {
     id: 'displays',
     slug: 'role-displays',
     title: 'Venue Displays & Broadcast (Arena / Projector / LED / OBS / Fans)',

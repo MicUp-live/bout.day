@@ -54,7 +54,7 @@ func (s *Service) StatsbookData(ctx context.Context, boutID string) (StatsbookDa
 		}
 		seen := map[string]bool{}
 		for _, l := range locks {
-			if l.Status == store.RolePending || seen[l.Role+"\x00"+l.OfficialName] {
+			if l.Status == store.RolePending || isCoachRole(l.Role) || seen[l.Role+"\x00"+l.OfficialName] {
 				continue
 			}
 			seen[l.Role+"\x00"+l.OfficialName] = true

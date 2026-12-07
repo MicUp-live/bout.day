@@ -2311,4 +2311,328 @@
     }
   }
 
+  .visually-hidden {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* HNSO Hub: compact Bench Coaches roster */
+  .bench-coaches {
+    gap: 0.45rem;
+  }
+  .bench-coaches-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: 0.65rem;
+  }
+  .bench-coach-group {
+    padding: 0.6rem 0.75rem;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    gap: 0.4rem;
+  }
+  .bench-coach-team {
+    font-family: var(--font-display);
+    font-size: 0.95rem;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+  }
+  .bench-coach-row {
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  /* Bench Coach read-only view & Next Jam planner */
+  @scope (.coach-view) {
+    :scope {
+      gap: 0.85rem;
+      max-inline-size: 1120px;
+      margin-inline: auto;
+      inline-size: 100%;
+    }
+    .coach-bar {
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+    .coach-bar-title {
+      align-items: center;
+      gap: 0.55rem;
+
+      & h1 {
+        margin: 0;
+        font-size: clamp(1.35rem, 3vw, 1.85rem);
+      }
+    }
+    .coach-team-swatch {
+      inline-size: 0.9rem;
+      block-size: 1.5rem;
+      border-radius: 4px;
+      background: var(--team, var(--accent));
+      flex-shrink: 0;
+    }
+    .coach-section-head {
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+
+      & h2 {
+        margin: 0;
+        font-size: 1.15rem;
+      }
+    }
+    .coach-top-strip {
+      display: grid;
+      gap: 0.65rem;
+      border-block-start: 6px solid var(--team, var(--accent));
+      container-type: inline-size;
+    }
+    .coach-score-row {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 0.65rem;
+      align-items: center;
+    }
+    @container (inline-size < 540px) {
+      .coach-score-row {
+        grid-template-columns: 1fr 1fr;
+      }
+      .coach-clock-center {
+        grid-column: 1 / -1;
+        order: -1;
+      }
+    }
+    .coach-team-pill {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding: 0.55rem 0.75rem;
+      border-radius: var(--radius-sm);
+      background: color-mix(in oklch, var(--pill-team, var(--line)) 12%, var(--surface-2));
+      border: 1px solid var(--line);
+      border-inline-start: 5px solid var(--pill-team, var(--line));
+      min-inline-size: 0;
+
+      &.own {
+        border-color: color-mix(in oklch, var(--pill-team, var(--accent)) 65%, var(--line));
+      }
+    }
+    .coach-team-name {
+      font-family: var(--font-display);
+      font-size: 1.05rem;
+      font-weight: 700;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .coach-team-score {
+      font-size: clamp(1.5rem, 4cqi, 2.25rem);
+      font-weight: 800;
+      line-height: 1;
+    }
+    .coach-clock-center {
+      display: grid;
+      justify-items: center;
+      gap: 0.3rem;
+      padding-inline: 0.35rem;
+    }
+    .coach-clocks-inline {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0.85rem;
+      align-items: baseline;
+    }
+    .coach-clock-item {
+      display: grid;
+      justify-items: center;
+      gap: 0.05rem;
+
+      & .clock-num {
+        font-size: clamp(1.35rem, 3.6cqi, 2rem);
+      }
+    }
+    .coach-timeouts-row {
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+      padding-block-start: 0.45rem;
+      border-block-start: 1px solid var(--line);
+      font-size: 0.88rem;
+    }
+
+    /* Pinned Active Box strip */
+    .coach-box-strip {
+      position: sticky;
+      inset-block-start: 0.5rem;
+      z-index: 5;
+      border: 1.5px solid var(--warn);
+      background: color-mix(in oklch, var(--warn) 10%, var(--surface));
+      gap: 0.5rem;
+    }
+    .coach-box-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+      gap: 0.5rem;
+    }
+    .coach-box-card {
+      justify-content: space-between;
+      align-items: center;
+      padding: 0.55rem 0.75rem;
+      border-radius: var(--radius-sm);
+      background: var(--surface-2);
+      border: 1px solid var(--line-strong);
+      gap: 0.5rem;
+    }
+    .coach-box-num {
+      font-size: 1.25rem;
+      font-weight: 800;
+    }
+    .coach-box-timer {
+      font-size: clamp(1.5rem, 4vw, 2.1rem);
+      font-weight: 800;
+      line-height: 1;
+      padding: 0.2rem 0.45rem;
+      border-radius: 6px;
+      color: var(--accent-bright);
+
+      &[data-cue='stand'] {
+        background: var(--warn);
+        color: var(--warn-ink);
+      }
+      &[data-cue='done'] {
+        background: var(--ok);
+        color: var(--ok-ink);
+      }
+    }
+
+    /* Next Jam Planner */
+    .coach-plan-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 11.5rem), 1fr));
+      gap: 0.65rem;
+
+      & label {
+        font-size: 0.85rem;
+        color: var(--muted);
+        min-inline-size: 0;
+      }
+      & select {
+        inline-size: 100%;
+        max-inline-size: 100%;
+        color: var(--text);
+      }
+    }
+    .coach-plan-warnings {
+      gap: 0.35rem;
+    }
+    .coach-warning-item {
+      padding: 0.45rem 0.7rem;
+      border-radius: var(--radius-sm);
+      background: color-mix(in oklch, var(--warn) 16%, var(--surface-2));
+      border: 1px solid var(--warn);
+      font-size: 0.88rem;
+      font-weight: 600;
+    }
+
+    /* Roster Tracker responsive table */
+    .coach-table-wrap {
+      overflow-x: auto;
+      max-inline-size: 100%;
+      container-type: inline-size;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--line);
+    }
+    .coach-table {
+      inline-size: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 0.92rem;
+
+      & thead th {
+        position: sticky;
+        inset-block-start: 0;
+        z-index: 2;
+        background: var(--surface-2);
+        color: var(--muted);
+        font-size: 0.78rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        text-align: start;
+        padding: 0.55rem 0.65rem;
+        border-block-end: 1px solid var(--line-strong);
+        white-space: nowrap;
+      }
+      & tbody th,
+      & tbody td {
+        padding: 0.55rem 0.65rem;
+        border-block-end: 1px solid var(--line);
+        vertical-align: middle;
+        white-space: nowrap;
+      }
+      & tbody tr:last-child th,
+      & tbody tr:last-child td {
+        border-block-end: none;
+      }
+      & tbody th {
+        position: sticky;
+        inset-inline-start: 0;
+        z-index: 1;
+        background: var(--surface);
+        text-align: start;
+        font-weight: 600;
+      }
+    }
+    .coach-skater-cell {
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+    }
+    .coach-skater-num {
+      font-weight: 800;
+      color: var(--text);
+    }
+    .coach-skater-name {
+      max-inline-size: 14rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .coach-row-ineligible {
+      opacity: 0.55;
+    }
+    .coach-on-badge {
+      background: color-mix(in oklch, var(--ok) 22%, var(--surface-2));
+      border-color: var(--ok);
+      color: var(--text);
+    }
+    .coach-pen-cell {
+      gap: 0.35rem;
+      flex-wrap: nowrap;
+    }
+    .coach-pen-warn {
+      background: var(--warn);
+      color: var(--warn-ink);
+      border-color: var(--warn);
+    }
+    .coach-pen-danger {
+      background: var(--danger);
+      color: var(--danger-ink);
+      border-color: var(--danger);
+    }
+    .coach-box-inline {
+      border-color: var(--warn);
+      color: var(--warn);
+    }
+  }
+
 }

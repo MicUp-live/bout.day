@@ -11,19 +11,21 @@ import (
 )
 
 const (
-	RoleSBO  = "sbo"
-	RoleJT   = "jt"
-	RoleSK   = "sk"
-	RoleSK1  = "sk1"
-	RoleSK2  = "sk2"
-	RolePLT  = "plt"
-	RolePLT1 = "plt1"
-	RolePLT2 = "plt2"
-	RolePT   = "pt"
-	RolePT1  = "pt1"
-	RolePT2  = "pt2"
-	RolePBT  = "pbt"
-	RoleHNSO = "hnso"
+	RoleSBO    = "sbo"
+	RoleJT     = "jt"
+	RoleSK     = "sk"
+	RoleSK1    = "sk1"
+	RoleSK2    = "sk2"
+	RolePLT    = "plt"
+	RolePLT1   = "plt1"
+	RolePLT2   = "plt2"
+	RolePT     = "pt"
+	RolePT1    = "pt1"
+	RolePT2    = "pt2"
+	RolePBT    = "pbt"
+	RoleHNSO   = "hnso"
+	RoleCoach1 = "coach1"
+	RoleCoach2 = "coach2"
 )
 
 var (
@@ -44,6 +46,25 @@ func leaseRoleValid(role string) bool {
 		}
 	}
 	return false
+}
+
+func isCoachRole(role string) bool {
+	return role == RoleCoach1 || role == RoleCoach2
+}
+
+func coachSide(role string) (engine.TeamSide, string, bool) {
+	switch role {
+	case RoleCoach1:
+		return engine.Home, "home", true
+	case RoleCoach2:
+		return engine.Away, "away", true
+	default:
+		return 0, "", false
+	}
+}
+
+func requestableRoleValid(role string) bool {
+	return leaseRoleValid(role) || isCoachRole(role)
 }
 
 type RoleRequest struct {
@@ -70,7 +91,7 @@ type RoleRequestedDelta struct {
 // secret and polls with it, so nobody else who saw the request id can collect the role token.
 func (s *Service) RequestRole(ctx context.Context, boutID string, req RoleRequest) (RoleRequestCreated, error) {
 	req.OfficialName = strings.TrimSpace(req.OfficialName)
-	if !leaseRoleValid(req.Role) || req.DeviceID == "" || len(req.DeviceID) > 128 || req.OfficialName == "" || len(req.OfficialName) > 64 ||
+	if !requestableRoleValid(req.Role) || req.DeviceID == "" || len(req.DeviceID) > 128 || req.OfficialName == "" || len(req.OfficialName) > 64 ||
 		len(req.JoinPIN) > 64 {
 		return RoleRequestCreated{}, ErrInvalidRoleRequest
 	}
@@ -148,6 +169,10 @@ func (s *Service) PollRoleRequest(ctx context.Context, boutID, requestID, claimS
 		case lock.Status == store.RolePending:
 			out.Status = store.RolePending
 		default:
+			if isCoachRole(lock.Role) {
+				out.Status, out.LeaseEpoch = store.RoleLocked, lock.LeaseEpoch
+				return nil
+			}
 			leases, err := tx.RoleLeases(ctx, boutID)
 			if err != nil {
 				return err
@@ -220,6 +245,15 @@ func (s *Service) ApproveRole(ctx context.Context, sess Session, boutID, request
 		if lock.Status == store.RoleRevoked {
 			return ErrRoleRequestRevoked
 		}
+		if isCoachRole(lock.Role) {
+			// Coaches are multi-device read-only roles: approving one never takes a station lease or revokes teammates.
+			lock.Status = store.RoleLocked
+			if lock.LeaseEpoch == 0 {
+				lock.LeaseEpoch = 1
+			}
+			view = lockView(lock)
+			return tx.UpdateRoleLock(ctx, lock)
+		}
 		lease, err := tx.RoleLeaseForUpdate(ctx, boutID, lock.Role)
 		if err != nil {
 			return err
@@ -250,7 +284,9 @@ func (s *Service) ApproveRole(ctx context.Context, sess Session, boutID, request
 		return RoleLockView{}, err
 	}
 	delta := RoleLockedDelta{Type: "role_locked", BoutID: boutID, Role: view.Role, OfficialName: view.OfficialName, LeaseEpoch: view.LeaseEpoch}
-	s.publish(ctx, NSOChannel(boutID), delta)
+	if !isCoachRole(view.Role) {
+		s.publish(ctx, NSOChannel(boutID), delta)
+	}
 	delta.DeviceID = view.DeviceID
 	s.publish(ctx, HNSOChannel(boutID), delta)
 	return view, nil
@@ -280,8 +316,9 @@ func (s *Service) RevokeRole(ctx context.Context, sess Session, boutID string, r
 		for _, l := range locks {
 			if l.RequestID == req.RequestID && req.RequestID != "" {
 				found = true
-				if l.Status == store.RolePending {
+				if l.Status == store.RolePending || isCoachRole(l.Role) {
 					l.Status = store.RoleRevoked
+					role = l.Role
 					return tx.UpdateRoleLock(ctx, l)
 				}
 				role = l.Role
@@ -309,7 +346,7 @@ func (s *Service) RevokeRole(ctx context.Context, sess Session, boutID string, r
 		}
 		return nil
 	})
-	if err == nil && role != "" {
+	if err == nil && role != "" && !isCoachRole(role) {
 		s.publish(ctx, NSOChannel(boutID), map[string]string{"type": "role_revoked", "bout_id": boutID, "role": role})
 	}
 	return err

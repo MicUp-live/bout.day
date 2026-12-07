@@ -427,16 +427,24 @@ function CrewHub({ ctx, boutId, code }) {
   };
   const copied = useSignal(false);
   const copyTimer = useRef(null);
+  const copiedCoach = useSignal(false);
+  const copyCoachTimer = useRef(null);
   const confirmFinal = useRef(null);
   const confirmPin = useRef(null);
   const qrDialog = useRef(null);
+  const coachQrDialog = useRef(null);
+  const confirmRevokeCoach = useRef(null);
+  const revokingCoach = useSignal(null);
   const removeDialog = useRef(null);
   const removeTeam = useSignal('home');
   const rosterDialog = useRef(null);
   const rosterTeam = useSignal('home');
   const rosterText = useSignal('');
 
-  useEffect(() => () => clearTimeout(copyTimer.current), []);
+  useEffect(() => () => {
+    clearTimeout(copyTimer.current);
+    clearTimeout(copyCoachTimer.current);
+  }, []);
 
   const load = async () => {
     try {
@@ -491,7 +499,12 @@ function CrewHub({ ctx, boutId, code }) {
   }
 
   const joinUrl = `${location.origin}/b/${code}/nso/join?pin=${l.join_pin}`;
+  const coachJoinUrl = `${location.origin}/b/${code}/coach/join?pin=${l.join_pin}`;
   const pending = l.requests.filter((r) => r.status === 'pending');
+  const homeCoaches = l.requests.filter((r) => r.status === 'locked' && r.role === 'coach1');
+  const awayCoaches = l.requests.filter((r) => r.status === 'locked' && r.role === 'coach2');
+  const homeName = ctx.nso.value?.teams?.home?.name ?? 'Home';
+  const awayName = ctx.nso.value?.teams?.away?.name ?? 'Away';
   const penCount = ctx.nso.value?.penalties?.length ?? 0;
 
   return (
@@ -526,6 +539,27 @@ function CrewHub({ ctx, boutId, code }) {
         >
           {copied.value ? 'Copied!' : 'Copy link'}
         </button>
+        <span class="muted">Coach join</span>
+        <button
+          class="btn-compact"
+          type="button"
+          onClick={async () => {
+            if (!navigator.clipboard?.writeText) return;
+            try {
+              await navigator.clipboard.writeText(coachJoinUrl);
+              copiedCoach.value = true;
+              clearTimeout(copyCoachTimer.current);
+              copyCoachTimer.current = setTimeout(() => {
+                copiedCoach.value = false;
+              }, 2000);
+            } catch {
+              // Clipboard access can be denied outside secure contexts.
+            }
+          }}
+        >
+          {copiedCoach.value ? 'Copied!' : 'Copy coach link'}
+        </button>
+        <button class="btn-compact" type="button" onClick={() => coachQrDialog.current?.showModal()}>Coach QR</button>
       </div>
       <div class="display-chips row">
         <span class="muted">Displays</span>
@@ -578,6 +612,41 @@ function CrewHub({ ctx, boutId, code }) {
         })}
       </div>
 
+      <div class="bench-coaches stack" aria-label="bench coaches">
+        <span class="station-group-label">Bench Coaches</span>
+        <div class="bench-coaches-grid">
+          {[
+            { role: 'coach1', label: `${homeName} (Home)`, list: homeCoaches },
+            { role: 'coach2', label: `${awayName} (Away)`, list: awayCoaches },
+          ].map((group) => (
+            <div key={group.role} class="bench-coach-group stack">
+              <strong class="bench-coach-team">{group.label}</strong>
+              {group.list.length === 0 ? (
+                <span class="muted">No coaches connected</span>
+              ) : (
+                <ul class="stack list-reset">
+                  {group.list.map((c) => (
+                    <li key={c.request_id} class="row bench-coach-row">
+                      <span>{c.official_name}</span>
+                      <button
+                        type="button"
+                        class="btn-compact danger"
+                        onClick={() => {
+                          revokingCoach.value = c;
+                          confirmRevokeCoach.current?.showModal();
+                        }}
+                      >
+                        Revoke
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
       <div class="row crew-actions">
         <button class="btn-compact primary" type="button" onClick={() => setView('master')}>
           Master Control
@@ -619,6 +688,37 @@ function CrewHub({ ctx, boutId, code }) {
           <p class="muted qr-url">{joinUrl}</p>
           <button class="primary" type="button" onClick={() => qrDialog.current?.close()}>Done</button>
         </div>
+      </dialog>
+      <dialog ref={coachQrDialog} class="qr-dialog" aria-labelledby="coach-qr-title" closedby="any" onClick={onDialogLightDismiss}>
+        <div class="stack qr-dialog-body">
+          <h2 id="coach-qr-title">Join as Bench Coach</h2>
+          <QrCode value={coachJoinUrl} size={240} label="Bench coach join QR code" />
+          <p class="mono pin-code">PIN {l.join_pin}</p>
+          <p class="muted qr-url">{coachJoinUrl}</p>
+          <button class="primary" type="button" autofocus onClick={() => coachQrDialog.current?.close()}>Done</button>
+        </div>
+      </dialog>
+      <dialog ref={confirmRevokeCoach} aria-labelledby="revoke-coach-title">
+        {revokingCoach.value && (
+          <form method="dialog" class="stack">
+            <h2 id="revoke-coach-title">Revoke bench coach?</h2>
+            <p class="muted">
+              Remove <strong>{revokingCoach.value.official_name}</strong> ({roleNames[revokingCoach.value.role]}) from this bout?
+              Other coaches on the same team stay connected.
+            </p>
+            <div class="row">
+              <button type="submit" value="cancel" autofocus>Cancel</button>
+              <button
+                class="danger"
+                type="submit"
+                value="confirm"
+                onClick={act(() => post(`/api/bouts/${boutId}/role-locks/revoke`, { request_id: revokingCoach.value.request_id }))}
+              >
+                Revoke
+              </button>
+            </div>
+          </form>
+        )}
       </dialog>
       <dialog ref={rosterDialog} aria-label="edit bout rosters" closedby="any" onClick={onDialogLightDismiss}>
         {ctx.nso.value && (

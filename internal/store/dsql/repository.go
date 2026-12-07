@@ -528,3 +528,24 @@ func (t txn) StatsbookExport(ctx context.Context, boutID string) (store.Statsboo
 		Scan(&e.BoutID, &e.Status, &e.S3Key, &e.UpdatedAt)
 	return e, notFound(err)
 }
+
+func (t txn) UpsertCoachPlan(ctx context.Context, p store.CoachPlan) error {
+	return t.exec(ctx, `INSERT INTO bout_coach_plans (bout_id, side, target_period, target_jam, jammer_id, pivot_id, blockers_json, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+		ON CONFLICT (bout_id, side) DO UPDATE SET
+			target_period = EXCLUDED.target_period,
+			target_jam = EXCLUDED.target_jam,
+			jammer_id = EXCLUDED.jammer_id,
+			pivot_id = EXCLUDED.pivot_id,
+			blockers_json = EXCLUDED.blockers_json,
+			updated_at = EXCLUDED.updated_at`,
+		p.BoutID, p.Side, p.TargetPeriod, p.TargetJam, p.JammerID, p.PivotID, p.BlockersJSON)
+}
+
+func (t txn) CoachPlan(ctx context.Context, boutID, side string) (store.CoachPlan, error) {
+	var p store.CoachPlan
+	err := t.tx.QueryRow(ctx, `SELECT bout_id, side, target_period, target_jam, jammer_id, pivot_id, blockers_json, updated_at
+		FROM bout_coach_plans WHERE bout_id = $1 AND side = $2`, boutID, side).
+		Scan(&p.BoutID, &p.Side, &p.TargetPeriod, &p.TargetJam, &p.JammerID, &p.PivotID, &p.BlockersJSON, &p.UpdatedAt)
+	return p, notFound(err)
+}

@@ -215,6 +215,17 @@ type StatsbookExport struct {
 	UpdatedAt time.Time
 }
 
+type CoachPlan struct {
+	BoutID       string
+	Side         string
+	TargetPeriod int
+	TargetJam    int
+	JammerID     string
+	PivotID      string
+	BlockersJSON string
+	UpdatedAt    time.Time
+}
+
 // Repository runs fn in one transaction and re-runs it from the start when the commit loses an optimistic-concurrency race, so fn must be free of side effects outside tx.
 type Repository interface {
 	WithTx(ctx context.Context, fn func(ctx context.Context, tx Tx) error) error
@@ -290,4 +301,7 @@ type Tx interface {
 
 	UpsertStatsbookExport(ctx context.Context, e StatsbookExport) error
 	StatsbookExport(ctx context.Context, boutID string) (StatsbookExport, error)
+
+	UpsertCoachPlan(ctx context.Context, p CoachPlan) error
+	CoachPlan(ctx context.Context, boutID, side string) (CoachPlan, error)
 }

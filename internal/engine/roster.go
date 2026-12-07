@@ -360,6 +360,10 @@ func (g *Game) validLineupTarget(jam JamID) bool {
 	return jam == g.nextJamID()
 }
 
+func (g *Game) NextJamID() JamID {
+	return g.nextJamID()
+}
+
 func (g *Game) nextJamID() JamID {
 	if g.state.Phase == PhaseScheduled {
 		return JamID{Period: 1, Number: 1}

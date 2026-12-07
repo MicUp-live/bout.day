@@ -146,6 +146,9 @@ func (s *Service) authorizeNSO(ctx context.Context, tx store.Tx, token, boutID s
 		}
 		return claims, bout, nil
 	}
+	if isCoachRole(claims.Role) {
+		return Claims{}, store.Bout{}, ErrRoleNotPermitted
+	}
 	leases, err := tx.RoleLeases(ctx, boutID)
 	if err != nil {
 		return Claims{}, store.Bout{}, err
@@ -303,4 +306,282 @@ func (s *Service) EventsAfter(ctx context.Context, token, boutID string, afterTs
 		return nil
 	})
 	return page, err
+}
+
+func (s *Service) authorizeCoach(ctx context.Context, tx store.Tx, token, boutID string) (Claims, store.Bout, engine.TeamSide, string, error) {
+	claims, err := s.tokens.verify(token, s.now(), s.maxFuture)
+	if err != nil || claims.BoutID != boutID {
+		return Claims{}, store.Bout{}, 0, "", ErrInvalidToken
+	}
+	side, sideStr, ok := coachSide(claims.Role)
+	if !ok {
+		return Claims{}, store.Bout{}, 0, "", ErrRoleNotPermitted
+	}
+	bout, err := tx.Bout(ctx, boutID)
+	if errors.Is(err, store.ErrNotFound) {
+		return Claims{}, store.Bout{}, 0, "", ErrBoutNotFound
+	}
+	if err != nil {
+		return Claims{}, store.Bout{}, 0, "", err
+	}
+	if bout.Status == store.BoutFinal {
+		return Claims{}, store.Bout{}, 0, "", ErrBoutFinal
+	}
+	locks, err := tx.RoleLocks(ctx, boutID)
+	if err != nil {
+		return Claims{}, store.Bout{}, 0, "", err
+	}
+	for _, l := range locks {
+		if l.Role == claims.Role && l.DeviceID == claims.DeviceID && l.Status == store.RoleLocked {
+			return claims, bout, side, sideStr, nil
+		}
+	}
+	return Claims{}, store.Bout{}, 0, "", ErrStaleLease
+}
+
+type CoachTeamMeta struct {
+	TeamID   string `json:"team_id"`
+	Name     string `json:"name"`
+	ColorHex string `json:"color_hex"`
+}
+
+type CoachTeamsMeta struct {
+	Home CoachTeamMeta `json:"home"`
+	Away CoachTeamMeta `json:"away"`
+}
+
+type CoachSkater struct {
+	ID            string `json:"id"`
+	Number        string `json:"number"`
+	Name          string `json:"name,omitempty"`
+	Captain       bool   `json:"captain,omitempty"`
+	Alternate     bool   `json:"alternate,omitempty"`
+	FouledOut     bool   `json:"fouled_out,omitempty"`
+	Expelled      bool   `json:"expelled,omitempty"`
+	SafetyRemoved bool   `json:"safety_removed,omitempty"`
+	InjurySitOut  int    `json:"injury_sit_out,omitempty"`
+	Ineligible    bool   `json:"ineligible,omitempty"`
+}
+
+type JamRef struct {
+	Period int `json:"period"`
+	Jam    int `json:"jam"`
+}
+
+type CoachPlanInput struct {
+	JammerID   string   `json:"jammer_id"`
+	PivotID    string   `json:"pivot_id"`
+	BlockerIDs []string `json:"blocker_ids"`
+}
+
+type CoachPlanView struct {
+	TargetPeriod int      `json:"target_period"`
+	TargetJam    int      `json:"target_jam"`
+	JammerID     string   `json:"jammer_id"`
+	PivotID      string   `json:"pivot_id"`
+	BlockerIDs   []string `json:"blocker_ids"`
+	UpdatedAtMs  int64    `json:"updated_at_ms"`
+}
+
+type CoachSnapshot struct {
+	BoutID          string          `json:"bout_id"`
+	ShortCode       string          `json:"short_code"`
+	Title           string          `json:"title"`
+	Venue           string          `json:"venue"`
+	EventDate       string          `json:"event_date,omitempty"`
+	SanctioningBody string          `json:"sanctioning_body"`
+	Status          string          `json:"status"`
+	LastEventTs     int64           `json:"last_event_ts"`
+	ServerNowMs     int64           `json:"server_now_ms"`
+	Role            string          `json:"role"`
+	Side            string          `json:"side"`
+	DeviceID        string          `json:"device_id"`
+	OfficialName    string          `json:"official_name"`
+	Teams           CoachTeamsMeta  `json:"teams"`
+	State           Snapshot        `json:"state"`
+	Roster          []CoachSkater   `json:"roster"`
+	Jams            []JamRef        `json:"jams"`
+	Lineups         []JamLineupView `json:"lineups"`
+	Penalties       []PenaltyView   `json:"penalties"`
+	Box             []BoxState      `json:"box"`
+	NextPeriod      int             `json:"next_period"`
+	NextJam         int             `json:"next_jam"`
+	NextJamPlan     *CoachPlanView  `json:"next_jam_plan"`
+	Realtime        *RealtimeInfo   `json:"realtime"`
+}
+
+func coachTeamMeta(ctx context.Context, tx store.Tx, teamID string) (CoachTeamMeta, error) {
+	t, err := tx.Team(ctx, teamID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return CoachTeamMeta{}, err
+	}
+	return CoachTeamMeta{TeamID: teamID, Name: t.Name, ColorHex: t.ColorHex}, nil
+}
+
+// CoachSnapshot returns an ad-free, own-team-scoped read model for an approved bench coach device.
+func (s *Service) CoachSnapshot(ctx context.Context, token, boutID string) (CoachSnapshot, error) {
+	var snap CoachSnapshot
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		claims, bout, side, sideStr, err := s.authorizeCoach(ctx, tx, token, boutID)
+		if err != nil {
+			return err
+		}
+		r, err := loadBout(ctx, tx, bout)
+		if err != nil {
+			return err
+		}
+		homeMeta, err := coachTeamMeta(ctx, tx, bout.HomeTeamID)
+		if err != nil {
+			return err
+		}
+		awayMeta, err := coachTeamMeta(ctx, tx, bout.AwayTeamID)
+		if err != nil {
+			return err
+		}
+		nowMs := s.now().UnixMilli()
+		st := snapshot(r.game, max(nowMs, r.game.LastCommandMs()))
+		// Scrub opponent-private skater/box/penalty details while keeping scoreboard totals and timeouts.
+		var ownBox []BoxState
+		if side == engine.Home {
+			ownBox = st.Teams.Home.Box
+			st.Teams.Away.Box = []BoxState{}
+			st.Teams.Away.PenaltyCounts = map[string]int{}
+			st.Teams.Away.Ineligible = []string{}
+			st.Teams.Away.ForfeitWarning = false
+		} else {
+			ownBox = st.Teams.Away.Box
+			st.Teams.Home.Box = []BoxState{}
+			st.Teams.Home.PenaltyCounts = map[string]int{}
+			st.Teams.Home.Ineligible = []string{}
+			st.Teams.Home.ForfeitWarning = false
+		}
+		next := r.game.NextJamID()
+		curPeriod := r.game.State().Period
+		snap = CoachSnapshot{
+			BoutID: bout.ID, ShortCode: bout.ShortCode, Title: bout.Title, Venue: bout.Venue, EventDate: bout.EventDate,
+			SanctioningBody: bout.SanctioningBody, Status: bout.Status, LastEventTs: r.lastTs, ServerNowMs: nowMs,
+			Role: claims.Role, Side: sideStr, DeviceID: claims.DeviceID, OfficialName: claims.OfficialName,
+			Teams: CoachTeamsMeta{Home: homeMeta, Away: awayMeta}, State: st,
+			Roster: []CoachSkater{}, Jams: []JamRef{}, Lineups: []JamLineupView{}, Penalties: []PenaltyView{}, Box: ownBox,
+			NextPeriod: next.Period, NextJam: next.Number,
+		}
+		for _, sk := range r.game.TeamRoster(side) {
+			snap.Roster = append(snap.Roster, CoachSkater{
+				ID: sk.ID, Number: sk.Number, Name: sk.Name, Captain: sk.Captain, Alternate: sk.Alternate,
+				FouledOut: sk.FouledOut, Expelled: sk.Expelled, SafetyRemoved: sk.SafetyRemoved,
+				InjurySitOut: sk.InjurySitOut, Ineligible: !sk.Eligible(curPeriod),
+			})
+		}
+		for _, p := range r.game.SkaterPenalties(side) {
+			pv := PenaltyView{PenaltyID: itoa(int(p.ID)), Team: sideStr, SkaterID: p.SkaterID, Code: p.Code, Period: p.Jam.Period, Jam: p.Jam.Number}
+			if p.BoxTripID != 0 {
+				pv.BoxTripID = itoa(int(p.BoxTripID))
+			}
+			snap.Penalties = append(snap.Penalties, pv)
+		}
+		for _, jam := range r.game.JamIDs() {
+			snap.Jams = append(snap.Jams, JamRef{Period: jam.Period, Jam: jam.Number})
+			if jammer, pivot, blockers, ok := r.game.JamLineup(jam, side); ok {
+				snap.Lineups = append(snap.Lineups, JamLineupView{
+					Period: jam.Period, Jam: jam.Number, Team: sideStr, Lineup: Lineup{Jammer: jammer, Pivot: pivot, Blockers: blockers},
+				})
+			}
+		}
+		plan, err := tx.CoachPlan(ctx, boutID, sideStr)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if err == nil && plan.TargetPeriod == next.Period && plan.TargetJam == next.Number {
+			var blockers []string
+			if err := json.Unmarshal([]byte(plan.BlockersJSON), &blockers); err != nil || blockers == nil {
+				blockers = []string{}
+			}
+			snap.NextJamPlan = &CoachPlanView{
+				TargetPeriod: plan.TargetPeriod, TargetJam: plan.TargetJam,
+				JammerID: plan.JammerID, PivotID: plan.PivotID, BlockerIDs: blockers,
+				UpdatedAtMs: plan.UpdatedAt.UnixMilli(),
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return CoachSnapshot{}, err
+	}
+	if s.realtime != nil {
+		if snap.Realtime, err = s.realtime(ctx); err != nil {
+			return CoachSnapshot{}, err
+		}
+	}
+	return snap, nil
+}
+
+// SaveCoachPlan validates and persists the team's upcoming-jam lineup plan without publishing to any public channel.
+func (s *Service) SaveCoachPlan(ctx context.Context, token, boutID string, in CoachPlanInput) (CoachPlanView, error) {
+	if len(in.BlockerIDs) > 3 {
+		return CoachPlanView{}, ErrInvalidInput
+	}
+	var view CoachPlanView
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		_, bout, side, sideStr, err := s.authorizeCoach(ctx, tx, token, boutID)
+		if err != nil {
+			return err
+		}
+		r, err := loadBout(ctx, tx, bout)
+		if err != nil {
+			return err
+		}
+		rosterIDs := make(map[string]struct{})
+		for _, sk := range r.game.TeamRoster(side) {
+			rosterIDs[sk.ID] = struct{}{}
+		}
+		seen := make(map[string]struct{}, 5)
+		check := func(id string, allowEmpty bool) error {
+			if id == "" {
+				if allowEmpty {
+					return nil
+				}
+				return ErrInvalidInput
+			}
+			if _, ok := rosterIDs[id]; !ok {
+				return ErrInvalidInput
+			}
+			if _, dup := seen[id]; dup {
+				return ErrInvalidInput
+			}
+			seen[id] = struct{}{}
+			return nil
+		}
+		if err := check(in.JammerID, true); err != nil {
+			return err
+		}
+		if err := check(in.PivotID, true); err != nil {
+			return err
+		}
+		blockers := make([]string, 0, len(in.BlockerIDs))
+		for _, id := range in.BlockerIDs {
+			if err := check(id, false); err != nil {
+				return err
+			}
+			blockers = append(blockers, id)
+		}
+		rawBlockers, err := json.Marshal(blockers)
+		if err != nil {
+			return err
+		}
+		next := r.game.NextJamID()
+		now := s.now()
+		if err := tx.UpsertCoachPlan(ctx, store.CoachPlan{
+			BoutID: boutID, Side: sideStr, TargetPeriod: next.Period, TargetJam: next.Number,
+			JammerID: in.JammerID, PivotID: in.PivotID, BlockersJSON: string(rawBlockers), UpdatedAt: now,
+		}); err != nil {
+			return err
+		}
+		view = CoachPlanView{
+			TargetPeriod: next.Period, TargetJam: next.Number,
+			JammerID: in.JammerID, PivotID: in.PivotID, BlockerIDs: blockers,
+			UpdatedAtMs: now.UnixMilli(),
+		}
+		return nil
+	})
+	return view, err
 }

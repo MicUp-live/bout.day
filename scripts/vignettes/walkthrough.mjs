@@ -9,6 +9,7 @@ export const CHAPTER_ORDER = [
   'clocks-and-scoring',
   'penalties-and-lineups',
   'penalty-box',
+  'bench-coach',
   'displays-and-broadcast',
   'failover-and-recovery',
   'overtime-and-statsbook',

@@ -183,6 +183,30 @@ func NewHandler(s *Service, cfg HandlerConfig) http.Handler {
 		snap, err := s.NSOSnapshot(r.Context(), token, r.PathValue("id"))
 		respond(w, r, http.StatusOK, snap, err)
 	})
+	mux.HandleFunc("GET /api/bouts/{id}/coach-snapshot", func(w http.ResponseWriter, r *http.Request) {
+		token, ok := bearerToken(r)
+		if !ok {
+			writeError(w, r, ErrInvalidToken)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		snap, err := s.CoachSnapshot(r.Context(), token, r.PathValue("id"))
+		respond(w, r, http.StatusOK, snap, err)
+	})
+	mux.HandleFunc("PUT /api/bouts/{id}/coach-plan", func(w http.ResponseWriter, r *http.Request) {
+		token, ok := bearerToken(r)
+		if !ok {
+			writeError(w, r, ErrInvalidToken)
+			return
+		}
+		var in CoachPlanInput
+		if !decode(w, r, &in) {
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		plan, err := s.SaveCoachPlan(r.Context(), token, r.PathValue("id"), in)
+		respond(w, r, http.StatusOK, plan, err)
+	})
 	mux.HandleFunc("GET /api/bouts/{id}/events", func(w http.ResponseWriter, r *http.Request) {
 		token, ok := bearerToken(r)
 		if !ok {
