@@ -19,6 +19,7 @@ export function Login() {
   const register = mode.value === 'register';
   return (
     <main class="page">
+      <p class="muted"><a href="/">← Back to bout.day</a></p>
       <h1>{register ? 'Create a Head NSO account' : 'Head NSO sign-in'}</h1>
       <form class="card" onSubmit={submit}>
         <label class="stack">

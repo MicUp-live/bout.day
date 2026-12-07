@@ -120,7 +120,7 @@ export function BoutView({ code, mode, query }) {
           <Sponsor sponsor={presenting} class="presenting" />
           <span class={`badge status-pill conn-${store.final.value ? 'final' : store.connection.value}`}>
             <span class="status-dot" aria-hidden="true" />
-            {store.final.value ? 'Final' : store.connection.value}
+            {store.final.value ? 'Final' : store.connection.value === 'offline' ? 'Reconnecting' : 'Live'}
           </span>
         </header>
       )}

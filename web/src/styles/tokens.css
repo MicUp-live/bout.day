@@ -13,6 +13,8 @@
     --accent: oklch(76% 0.16 215);
     --accent-bright: oklch(83% 0.15 215);
     --accent-ink: oklch(13% 0.025 215);
+    --action: #ffb800;
+    --action-ink: #0b0b10;
     --home: #e94b5a;
     --away: #3fa7ff;
     --ok: oklch(75% 0.17 152);
@@ -107,11 +109,11 @@
       box-shadow: none;
     }
     &.primary {
-      background: linear-gradient(180deg, var(--accent-bright), var(--accent));
-      color: var(--accent-ink);
-      border-color: color-mix(in oklch, var(--accent-bright) 70%, #fff);
+      background: var(--action);
+      color: var(--action-ink);
+      border-color: color-mix(in oklch, var(--action) 82%, #fff);
       font-weight: 700;
-      box-shadow: 0 6px 20px color-mix(in oklch, var(--accent) 28%, transparent), inset 0 1px 0 rgb(255 255 255 / 0.35);
+      box-shadow: none;
     }
     &.danger {
       background: color-mix(in oklch, var(--danger) 14%, var(--surface-2));
@@ -119,9 +121,9 @@
       color: oklch(84% 0.14 24);
     }
     &[aria-pressed='true'] {
-      background: linear-gradient(180deg, var(--accent-bright), var(--accent));
-      color: var(--accent-ink);
-      border-color: var(--accent-bright);
+      background: var(--action);
+      color: var(--action-ink);
+      border-color: var(--action);
     }
   }
 

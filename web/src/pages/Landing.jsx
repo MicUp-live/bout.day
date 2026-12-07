@@ -43,7 +43,7 @@ export function Landing() {
             maxLength={6}
             pattern="[2-9A-HJ-NP-Za-hj-np-z]{6}"
             autocomplete="off"
-            placeholder="e.g. K7Q2MD"
+            placeholder="K7Q2MD"
           />
         </label>
         <button class="primary tap-lg" type="submit">Watch bout</button>

@@ -363,7 +363,7 @@ function CrewHub({ ctx, boutId, code }) {
           <button class="btn-compact" type="button" onClick={() => removeDialog.current?.showModal()}>Remove skater</button>
         )}
         {l.status !== 'final' && (
-          <button class="btn-compact danger" type="button" onClick={() => confirmFinal.current.showModal()}>Finalize bout</button>
+          <button class="btn-compact danger crew-finalize" type="button" onClick={() => confirmFinal.current.showModal()}>Finalize bout</button>
         )}
         {l.status === 'final' && (
           <button class="btn-compact primary" type="button" onClick={act(async () => (statsbook.value = await post(`/api/bouts/${boutId}/statsbook`)))}>Export StatsBook</button>

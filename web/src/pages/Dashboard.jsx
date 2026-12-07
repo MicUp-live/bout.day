@@ -31,6 +31,7 @@ export function Dashboard() {
   const [teams, reloadTeams] = useLoad('/api/teams', 'teams');
   const [bouts, reloadBouts] = useLoad('/api/bouts', 'bouts');
   const [sponsors, reloadSponsors] = useLoad('/api/sponsors', 'sponsors');
+  const teamColor = useSignal('#d33f49');
   const editingTeam = useSignal(null);
   const editRosterText = useSignal('');
   const editTeamDialog = useRef(null);
@@ -117,86 +118,137 @@ export function Dashboard() {
   const teamName = (id) => teams.value.find((t) => t.team_id === id)?.name ?? id;
 
   return (
-    <main class="page">
-      <header class="row">
-        <h1>Dashboard</h1>
-        <span class="muted">{me.value.email}</span>
-        <button type="button" onClick={logout}>Sign out</button>
+    <main class="page dashboard">
+      <header class="row dash-head">
+        <div class="row">
+          <img src="/icon.svg" alt="" width={34} height={34} style={{ borderRadius: '8px' }} />
+          <h1>Dashboard</h1>
+        </div>
+        <div class="row">
+          <span class="muted">{me.value.email}</span>
+          <a class="chip-link" href="/docs/help/">Help</a>
+          <button class="btn-compact" type="button" onClick={logout}>Sign out</button>
+        </div>
       </header>
       {error.value && <p class="error" role="alert">{error.value}</p>}
 
-      <section class="card">
-        <h2>Bouts</h2>
-        <ul class="stack">
-          {bouts.value.map((b) => (
-            <li key={b.bout_id} class="row">
-              <strong>{b.title || `${teamName(b.home_team_id)} vs ${teamName(b.away_team_id)}`}</strong>
-              <span class="badge">{b.short_code}</span>
-              <span class="badge">{b.status}</span>
-              <a href={`/b/${b.short_code}/nso/hnso`}>Head NSO console</a>
-              <a href={`/b/${b.short_code}`}>Scoreboard</a>
-            </li>
-          ))}
-        </ul>
-        <form class="stack" onSubmit={createBout}>
+      <section class="card stack dash-section">
+        <div class="row dash-section-head">
+          <h2>Bouts</h2>
+          <span class="badge">{bouts.value.length} total</span>
+        </div>
+        {bouts.value.length > 0 && (
+          <ul class="stack list-reset">
+            {bouts.value.map((b) => (
+              <li key={b.bout_id} class="row dash-row">
+                <div class="row">
+                  <strong>{b.title || `${teamName(b.home_team_id)} vs ${teamName(b.away_team_id)}`}</strong>
+                  <span class="badge mono">{b.short_code}</span>
+                  <span class="badge">{b.status}</span>
+                </div>
+                <div class="row">
+                  <a class="chip-link" href={`/b/${b.short_code}/nso/hnso`}>Head NSO console</a>
+                  <a class="chip-link" href={`/b/${b.short_code}`}>Scoreboard</a>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form class="stack dash-form" onSubmit={createBout}>
           <h3>New bout</h3>
-          <div class="row">
+          <div class="dash-fields">
             <label class="stack">Home<select name="home" required>{teams.value.map((t) => <option key={t.team_id} value={t.team_id}>{t.name}</option>)}</select></label>
             <label class="stack">Away<select name="away" required>{teams.value.map((t) => <option key={t.team_id} value={t.team_id}>{t.name}</option>)}</select></label>
+            <label class="stack">Title<input name="title" maxLength={120} placeholder="e.g. Spring Showdown" /></label>
+            <label class="stack">Venue<input name="venue" maxLength={120} placeholder="e.g. Roller Dome" /></label>
+            <label class="stack">Date<input name="date" type="date" /></label>
+            <label class="stack">Sanctioning body<select name="body"><option value="">None</option><option>WFTDA</option><option>MRDA</option><option>JRDA</option></select></label>
           </div>
-          <label class="stack">Title<input name="title" maxLength={120} /></label>
-          <label class="stack">Venue<input name="venue" maxLength={120} /></label>
-          <label class="stack">Date<input name="date" type="date" /></label>
-          <label class="stack">Sanctioning body<select name="body"><option value="">None</option><option>WFTDA</option><option>MRDA</option><option>JRDA</option></select></label>
           {sponsors.value.length > 0 && (
-            <fieldset class="stack">
+            <fieldset class="dash-sponsors-pick">
               <legend>Sponsors</legend>
-              {sponsors.value.map((s) => <label key={s.sponsor_id}><input type="checkbox" name="sponsor" value={s.sponsor_id} /> {s.name} ({s.tier})</label>)}
+              <div class="row">
+                {sponsors.value.map((s) => (
+                  <label key={s.sponsor_id} class="sponsor-chip">
+                    <input type="checkbox" name="sponsor" value={s.sponsor_id} />
+                    <span>{s.name}</span>
+                    <span class="muted">({s.tier})</span>
+                  </label>
+                ))}
+              </div>
             </fieldset>
           )}
-          <button class="primary" type="submit" disabled={teams.value.length < 2}>Create bout</button>
+          <div class="row">
+            <button class="primary" type="submit" disabled={teams.value.length < 2}>Create bout</button>
+            {teams.value.length < 2 && <span class="muted">Create at least 2 teams below to start a bout.</span>}
+          </div>
         </form>
       </section>
 
-      <section class="card">
-        <h2>Teams</h2>
-        <ul class="stack">
-          {teams.value.map((t) => (
-            <li key={t.team_id} class="row">
-              <span><span class="swatch" style={{ background: t.color_hex }} /> {t.name} · {t.skaters?.length ?? 0} skaters</span>
-              <button class="btn-compact" type="button" onClick={() => openEditTeam(t)}>Edit roster</button>
-            </li>
-          ))}
-        </ul>
-        <form class="stack" onSubmit={createTeam}>
-          <h3>New team</h3>
-          <label class="stack">Name<input name="name" required maxLength={60} /></label>
-          <label class="stack">Color<input name="color" type="color" value="#d33f49" /></label>
-          <label class="stack">Roster (one skater per line: number name)<textarea name="roster" rows={6} placeholder={'12 Jamma Lamma\n404 Not Found'} /></label>
-          <button class="primary" type="submit">Create team</button>
-        </form>
-      </section>
+      <div class="dash-two-col">
+        <section class="card stack dash-section">
+          <div class="row dash-section-head">
+            <h2>Teams</h2>
+            <span class="badge">{teams.value.length}</span>
+          </div>
+          {teams.value.length > 0 && (
+            <ul class="stack list-reset">
+              {teams.value.map((t) => (
+                <li key={t.team_id} class="row dash-row">
+                  <span><span class="swatch" style={{ background: t.color_hex }} /> <strong>{t.name}</strong> · {t.skaters?.length ?? 0} skaters</span>
+                  <button class="btn-compact" type="button" onClick={() => openEditTeam(t)}>Edit roster</button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <form class="stack dash-form" onSubmit={createTeam}>
+            <h3>New team</h3>
+            <div class="dash-fields">
+              <label class="stack">Name<input name="name" required maxLength={60} placeholder="e.g. Rink Rockets" /></label>
+              <label class="stack">Color
+                <span class="color-picker-wrap row">
+                  <input name="color" type="color" value={teamColor.value} onInput={(e) => (teamColor.value = e.currentTarget.value)} />
+                  <span class="mono muted">{teamColor.value}</span>
+                </span>
+              </label>
+            </div>
+            <label class="stack">Roster (one skater per line: number name)<textarea name="roster" rows={6} placeholder={'12 Jamma Lamma\n404 Not Found'} /></label>
+            <button class="primary" type="submit">Create team</button>
+          </form>
+        </section>
 
-      <section class="card">
-        <h2>Sponsors</h2>
-        <ul class="stack">
-          {sponsors.value.map((s) => (
-            <li key={s.sponsor_id} class="row">
-              <img src={s.asset_url} alt="" width={64} height={32} style={{ objectFit: 'contain' }} />
-              {s.name} <span class="badge">{s.tier}</span>
-              <button type="button" onClick={() => deleteSponsor(s.sponsor_id)}>Delete</button>
-            </li>
-          ))}
-        </ul>
-        <form class="stack" onSubmit={createSponsor}>
-          <h3>New sponsor</h3>
-          <label class="stack">Name<input name="name" required maxLength={80} /></label>
-          <label class="stack">Tier<select name="tier">{tiers.map((t) => <option key={t}>{t}</option>)}</select></label>
-          <label class="stack">Image (PNG, JPEG or WebP, up to 2 MB)<input name="asset" type="file" required accept="image/png,image/jpeg,image/webp" /></label>
-          <label class="stack">Link<input name="click" type="url" /></label>
-          <button class="primary" type="submit">Add sponsor</button>
-        </form>
-      </section>
+        <section class="card stack dash-section">
+          <div class="row dash-section-head">
+            <h2>Sponsors</h2>
+            <span class="badge">{sponsors.value.length}</span>
+          </div>
+          {sponsors.value.length > 0 && (
+            <ul class="stack list-reset">
+              {sponsors.value.map((s) => (
+                <li key={s.sponsor_id} class="row dash-row">
+                  <div class="row">
+                    <img src={s.asset_url} alt="" width={56} height={28} style={{ objectFit: 'contain' }} />
+                    <span>{s.name}</span>
+                    <span class="badge">{s.tier}</span>
+                  </div>
+                  <button class="btn-compact danger" type="button" onClick={() => deleteSponsor(s.sponsor_id)}>Delete</button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <form class="stack dash-form" onSubmit={createSponsor}>
+            <h3>New sponsor</h3>
+            <div class="dash-fields">
+              <label class="stack">Name<input name="name" required maxLength={80} placeholder="e.g. Derby Diner" /></label>
+              <label class="stack">Tier<select name="tier">{tiers.map((t) => <option key={t}>{t}</option>)}</select></label>
+            </div>
+            <label class="stack">Image (PNG, JPEG or WebP, up to 2 MB)<input name="asset" type="file" required accept="image/png,image/jpeg,image/webp" /></label>
+            <label class="stack">Link<input name="click" type="url" placeholder="https://example.com" /></label>
+            <button class="primary" type="submit">Add sponsor</button>
+          </form>
+        </section>
+      </div>
+
       <dialog ref={editTeamDialog} aria-label="edit team roster">
         {editingTeam.value && (
           <form class="stack" onSubmit={saveTeamRoster}>
