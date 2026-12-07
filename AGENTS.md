@@ -11,9 +11,10 @@ Go 1.26 (ARM64 Lambda) | Vite+Preact+Signals | Aurora DSQL (PG16 local) | AppSyn
 - Docs/Prompts: terse imperative bullets only. Zero fluff.
 - No governing-body hardcoding; use ruleset config + bouts.sanctioning_body.
 - Rules flexibility: officials enforce sport rules; JamLine records what officials decided. Enforce strict data-integrity invariants in `internal/engine` (non-negative clocks, valid IDs, atomic undo, role leases), but prefer configurable `Ruleset` defaults and soft UI cues/overrides over hard server rejections for sport-rule timing/eligibility so future rule changes and non-standard bouts never lock out NSOs.
+- Partial staffing: never gate one NSO station on another (PBT uses PT calls as read-only cues only; PT supports `?` Unknown codes for fast self-resolution); keep HNSO Master Control composable and URL-persisted (`?view=master&panels=...`) for single-laptop or multi-monitor operation.
 - NSO routes (/nso/*): strictly ad-free.
 - Frontend: follow Chrome Modern Web Guidance (@scope, cqi, <dialog>, popover, native JS).
-- UI Walkthroughs: generate screenshots in web/public/docs/help/ via `mise run docs:walkthroughs` to review live UI locally (gitignored artifact; publish via `mise run docs:publish`).
+- UI Walkthroughs: generate Desktop/Tablet/Phone screenshots and per-role device guides in `web/public/docs/help/` via `mise run docs:walkthroughs` (0 QA/overflow findings; gitignored artifact; publish via `mise run docs:publish`).
 
 ## Testing (Pets vs. Cattle)
 - TDD unit tests = cattle: write *_local_test.go / *.local.test.js locally; NEVER commit/push.
