@@ -133,25 +133,32 @@ func TestPenaltyCodesFoulOutSafetyRemovalAndBesideBoxQueue(t *testing.T) {
 	must(t, game.StartJam(1_000))
 
 	codes := []string{"B", "A", "L", "E", "F", "H", "X", "D", "M", "P", "C", "N", "I", "G", "U", "4.1.5"}
+	verifyPenaltyGuardsAndCaptainServed(t, game, jam1)
+	b1, b3 := verifyMidJamFoulOutAndCodes(t, game, jam1, codes)
+	verifyStandingPromotionSafetyAndSub(t, game, b1, b3)
+}
+
+func verifyPenaltyGuardsAndCaptainServed(t *testing.T, game *engine.Game, jam1 engine.JamID) {
+	t.Helper()
 	if _, err := game.RecordPenalty(1_500, engine.Home, "h-2", "Z", jam1, false); !errors.Is(err, engine.ErrInvalidPenaltyCode) {
 		t.Fatalf("unknown penalty code must be rejected, got %v", err)
 	}
-	// Stale timestamp rejection (ENG-E01).
 	if _, err := game.RecordPenalty(999, engine.Home, "h-2", "B", jam1, false); !errors.Is(err, engine.ErrStaleTransition) {
 		t.Fatalf("stale RecordPenalty must fail, got %v", err)
 	}
-	// Captain-served penalty must target Captain.
 	if _, err := game.RecordPenalty(1_600, engine.Home, "h-2", "N", jam1, true); !errors.Is(err, engine.ErrInvalidPenaltyTarget) {
 		t.Fatalf("non-captain cannot receive captain-served penalty, got %v", err)
 	}
 	if _, err := game.RecordPenalty(1_700, engine.Home, "h-1", "N", jam1, true); err != nil {
 		t.Fatalf("captain-served penalty should succeed, got %v", err)
 	}
+}
 
-	// Seat 2 blockers (h-2, h-3), then foul out h-4 mid-Jam -> h-4 arrives InQueue and stands beside Box (2025 §4.5).
+func verifyMidJamFoulOutAndCodes(t *testing.T, game *engine.Game, jam1 engine.JamID, codes []string) (engine.BoxTripID, engine.BoxTripID) {
+	t.Helper()
 	b1, err := game.StartBoxTrip(2_000, engine.Home, "h-2", 1)
 	must(t, err)
-	b2, err := game.StartBoxTrip(2_500, engine.Home, "h-3", 1)
+	_, err = game.StartBoxTrip(2_500, engine.Home, "h-3", 1)
 	must(t, err)
 	for i := range 7 {
 		_, err := game.RecordPenalty(3_000+int64(i)*100, engine.Home, "h-4", codes[i], jam1, false)
@@ -169,7 +176,6 @@ func TestPenaltyCodesFoulOutSafetyRemovalAndBesideBoxQueue(t *testing.T) {
 	if !slices.Equal(trip3.PenaltyCodes, []string{"B"}) {
 		t.Fatalf("expected linked penalty code on box trip, got %+v", trip3.PenaltyCodes)
 	}
-	// Verify all remaining official codes including "U" and "4.1.5" across h-5 and h-6 without fouling out h-5.
 	for i, code := range codes[7:] {
 		target := "h-5"
 		if i >= 5 {
@@ -182,32 +188,29 @@ func TestPenaltyCodesFoulOutSafetyRemovalAndBesideBoxQueue(t *testing.T) {
 	if got := game.SkaterPenalties(engine.Home); len(got) != 17 {
 		t.Fatalf("expected 17 penalty records, got %d", len(got))
 	}
+	return b1, b3
+}
 
-	// 10s standing cue opens seat for h-4 (WFTDA 4.4.1 & 4.5).
-	// Early standing (> 10s remaining) stops timing and does NOT open seat.
+func verifyStandingPromotionSafetyAndSub(t *testing.T, game *engine.Game, b1, b3 engine.BoxTripID) {
+	t.Helper()
 	must(t, game.SetBoxTripStanding(10_000, b1, true))
-	t1, _ := game.BoxTrip(10_000, b1)
-	if !t1.TimingStopped || t1.Served.Running {
+	if t1, _ := game.BoxTrip(10_000, b1); !t1.TimingStopped || t1.Served.Running {
 		t.Fatalf("standing with >10s left must stop timing, got %+v", t1)
 	}
-	// Sitting back down resumes timing, and SetBoxTripTimingStopped keeps manualStop || standingViolation consistent.
 	must(t, game.SetBoxTripStanding(12_000, b1, false))
 	must(t, game.SetBoxTripTimingStopped(13_000, b1, true))
 	must(t, game.SetBoxTripStanding(14_000, b1, false))
-	if t1, _ = game.BoxTrip(14_000, b1); !t1.TimingStopped {
+	if t1, _ := game.BoxTrip(14_000, b1); !t1.TimingStopped {
 		t.Fatalf("manualStop must stay active after standing violation clears, got %+v", t1)
 	}
 	must(t, game.SetBoxTripTimingStopped(15_000, b1, false))
-	// After 20s served (10s left), legal standing opens a seat and promotes h-4.
 	must(t, game.SetBoxTripStanding(26_000, b1, true))
-	t1, _ = game.BoxTrip(26_000, b1)
-	trip3, _ = game.BoxTrip(26_000, b3)
+	t1, _ := game.BoxTrip(26_000, b1)
+	trip3, _ := game.BoxTrip(26_000, b3)
 	if t1.TimingStopped || !t1.Standing || trip3.InQueue || trip3.StandingBesideBox || !trip3.Served.Running {
 		t.Fatalf("legal standing in final 10s must keep timing running and promote h-4, got b1=%+v b3=%+v", t1, trip3)
 	}
-	_ = b2
 
-	// HR safety removal (2025 §5.1) + forfeit warning (7-2 = 5 eligible skaters!).
 	must(t, game.RemoveSkaterFromPlay(27_000, engine.Home, "h-6", "safety"))
 	if !game.TeamRoster(engine.Home)[5].SafetyRemoved || !game.ForfeitWarning(engine.Home) {
 		t.Fatalf("safety removal should mark SafetyRemoved and trigger ForfeitWarning at 5 eligible skaters")
@@ -219,16 +222,13 @@ func TestPenaltyCodesFoulOutSafetyRemovalAndBesideBoxQueue(t *testing.T) {
 		t.Fatalf("invalid removal reason must fail, got %v", err)
 	}
 	must(t, game.EndJam(30_000))
-	// Between-Jam substitution (§4.4.3): h-7 substitutes for fouled-out h-4 in Jam 2.
 	if err := game.SubstituteBoxTrip(30_500, b3, "h-4"); !errors.Is(err, engine.ErrInvalidLineup) {
 		t.Fatalf("cannot substitute with same skater, got %v", err)
 	}
 	must(t, game.SubstituteBoxTrip(31_000, b3, "h-7"))
-	subTrip, _ := game.BoxTrip(31_000, b3)
-	if subTrip.SubstitutedBy != "h-7" {
+	if subTrip, _ := game.BoxTrip(31_000, b3); subTrip.SubstitutedBy != "h-7" {
 		t.Fatalf("expected SubstitutedBy=h-7, got %+v", subTrip)
 	}
-	// Substitute cannot enter a 2nd concurrent box trip.
 	if _, err := game.StartBoxTrip(32_000, engine.Home, "h-7", 1); !errors.Is(err, engine.ErrSkaterAlreadyInBox) {
 		t.Fatalf("active substitute cannot open another trip, got %v", err)
 	}
@@ -236,16 +236,21 @@ func TestPenaltyCodesFoulOutSafetyRemovalAndBesideBoxQueue(t *testing.T) {
 
 // Story: WFTDA §4.4.2 Two-Jammer shortening/swap (mid-jam, stacked, between-jam deferral + ClockUndo) and solo-Jammer Jam end; §5.4 sole-Blocker deferral.
 func TestTwoJammerSwapBetweenJamDeferralSoloJammerAndSoleBlocker(t *testing.T) {
-	// 1. Mid-Jam Two-Jammer swap + ShortenedToMs preserved across Add/RemoveBoxTripPenalty.
 	game := newGame(t, engine.StandardFlatTrackRules())
 	jam1 := engine.JamID{Period: 1, Number: 1}
 	must(t, game.SetJamLineup(jam1, engine.Home, "hJ", "", []string{"hB1", "hB2"}))
 	must(t, game.SetJamLineup(jam1, engine.Away, "aJ", "", []string{"aB1", "aB2"}))
 	must(t, game.StartJam(1_000))
 
+	verifyMidJamSwapAndSoleBlocker(t, game)
+	verifyBetweenJamSwapDeferralAndUndo(t, game)
+	verifySoloJammerAutoEnd(t)
+}
+
+func verifyMidJamSwapAndSoleBlocker(t *testing.T, game *engine.Game) {
+	t.Helper()
 	hjTrip, err := game.StartBoxTrip(2_000, engine.Home, "hJ", 1)
 	must(t, err)
-	// Away jammer sits 10s later -> hJ released at 12_000 (10s served); aJ owes 10s.
 	ajTrip, err := game.StartBoxTrip(12_000, engine.Away, "aJ", 1)
 	must(t, err)
 	hj, _ := game.BoxTrip(12_000, hjTrip)
@@ -253,7 +258,6 @@ func TestTwoJammerSwapBetweenJamDeferralSoloJammerAndSoleBlocker(t *testing.T) {
 	if !hj.Ended || hj.Served.BaseMs != 10_000 || aj.Ended || aj.ShortenedToMs != 10_000 || aj.DurationMs != 10_000 {
 		t.Fatalf("mid-jam swap failed: hJ=%+v aJ=%+v", hj, aj)
 	}
-	// Stacked penalty preserves ShortenedToMs=10_000: 10s + 30s = 40s.
 	must(t, game.AddBoxTripPenalty(15_000, ajTrip))
 	if aj, _ = game.BoxTrip(15_000, ajTrip); aj.DurationMs != 40_000 || aj.RemainingMs(15_000) != 37_000 {
 		t.Fatalf("stacked penalty should add 30s to ShortenedToMs, got %+v", aj)
@@ -264,7 +268,6 @@ func TestTwoJammerSwapBetweenJamDeferralSoloJammerAndSoleBlocker(t *testing.T) {
 	}
 	must(t, game.EndBoxTrip(17_000, ajTrip))
 
-	// Sole-Blocker deferral (WFTDA 5.4): hB1 sits, leaving hB2 as sole active Blocker -> hB2 queued until hB1 exits.
 	hb1, err := game.StartBoxTrip(18_000, engine.Home, "hB1", 1)
 	must(t, err)
 	hb2, err := game.StartBoxTrip(19_000, engine.Home, "hB2", 1)
@@ -277,11 +280,13 @@ func TestTwoJammerSwapBetweenJamDeferralSoloJammerAndSoleBlocker(t *testing.T) {
 		t.Fatalf("returning blocker must promote queued sole blocker, got %+v", t2)
 	}
 	must(t, game.EndBoxTrip(22_000, hb2))
+}
 
-	// Between-Jam Two-Jammer deferral + ClockUndo reversal.
+func verifyBetweenJamSwapDeferralAndUndo(t *testing.T, game *engine.Game) {
+	t.Helper()
 	hj2, err := game.StartBoxTrip(23_000, engine.Home, "hJ", 1)
 	must(t, err)
-	must(t, game.EndJam(30_000)) // hJ served 7s, carries over 23s.
+	must(t, game.EndJam(30_000))
 	aj2, err := game.StartBoxTrip(35_000, engine.Away, "aJ", 1)
 	must(t, err)
 	if tH, _ := game.BoxTrip(35_000, hj2); tH.Ended {
@@ -299,15 +304,16 @@ func TestTwoJammerSwapBetweenJamDeferralSoloJammerAndSoleBlocker(t *testing.T) {
 	if !tH.Ended || tA.Ended || tA.ShortenedToMs != 7_000 || !tA.Served.Running {
 		t.Fatalf("StartJam must execute deferred swap, got hJ=%+v aJ=%+v", tH, tA)
 	}
-	// Undoing StartJam must reverse the deferred swap and restore both open trips between jams.
 	must(t, game.ClockUndo(61_000))
 	tH, _ = game.BoxTrip(61_000, hj2)
 	tA, _ = game.BoxTrip(61_000, aj2)
 	if tH.Ended || tA.Ended || tA.ShortenedToMs != 0 || tA.DurationMs != 30_000 || tH.Served.Running || tA.Served.Running {
 		t.Fatalf("ClockUndo of StartJam must reverse deferred jammer swap, got hJ=%+v aJ=%+v", tH, tA)
 	}
+}
 
-	// 2. Solo-Jammer seated auto Jam end (WFTDA 4.4.2).
+func verifySoloJammerAutoEnd(t *testing.T) {
+	t.Helper()
 	solo := newGame(t, engine.StandardFlatTrackRules())
 	sJam := engine.JamID{Period: 1, Number: 1}
 	must(t, solo.SetJamLineup(sJam, engine.Home, "hJ", "", []string{"hB1"}))
@@ -456,6 +462,23 @@ func TestMultiPenaltyJammerSwapUndoAndPenaltyAdjustment(t *testing.T) {
 	}
 }
 
+func setupThreeQueuedBlockers(t *testing.T) (*engine.Game, engine.BoxTripID, engine.BoxTripID, engine.BoxTripID) {
+	t.Helper()
+	game := newGame(t, engine.StandardFlatTrackRules())
+	must(t, game.SetTeamRoster(engine.Home, standardRoster("h", 7)))
+	jam1 := engine.JamID{Period: 1, Number: 1}
+	must(t, game.SetJamLineup(jam1, engine.Home, "h-1", "h-2", []string{"h-3", "h-4", "h-5"}))
+	must(t, game.StartJam(1_000))
+
+	b1, err := game.StartBoxTrip(2_000, engine.Home, "h-2", 1)
+	must(t, err)
+	b2, err := game.StartBoxTrip(3_000, engine.Home, "h-3", 1)
+	must(t, err)
+	b3, err := game.StartBoxTrip(4_000, engine.Home, "h-4", 1)
+	must(t, err)
+	return game, b1, b2, b3
+}
+
 // Story: WFTDA §4.4 / §4.4.1 standing Blocker with < 2 seats stops timing if AddBoxTripPenalty exceeds 10s, and with >= 2 seats transitions to queue and promotes when a seat opens.
 func TestStandingCueViolationOnAddPenaltyAndTwoSeatCapOnSitDown(t *testing.T) {
 	// (a) With < 2 other seats occupied, AddBoxTripPenalty pushing standing Blocker >10s causes a standing violation and stops timing.
@@ -478,18 +501,7 @@ func TestStandingCueViolationOnAddPenaltyAndTwoSeatCapOnSitDown(t *testing.T) {
 	}
 
 	// (b) With >= 2 other seats occupied (seat was taken by b3), AddBoxTripPenalty queues b1 and promotes when a seat opens.
-	game := newGame(t, engine.StandardFlatTrackRules())
-	must(t, game.SetTeamRoster(engine.Home, standardRoster("h", 7)))
-	jam1 := engine.JamID{Period: 1, Number: 1}
-	must(t, game.SetJamLineup(jam1, engine.Home, "h-1", "h-2", []string{"h-3", "h-4", "h-5"}))
-	must(t, game.StartJam(1_000))
-
-	b1, err := game.StartBoxTrip(2_000, engine.Home, "h-2", 1)
-	must(t, err)
-	b2, err := game.StartBoxTrip(3_000, engine.Home, "h-3", 1)
-	must(t, err)
-	b3, err := game.StartBoxTrip(4_000, engine.Home, "h-4", 1)
-	must(t, err)
+	game, b1, b2, b3 := setupThreeQueuedBlockers(t)
 	if t3, _ := game.BoxTrip(4_000, b3); !t3.InQueue {
 		t.Fatalf("3rd Blocker must enter queue, got %+v", t3)
 	}
@@ -606,27 +618,30 @@ func TestCaptainServedRoleBlockerGuardAndUndoFoulOutConsistency(t *testing.T) {
 
 // Story: WFTDA §4.5 + §5.4 removed sole Blocker seats immediately when a Box seat is open, RemoveBoxTripPenalty trims linked codes, late RecordPenalty links ended trips, and non-skater Captain box trips do not count toward foul-out.
 func TestWFTDAG01RemovedSoleBlockerPenaltySyncAndCaptainExpulsion(t *testing.T) {
+	verifyRemovedSoleBlockerPlacement(t)
+	verifyCaptainNonSkaterTripAndPenaltySync(t)
+}
+
+func verifyRemovedSoleBlockerPlacement(t *testing.T) {
+	t.Helper()
 	game := newGame(t, engine.StandardFlatTrackRules())
 	must(t, game.SetTeamRoster(engine.Home, standardRoster("h", 7)))
 	jam1 := engine.JamID{Period: 1, Number: 1}
 	must(t, game.SetJamLineup(jam1, engine.Home, "h-1", "h-2", []string{"h-3"}))
 	must(t, game.StartJam(1_000))
 
-	// Sole active Blocker removed mid-Jam with < 2 seats occupied must sit immediately instead of StandingBesideBox.
 	b2, err := game.StartBoxTrip(2_000, engine.Home, "h-2", 1)
 	must(t, err)
 	must(t, game.RemoveSkaterFromPlay(3_000, engine.Home, "h-3", "expulsion"))
 	b3, err := game.StartBoxTrip(4_000, engine.Home, "h-3", 1)
 	must(t, err)
-	t3, _ := game.BoxTrip(4_000, b3)
-	if !t3.RemovedFromPlay || t3.InQueue || t3.StandingBesideBox || !t3.Served.Running {
+	if t3, _ := game.BoxTrip(4_000, b3); !t3.RemovedFromPlay || t3.InQueue || t3.StandingBesideBox || !t3.Served.Running {
 		t.Fatalf("removed sole active Blocker with open Box seat must sit immediately, got %+v", t3)
 	}
 	must(t, game.EndBoxTrip(5_000, b2))
 	must(t, game.EndBoxTrip(5_000, b3))
 	must(t, game.EndJam(10_000))
 
-	// Already-InQueue sole active Blocker removed mid-Jam with < 2 seats occupied promotes immediately.
 	jam2 := engine.JamID{Period: 1, Number: 2}
 	must(t, game.SetJamLineup(jam2, engine.Home, "h-1", "h-4", []string{"h-5"}))
 	must(t, game.StartJam(40_000))
@@ -645,7 +660,6 @@ func TestWFTDAG01RemovedSoleBlockerPenaltySyncAndCaptainExpulsion(t *testing.T) 
 	must(t, game.EndBoxTrip(44_000, b5))
 	must(t, game.EndJam(45_000))
 
-	// Already-InQueue skater removed mid-Jam when >= 2 seats are occupied transitions to StandingBesideBox.
 	jam3 := engine.JamID{Period: 1, Number: 3}
 	must(t, game.SetJamLineup(jam3, engine.Home, "h-1", "h-2", []string{"h-4", "h-6", "h-7"}))
 	must(t, game.StartJam(75_000))
@@ -659,9 +673,10 @@ func TestWFTDAG01RemovedSoleBlockerPenaltySyncAndCaptainExpulsion(t *testing.T) 
 	if t6, _ := game.BoxTrip(79_000, b6); !t6.RemovedFromPlay || !t6.InQueue || !t6.StandingBesideBox || t6.Served.Running {
 		t.Fatalf("already-queued skater removed mid-Jam with full box must stand beside Box, got %+v", t6)
 	}
+}
 
-	// Captain serving non-skater expulsion as Blocker without RecordPenalty does not count toward foul-out,
-	// RemoveBoxTripPenalty trims PenaltyCodes + clears BoxTripID, and late RecordPenalty links ended trip.
+func verifyCaptainNonSkaterTripAndPenaltySync(t *testing.T) {
+	t.Helper()
 	g2 := newGame(t, engine.StandardFlatTrackRules())
 	must(t, g2.SetTeamRoster(engine.Home, standardRoster("h", 6)))
 	j1 := engine.JamID{Period: 1, Number: 1}
@@ -724,18 +739,7 @@ func TestWFTDAG01RemovedSoleBlockerPenaltySyncAndCaptainExpulsion(t *testing.T) 
 
 // Story: WFTDA §4.4 / §4.4.1 failing to stand in the final 10s stops timing, and BoxTrip expiry in settleBoxTrips promotes a queued Blocker.
 func TestWFTDAG02FailToStandStopsTimingAndExpiryPromotesQueuedBlocker(t *testing.T) {
-	game := newGame(t, engine.StandardFlatTrackRules())
-	must(t, game.SetTeamRoster(engine.Home, standardRoster("h", 7)))
-	jam1 := engine.JamID{Period: 1, Number: 1}
-	must(t, game.SetJamLineup(jam1, engine.Home, "h-1", "h-2", []string{"h-3", "h-4", "h-5"}))
-	must(t, game.StartJam(1_000))
-
-	b1, err := game.StartBoxTrip(2_000, engine.Home, "h-2", 1)
-	must(t, err)
-	b2, err := game.StartBoxTrip(3_000, engine.Home, "h-3", 1)
-	must(t, err)
-	b3, err := game.StartBoxTrip(4_000, engine.Home, "h-4", 1)
-	must(t, err)
+	game, b1, b2, b3 := setupThreeQueuedBlockers(t)
 
 	// At 23s, b1 has 9s remaining (<= 10s); failing to stand stops timing.
 	must(t, game.SetBoxTripStanding(23_000, b1, false))
@@ -1184,215 +1188,243 @@ func TestClockUndoEndJamStandingViolationExpiryPromotesQueue(t *testing.T) {
 func TestStatefulRandomizedEngineInvariantsWithClockUndo(t *testing.T) {
 	homeRoster := standardRoster("h", 8)
 	awayRoster := standardRoster("a", 8)
-	homeSkaters := make([]string, len(homeRoster))
-	awaySkaters := make([]string, len(awayRoster))
-	for i := range homeRoster {
-		homeSkaters[i] = homeRoster[i].ID
-		awaySkaters[i] = awayRoster[i].ID
-	}
+	homeSkaters := rosterIDs(homeRoster)
+	awaySkaters := rosterIDs(awayRoster)
 	lineupBlockers := [2][]string{
 		{"h-2", "h-3", "h-4", "h-5"},
 		{"a-2", "a-3", "a-4", "a-5"},
 	}
-
 	for seed := range uint64(200) {
-		rng := rand.New(rand.NewPCG(seed+1, seed*7919+3))
-		game := newGame(t, engine.StandardFlatTrackRules())
-		must(t, game.SetTeamRoster(engine.Home, homeRoster))
-		must(t, game.SetTeamRoster(engine.Away, awayRoster))
-		lineupSet := [2]map[engine.JamID]bool{{}, {}}
-		var nowMs int64 = 1_000
+		runRandomEngineSeed(t, seed, homeRoster, awayRoster, homeSkaters, awaySkaters, lineupBlockers)
+	}
+}
 
-		for step := range 180 {
-			nowMs += int64(rng.IntN(12_000))
-			st := game.State()
-			curJam := engine.JamID{Period: st.Period, Number: st.Jam}
-			nextJam := engine.JamID{Period: st.Period, Number: st.Jam + 1}
-			if st.Phase == engine.PhaseBetweenPeriods {
-				nextJam = engine.JamID{Period: st.Period + 1, Number: 1}
-			}
+func rosterIDs(roster []engine.Skater) []string {
+	ids := make([]string, len(roster))
+	for i, s := range roster {
+		ids[i] = s.ID
+	}
+	return ids
+}
 
-			switch rng.IntN(20) {
-			case 0, 1:
-				_ = game.StartJam(nowMs)
-			case 2:
-				_ = game.EndJam(nowMs)
-			case 3, 4:
-				_ = game.ClockUndo(nowMs)
-			case 5:
-				if st.Phase == engine.PhaseLineup || st.Phase == engine.PhaseBetweenPeriods || st.Phase == engine.PhaseScheduled {
-					if st.Phase == engine.PhaseScheduled {
-						nextJam = engine.JamID{Period: 1, Number: 1}
-					}
-					if err := game.SetJamLineup(nextJam, engine.Home, "h-1", "h-2", []string{"h-3", "h-4", "h-5"}); err == nil {
-						lineupSet[0][nextJam] = true
-					}
-					if err := game.SetJamLineup(nextJam, engine.Away, "a-1", "a-2", []string{"a-3", "a-4", "a-5"}); err == nil {
-						lineupSet[1][nextJam] = true
-					}
-				}
-			case 6, 7:
-				team := engine.Home
-				skaters := homeSkaters
-				if rng.IntN(2) == 1 {
-					team = engine.Away
-					skaters = awaySkaters
-				}
-				sk := skaters[rng.IntN(len(skaters))]
-				_, _ = game.StartBoxTrip(nowMs, team, sk, 1+rng.IntN(3))
-			case 8:
-				trips := game.BoxTrips(nowMs)
-				if len(trips) > 0 {
-					id := trips[rng.IntN(len(trips))].ID
-					_ = game.AddBoxTripPenalty(nowMs, id)
-				}
-			case 9:
-				trips := game.BoxTrips(nowMs)
-				if len(trips) > 0 {
-					id := trips[rng.IntN(len(trips))].ID
-					_ = game.RemoveBoxTripPenalty(nowMs, id)
-				}
-			case 10:
-				trips := game.BoxTrips(nowMs)
-				if len(trips) > 0 {
-					id := trips[rng.IntN(len(trips))].ID
-					_ = game.SetBoxTripStanding(nowMs, id, rng.IntN(2) == 0)
-				}
-			case 11:
-				trips := game.BoxTrips(nowMs)
-				if len(trips) > 0 {
-					id := trips[rng.IntN(len(trips))].ID
-					_ = game.EndBoxTrip(nowMs, id)
-				}
-			case 12:
-				trips := game.BoxTrips(nowMs)
-				if len(trips) > 0 {
-					tr := trips[rng.IntN(len(trips))]
-					sk := homeSkaters[rng.IntN(len(homeSkaters))]
-					if tr.Team == engine.Away {
-						sk = awaySkaters[rng.IntN(len(awaySkaters))]
-					}
-					_ = game.SubstituteBoxTrip(nowMs, tr.ID, sk)
-				}
-			case 13:
-				trips := game.BoxTrips(nowMs)
-				if len(trips) > 0 {
-					id := trips[rng.IntN(len(trips))].ID
-					_ = game.SetBoxTripTimingStopped(nowMs, id, rng.IntN(2) == 0)
-				}
-			case 14:
-				team := engine.Home
-				skaters := homeSkaters
-				if rng.IntN(2) == 1 {
-					team = engine.Away
-					skaters = awaySkaters
-				}
-				_, _ = game.RecordPenalty(nowMs, team, skaters[rng.IntN(len(skaters))], "B", curJam, false)
-			case 15:
-				team := engine.Home
-				skaters := homeSkaters
-				if rng.IntN(2) == 1 {
-					team = engine.Away
-					skaters = awaySkaters
-				}
-				_ = game.RemoveSkaterFromPlay(nowMs, team, skaters[rng.IntN(len(skaters))], "safety")
-			case 16:
-				if st.Phase == engine.PhaseJam {
-					_ = game.AdvanceTrip(curJam, engine.Home, 1)
-					_ = game.SetTripScore(curJam, engine.Home, 1, engine.TripScore{BeforeStarPass: rng.IntN(5)})
-				}
-			case 17:
-				_ = game.StartOfficialTimeout(nowMs)
-			case 18:
-				_ = game.EndOfficialTimeout(nowMs)
-			case 19:
-				_ = game.EndPeriod(nowMs)
-			}
+func runRandomEngineSeed(t *testing.T, seed uint64, homeRoster, awayRoster []engine.Skater, homeSkaters, awaySkaters []string, lineupBlockers [2][]string) {
+	t.Helper()
+	rng := rand.New(rand.NewPCG(seed+1, seed*7919+3))
+	game := newGame(t, engine.StandardFlatTrackRules())
+	must(t, game.SetTeamRoster(engine.Home, homeRoster))
+	must(t, game.SetTeamRoster(engine.Away, awayRoster))
+	lineupSet := [2]map[engine.JamID]bool{{}, {}}
+	var nowMs int64 = 1_000
+	for step := range 180 {
+		nowMs += int64(rng.IntN(12_000))
+		applyRandomEngineStep(rng, game, nowMs, homeSkaters, awaySkaters, lineupSet)
+		assertEngineStepInvariants(t, seed, step, nowMs, game, lineupSet, lineupBlockers)
+	}
+}
 
-			trips := game.BoxTrips(nowMs)
-			var seated [2]int
-			openPerSkater := [2]map[string]int{{}, {}}
-			for _, tr := range trips {
-				if tr.RemainingMs(nowMs) < 0 {
-					t.Fatalf("seed=%d step=%d trip %d negative RemainingMs", seed, step, tr.ID)
-				}
-				if tr.Ended {
-					continue
-				}
-				sk := tr.SubstitutedBy
-				if sk == "" {
-					sk = tr.SkaterID
-				}
-				if sk != "" {
-					openPerSkater[tr.Team-engine.Home][sk]++
-					if openPerSkater[tr.Team-engine.Home][sk] > 1 {
-						t.Fatalf("seed=%d step=%d skater %s has >1 open trip", seed, step, sk)
-					}
-				}
-				if tr.Role != engine.RoleJammer && !tr.InQueue && !(tr.Standing && tr.RemainingMs(nowMs) <= 10_000) {
-					seated[tr.Team-engine.Home]++
-				}
+func pickRandomTeamSkater(rng *rand.Rand, homeSkaters, awaySkaters []string) (engine.TeamSide, string) {
+	if rng.IntN(2) == 1 {
+		return engine.Away, awaySkaters[rng.IntN(len(awaySkaters))]
+	}
+	return engine.Home, homeSkaters[rng.IntN(len(homeSkaters))]
+}
+
+func pickRandomBoxTrip(rng *rand.Rand, game *engine.Game, nowMs int64) (engine.BoxTrip, bool) {
+	trips := game.BoxTrips(nowMs)
+	if len(trips) == 0 {
+		return engine.BoxTrip{}, false
+	}
+	return trips[rng.IntN(len(trips))], true
+}
+
+func applyRandomEngineStep(rng *rand.Rand, game *engine.Game, nowMs int64, homeSkaters, awaySkaters []string, lineupSet [2]map[engine.JamID]bool) {
+	st := game.State()
+	curJam := engine.JamID{Period: st.Period, Number: st.Jam}
+	switch rng.IntN(20) {
+	case 0, 1:
+		_ = game.StartJam(nowMs)
+	case 2:
+		_ = game.EndJam(nowMs)
+	case 3, 4:
+		_ = game.ClockUndo(nowMs)
+	case 5:
+		trySetRandomLineups(game, st, lineupSet)
+	case 6, 7:
+		team, sk := pickRandomTeamSkater(rng, homeSkaters, awaySkaters)
+		_, _ = game.StartBoxTrip(nowMs, team, sk, 1+rng.IntN(3))
+	case 8:
+		if tr, ok := pickRandomBoxTrip(rng, game, nowMs); ok {
+			_ = game.AddBoxTripPenalty(nowMs, tr.ID)
+		}
+	case 9:
+		if tr, ok := pickRandomBoxTrip(rng, game, nowMs); ok {
+			_ = game.RemoveBoxTripPenalty(nowMs, tr.ID)
+		}
+	case 10:
+		if tr, ok := pickRandomBoxTrip(rng, game, nowMs); ok {
+			_ = game.SetBoxTripStanding(nowMs, tr.ID, rng.IntN(2) == 0)
+		}
+	case 11:
+		if tr, ok := pickRandomBoxTrip(rng, game, nowMs); ok {
+			_ = game.EndBoxTrip(nowMs, tr.ID)
+		}
+	case 12:
+		if tr, ok := pickRandomBoxTrip(rng, game, nowMs); ok {
+			skaters := homeSkaters
+			if tr.Team == engine.Away {
+				skaters = awaySkaters
 			}
-			for teamIdx, count := range seated {
-				if count > 2 {
-					t.Fatalf("seed=%d step=%d team %d has %d (>2) occupied Blocker seats: %+v", seed, step, teamIdx+1, count, trips)
-				}
-			}
-			stAfter := game.State()
-			curJamAfter := engine.JamID{Period: stAfter.Period, Number: stAfter.Jam}
-			if stAfter.Phase == engine.PhaseJam && stAfter.JamClock.ComputeDisplayMs(nowMs) > 0 {
-				rosters := [2][]engine.Skater{game.TeamRoster(engine.Home), game.TeamRoster(engine.Away)}
-				for _, tr := range trips {
-					if tr.Ended || tr.Role == engine.RoleJammer || !tr.InQueue {
-						continue
-					}
-					ti := tr.Team - engine.Home
-					if seated[ti] >= 2 {
-						continue
-					}
-					sk := tr.SubstitutedBy
-					if sk == "" {
-						sk = tr.SkaterID
-					}
-					sole := false
-					if !tr.RemovedFromPlay && lineupSet[ti][curJamAfter] && slices.Contains(lineupBlockers[ti], sk) {
-						sole = true
-						for _, b := range lineupBlockers[ti] {
-							if b == sk || openPerSkater[ti][b] > 0 {
-								continue
-							}
-							eligible := true
-							for _, rs := range rosters[ti] {
-								if rs.ID == b && !rs.Eligible(curJamAfter.Period) {
-									eligible = false
-									break
-								}
-							}
-							if eligible {
-								sole = false
-								break
-							}
-						}
-					}
-					if !sole {
-						t.Fatalf("seed=%d step=%d team %d seated=%d queued trip %d (%s) starved in queue during active Jam: %+v", seed, step, tr.Team, seated[ti], tr.ID, sk, trips)
-					}
-				}
-			}
-			var sum [2]int
-			for _, jid := range game.JamIDs() {
-				for ti, side := range []engine.TeamSide{engine.Home, engine.Away} {
-					if js, ok := game.TeamJamScore(jid, side); ok {
-						for _, sc := range js.Trips {
-							sum[ti] += sc.BeforeStarPass + sc.AfterStarPass
-						}
-					}
-				}
-			}
-			if score := game.Score(); score.Home != sum[0] || score.Away != sum[1] {
-				t.Fatalf("seed=%d step=%d score mismatch: got %+v want %v", seed, step, score, sum)
+			_ = game.SubstituteBoxTrip(nowMs, tr.ID, skaters[rng.IntN(len(skaters))])
+		}
+	case 13:
+		if tr, ok := pickRandomBoxTrip(rng, game, nowMs); ok {
+			_ = game.SetBoxTripTimingStopped(nowMs, tr.ID, rng.IntN(2) == 0)
+		}
+	case 14:
+		team, sk := pickRandomTeamSkater(rng, homeSkaters, awaySkaters)
+		_, _ = game.RecordPenalty(nowMs, team, sk, "B", curJam, false)
+	case 15:
+		team, sk := pickRandomTeamSkater(rng, homeSkaters, awaySkaters)
+		_ = game.RemoveSkaterFromPlay(nowMs, team, sk, "safety")
+	case 16:
+		if st.Phase == engine.PhaseJam {
+			_ = game.AdvanceTrip(curJam, engine.Home, 1)
+			_ = game.SetTripScore(curJam, engine.Home, 1, engine.TripScore{BeforeStarPass: rng.IntN(5)})
+		}
+	case 17:
+		_ = game.StartOfficialTimeout(nowMs)
+	case 18:
+		_ = game.EndOfficialTimeout(nowMs)
+	case 19:
+		_ = game.EndPeriod(nowMs)
+	}
+}
+
+func trySetRandomLineups(game *engine.Game, st engine.GameState, lineupSet [2]map[engine.JamID]bool) {
+	if st.Phase != engine.PhaseLineup && st.Phase != engine.PhaseBetweenPeriods && st.Phase != engine.PhaseScheduled {
+		return
+	}
+	nextJam := engine.JamID{Period: st.Period, Number: st.Jam + 1}
+	if st.Phase == engine.PhaseBetweenPeriods {
+		nextJam = engine.JamID{Period: st.Period + 1, Number: 1}
+	} else if st.Phase == engine.PhaseScheduled {
+		nextJam = engine.JamID{Period: 1, Number: 1}
+	}
+	if err := game.SetJamLineup(nextJam, engine.Home, "h-1", "h-2", []string{"h-3", "h-4", "h-5"}); err == nil {
+		lineupSet[0][nextJam] = true
+	}
+	if err := game.SetJamLineup(nextJam, engine.Away, "a-1", "a-2", []string{"a-3", "a-4", "a-5"}); err == nil {
+		lineupSet[1][nextJam] = true
+	}
+}
+
+func assertEngineStepInvariants(t *testing.T, seed uint64, step int, nowMs int64, game *engine.Game, lineupSet [2]map[engine.JamID]bool, lineupBlockers [2][]string) {
+	t.Helper()
+	trips := game.BoxTrips(nowMs)
+	seated, openPerSkater := assertBoxSeatsAndOpenTrips(t, seed, step, nowMs, trips)
+	assertNoStarvedQueuedBlockers(t, seed, step, nowMs, game, trips, seated, openPerSkater, lineupSet, lineupBlockers)
+	assertScoreMatchesJams(t, seed, step, game)
+}
+
+func assertBoxSeatsAndOpenTrips(t *testing.T, seed uint64, step int, nowMs int64, trips []engine.BoxTrip) ([2]int, [2]map[string]int) {
+	t.Helper()
+	var seated [2]int
+	openPerSkater := [2]map[string]int{{}, {}}
+	for _, tr := range trips {
+		if tr.RemainingMs(nowMs) < 0 {
+			t.Fatalf("seed=%d step=%d trip %d negative RemainingMs", seed, step, tr.ID)
+		}
+		if tr.Ended {
+			continue
+		}
+		sk := activeTestTripSkater(tr)
+		if sk != "" {
+			openPerSkater[tr.Team-engine.Home][sk]++
+			if openPerSkater[tr.Team-engine.Home][sk] > 1 {
+				t.Fatalf("seed=%d step=%d skater %s has >1 open trip", seed, step, sk)
 			}
 		}
+		if tr.Role != engine.RoleJammer && !tr.InQueue && !(tr.Standing && tr.RemainingMs(nowMs) <= 10_000) {
+			seated[tr.Team-engine.Home]++
+		}
+	}
+	for teamIdx, count := range seated {
+		if count > 2 {
+			t.Fatalf("seed=%d step=%d team %d has %d (>2) occupied Blocker seats: %+v", seed, step, teamIdx+1, count, trips)
+		}
+	}
+	return seated, openPerSkater
+}
+
+func activeTestTripSkater(tr engine.BoxTrip) string {
+	if tr.SubstitutedBy != "" {
+		return tr.SubstitutedBy
+	}
+	return tr.SkaterID
+}
+
+func assertNoStarvedQueuedBlockers(t *testing.T, seed uint64, step int, nowMs int64, game *engine.Game, trips []engine.BoxTrip, seated [2]int, openPerSkater [2]map[string]int, lineupSet [2]map[engine.JamID]bool, lineupBlockers [2][]string) {
+	t.Helper()
+	stAfter := game.State()
+	if stAfter.Phase != engine.PhaseJam || stAfter.JamClock.ComputeDisplayMs(nowMs) <= 0 {
+		return
+	}
+	curJamAfter := engine.JamID{Period: stAfter.Period, Number: stAfter.Jam}
+	rosters := [2][]engine.Skater{game.TeamRoster(engine.Home), game.TeamRoster(engine.Away)}
+	for _, tr := range trips {
+		if tr.Ended || tr.Role == engine.RoleJammer || !tr.InQueue {
+			continue
+		}
+		ti := tr.Team - engine.Home
+		if seated[ti] >= 2 {
+			continue
+		}
+		sk := activeTestTripSkater(tr)
+		if !tr.RemovedFromPlay && lineupSet[ti][curJamAfter] && isSoleQueuedTestBlocker(sk, curJamAfter.Period, lineupBlockers[ti], openPerSkater[ti], rosters[ti]) {
+			continue
+		}
+		t.Fatalf("seed=%d step=%d team %d seated=%d queued trip %d (%s) starved in queue during active Jam: %+v", seed, step, tr.Team, seated[ti], tr.ID, sk, trips)
+	}
+}
+
+func isSoleQueuedTestBlocker(sk string, period int, blockers []string, open map[string]int, roster []engine.Skater) bool {
+	if !slices.Contains(blockers, sk) {
+		return false
+	}
+	for _, b := range blockers {
+		if b == sk || open[b] > 0 {
+			continue
+		}
+		if testSkaterEligible(b, period, roster) {
+			return false
+		}
+	}
+	return true
+}
+
+func testSkaterEligible(id string, period int, roster []engine.Skater) bool {
+	for _, rs := range roster {
+		if rs.ID == id {
+			return rs.Eligible(period)
+		}
+	}
+	return true
+}
+
+func assertScoreMatchesJams(t *testing.T, seed uint64, step int, game *engine.Game) {
+	t.Helper()
+	var sum [2]int
+	for _, jid := range game.JamIDs() {
+		for ti, side := range []engine.TeamSide{engine.Home, engine.Away} {
+			if js, ok := game.TeamJamScore(jid, side); ok {
+				for _, sc := range js.Trips {
+					sum[ti] += sc.BeforeStarPass + sc.AfterStarPass
+				}
+			}
+		}
+	}
+	if score := game.Score(); score.Home != sum[0] || score.Away != sum[1] {
+		t.Fatalf("seed=%d step=%d score mismatch: got %+v want %v", seed, step, score, sum)
 	}
 }
 
@@ -1421,5 +1453,164 @@ func TestUnknownPenaltyCodeRecordedAndResolved(t *testing.T) {
 	pens = g.SkaterPenalties(engine.Away)
 	if len(pens) != 1 || pens[0].Code != "B" {
 		t.Fatalf("expected resolved penalty code B, got %+v", pens)
+	}
+}
+
+// Story: EditPenalty and RemovePenalty keep BoxTrip.PenaltyCodes, BoxTripID, CaptainServed RoleBlocker, and FouledOut/RemovedFromPlay in sync.
+func TestPenaltyEditAndRemoveSyncBoxAndFoulOut(t *testing.T) {
+	verifyEditPenaltyCaptainRoleAndBoxSync(t)
+	verifyEditPenaltySkaterJamTeamAndFoulOut(t)
+	verifyRemovePenaltySyncsBoxAndFoulOut(t)
+}
+
+func verifyEditPenaltyCaptainRoleAndBoxSync(t *testing.T) {
+	t.Helper()
+	g := newGame(t, engine.StandardFlatTrackRules())
+	must(t, g.SetTeamRoster(engine.Home, standardRoster("h", 6)))
+	jam1 := engine.JamID{Period: 1, Number: 1}
+	must(t, g.SetJamLineup(jam1, engine.Home, "h-1", "h-2", []string{"h-3", "h-4"}))
+	must(t, g.StartJam(1_000))
+
+	// Captain h-1 is Jammer in Jam 1, serves CaptainServed '?' penalty on a RoleBlocker box trip.
+	capPen, err := g.RecordPenalty(2_000, engine.Home, "h-1", "?", jam1, true)
+	must(t, err)
+	capTrip, err := g.StartBoxTrip(3_000, engine.Home, "h-1", 1)
+	must(t, err)
+	must(t, g.EditPenalty(4_000, capPen, engine.Home, "h-1", "N", jam1))
+
+	trip, _ := g.BoxTrip(4_000, capTrip)
+	if !slices.Equal(trip.PenaltyCodes, []string{"N"}) {
+		t.Fatalf("EditPenalty must update BoxTrip.PenaltyCodes in place, got %+v", trip.PenaltyCodes)
+	}
+	pens := g.SkaterPenalties(engine.Home)
+	if len(pens) != 1 || !pens[0].CaptainServed || pens[0].Role != engine.RoleBlocker || pens[0].BoxTripID != capTrip {
+		t.Fatalf("CaptainServed EditPenalty must preserve RoleBlocker and BoxTripID, got %+v", pens[0])
+	}
+}
+
+func verifyEditPenaltySkaterJamTeamAndFoulOut(t *testing.T) {
+	t.Helper()
+	g := newGame(t, engine.StandardFlatTrackRules())
+	must(t, g.SetTeamRoster(engine.Home, standardRoster("h", 7)))
+	must(t, g.SetTeamRoster(engine.Away, standardRoster("a", 6)))
+	jam1 := engine.JamID{Period: 1, Number: 1}
+	must(t, g.SetJamLineup(jam1, engine.Home, "h-1", "h-2", []string{"h-3", "h-4", "h-5"}))
+	must(t, g.StartJam(1_000))
+
+	// Fill 2 box seats so h-2's open trip queues with StandingBesideBox once fouled out.
+	_, err := g.StartBoxTrip(1_500, engine.Home, "h-4", 1)
+	must(t, err)
+	_, err = g.StartBoxTrip(1_600, engine.Home, "h-5", 1)
+	must(t, err)
+	pMove, err := g.RecordPenalty(2_000, engine.Home, "h-2", "C", jam1, false)
+	must(t, err)
+	for i := range 6 {
+		_, err := g.RecordPenalty(2_010+int64(i)*10, engine.Home, "h-2", "B", jam1, false)
+		must(t, err)
+	}
+	h2TripID, err := g.StartBoxTrip(2_200, engine.Home, "h-2", 2)
+	must(t, err)
+	if h2Trip, _ := g.BoxTrip(2_200, h2TripID); !h2Trip.RemovedFromPlay || !h2Trip.StandingBesideBox {
+		t.Fatalf("expected fouled-out queued h-2 to stand beside box, got %+v", h2Trip)
+	}
+	for i := range 6 {
+		_, err := g.RecordPenalty(2_300+int64(i)*10, engine.Home, "h-3", "A", jam1, false)
+		must(t, err)
+	}
+	h3TripID, err := g.StartBoxTrip(2_400, engine.Home, "h-3", 7)
+	must(t, err)
+
+	// Reassign pMove from h-2 (7->6) to h-3 (6->7): clears h-2 foul-out/RemovedFromPlay, fouls out h-3, relinks BoxTrip.
+	must(t, g.EditPenalty(3_000, pMove, engine.Home, "h-3", "D", jam1))
+	roster := g.TeamRoster(engine.Home)
+	if roster[1].FouledOut || !roster[2].FouledOut {
+		t.Fatalf("EditPenalty must clear old skater FouledOut and set new skater FouledOut, h-2=%v h-3=%v", roster[1].FouledOut, roster[2].FouledOut)
+	}
+	h2Trip, _ := g.BoxTrip(3_000, h2TripID)
+	h3Trip, _ := g.BoxTrip(3_000, h3TripID)
+	if h2Trip.RemovedFromPlay || h2Trip.StandingBesideBox || !slices.Equal(h2Trip.PenaltyCodes, []string{"B"}) {
+		t.Fatalf("old skater trip must clear foul-out flags and remove moved code, got %+v", h2Trip)
+	}
+	if !h3Trip.RemovedFromPlay || len(h3Trip.PenaltyCodes) != 7 || h3Trip.PenaltyCodes[6] != "D" {
+		t.Fatalf("new skater trip must gain RemovedFromPlay and code D, got %+v", h3Trip)
+	}
+
+	// Reassign across teams (Home -> Away) and jams (jam1 -> jam2 ended trip).
+	must(t, g.EndJam(4_000))
+	jam2 := engine.JamID{Period: 1, Number: 2}
+	must(t, g.SetJamLineup(jam2, engine.Away, "a-1", "a-2", []string{"a-3"}))
+	must(t, g.StartJam(35_000))
+	awayTripID, err := g.StartBoxTrip(36_000, engine.Away, "a-3", 1)
+	must(t, err)
+	must(t, g.EndBoxTrip(37_000, awayTripID))
+	must(t, g.EditPenalty(38_000, pMove, engine.Away, "a-3", "E", jam2))
+
+	if h3After, _ := g.BoxTrip(38_000, h3TripID); len(h3After.PenaltyCodes) != 6 {
+		t.Fatalf("cross-team EditPenalty must remove code from old trip, got %+v", h3After)
+	}
+	if g.TeamRoster(engine.Home)[2].FouledOut {
+		t.Fatal("cross-team EditPenalty dropping h-3 to 6 penalties must clear FouledOut")
+	}
+	if awayTrip, _ := g.BoxTrip(38_000, awayTripID); !slices.Equal(awayTrip.PenaltyCodes, []string{"E"}) {
+		t.Fatalf("cross-team/jam EditPenalty must link to ended trip in jam2, got %+v", awayTrip)
+	}
+	awayPens := g.SkaterPenalties(engine.Away)
+	if len(awayPens) != 1 || awayPens[0].BoxTripID != awayTripID || awayPens[0].Jam != jam2 {
+		t.Fatalf("unexpected Away penalty record after edit: %+v", awayPens)
+	}
+}
+
+func verifyRemovePenaltySyncsBoxAndFoulOut(t *testing.T) {
+	t.Helper()
+	g := newGame(t, engine.StandardFlatTrackRules())
+	must(t, g.SetTeamRoster(engine.Home, standardRoster("h", 7)))
+	jam1 := engine.JamID{Period: 1, Number: 1}
+	must(t, g.SetJamLineup(jam1, engine.Home, "h-1", "h-2", []string{"h-3", "h-4", "h-5"}))
+	must(t, g.StartJam(1_000))
+
+	_, err := g.StartBoxTrip(1_500, engine.Home, "h-2", 1)
+	must(t, err)
+	_, err = g.StartBoxTrip(1_600, engine.Home, "h-3", 1)
+	must(t, err)
+	tripH4, err := g.StartBoxTrip(1_700, engine.Home, "h-4", 2)
+	must(t, err)
+
+	// Two duplicate 'B' penalties link to tripH4, plus 5 more to foul out h-4.
+	var pB1, pLast engine.PenaltyID
+	for i := range 7 {
+		code := "C"
+		if i < 2 {
+			code = "B"
+		}
+		id, err := g.RecordPenalty(2_000+int64(i)*10, engine.Home, "h-4", code, jam1, false)
+		must(t, err)
+		if i == 0 {
+			pB1 = id
+		}
+		pLast = id
+	}
+	if !g.TeamRoster(engine.Home)[3].FouledOut {
+		t.Fatal("expected h-4 FouledOut at 7 penalties")
+	}
+
+	// Removing one 'B' must remove only ONE 'B' from PenaltyCodes and clear FouledOut + RemovedFromPlay + StandingBesideBox.
+	must(t, g.RemovePenalty(3_000, pB1))
+	if g.TeamRoster(engine.Home)[3].FouledOut {
+		t.Fatal("RemovePenalty dropping skater to 6 penalties must clear FouledOut")
+	}
+	tr, _ := g.BoxTrip(3_000, tripH4)
+	if !slices.Equal(tr.PenaltyCodes, []string{"B"}) || tr.RemovedFromPlay || tr.StandingBesideBox {
+		t.Fatalf("RemovePenalty must trim single code and clear foul-out trip flags, got %+v", tr)
+	}
+
+	// If skater ALSO has SafetyRemoved, re-fouling out and removing a penalty must clear FouledOut while preserving RemovedFromPlay.
+	must(t, g.RemoveSkaterFromPlay(3_500, engine.Home, "h-4", "safety"))
+	_, err = g.RecordPenalty(3_600, engine.Home, "h-4", "D", jam1, false)
+	must(t, err)
+	must(t, g.RemovePenalty(3_700, pLast))
+	sk := g.TeamRoster(engine.Home)[3]
+	tr, _ = g.BoxTrip(3_700, tripH4)
+	if sk.FouledOut || !sk.SafetyRemoved || !tr.RemovedFromPlay {
+		t.Fatalf("SafetyRemoved must keep RemovedFromPlay=true after FouledOut clears, sk=%+v tr=%+v", sk, tr)
 	}
 }

@@ -46,15 +46,34 @@ const (
 	jamRowsPerPeriod = 38
 	maxRosterRows    = 20
 	maxPenaltyNumber = 9
+
+	sheetIGRF       = "IGRF"
+	sheetScore      = "Score"
+	sheetLineups    = "Lineups"
+	sheetPenalties  = "Penalties"
+	sheetPenaltyBox = "Penalty Box"
+
+	roleScorekeeper          = "Scorekeeper"
+	rolePenaltyLineupTracker = "Penalty Lineup Tracker"
+	rolePenaltyTracker       = "Penalty Tracker"
 )
 
 // periodFirstRow is the first jam row of each period on Score and Lineups (Excel rows 4 and 46).
 var periodFirstRow = [2]int{4, 46}
 
 var igrfRole = map[string]string{
-	service.RoleSBO: "ScoreBoard Operator", service.RoleSK: "Scorekeeper", service.RoleSK1: "Scorekeeper", service.RoleSK2: "Scorekeeper",
-	service.RolePLT1: "Penalty Lineup Tracker", service.RolePLT2: "Penalty Lineup Tracker",
-	service.RolePT: "Penalty Tracker", service.RolePT1: "Penalty Tracker", service.RolePT2: "Penalty Tracker", service.RolePBT: "Penalty Box Timer",
+	service.RoleSBO:  "ScoreBoard Operator",
+	service.RoleJT:   "Jam Timer",
+	service.RoleSK:   roleScorekeeper,
+	service.RoleSK1:  roleScorekeeper,
+	service.RoleSK2:  roleScorekeeper,
+	service.RolePLT:  rolePenaltyLineupTracker,
+	service.RolePLT1: rolePenaltyLineupTracker,
+	service.RolePLT2: rolePenaltyLineupTracker,
+	service.RolePT:   rolePenaltyTracker,
+	service.RolePT1:  rolePenaltyTracker,
+	service.RolePT2:  rolePenaltyTracker,
+	service.RolePBT:  "Penalty Box Timer",
 }
 
 // Filename is the WFTDA naming convention, STATS-YYYY-MM-DD_Home_vs_Away.xlsx.
@@ -160,21 +179,19 @@ func first(names []string) string {
 }
 
 func fillIGRF(w *writer, d service.StatsbookData, names map[string][]string) {
-	const s = "IGRF"
-	w.set(s, 1, 3, d.Bout.Venue)
-	w.set(s, 1, 5, d.Bout.Title)
+	w.set(sheetIGRF, 1, 3, d.Bout.Venue)
+	w.set(sheetIGRF, 1, 5, d.Bout.Title)
 	if day, err := time.Parse(time.DateOnly, d.Bout.EventDate); err == nil {
-		w.set(s, 1, 7, day)
+		w.set(sheetIGRF, 1, 7, day)
 	}
 	for i, t := range []service.TeamInfo{d.Teams.Home, d.Teams.Away} {
 		col := 1 + 7*i
-		w.set(s, col, 11, t.Name)
-		w.set(s, col, 12, t.ColorHex)
-		roster := slices.Clone(t.Roster)
-		slices.SortFunc(roster, func(a, b service.RosterSkater) int { return strings.Compare(a.Number, b.Number) })
+		w.set(sheetIGRF, col, 11, t.Name)
+		w.set(sheetIGRF, col, 12, t.ColorHex)
+		roster := sortedRoster(t.Roster)
 		for j, sk := range roster[:min(len(roster), maxRosterRows)] {
-			w.set(s, col, 14+j, sk.Number)
-			w.set(s, col+1, 14+j, sk.Name)
+			w.set(sheetIGRF, col, 14+j, sk.Number)
+			w.set(sheetIGRF, col+1, 14+j, sk.Name)
 		}
 	}
 	// Section 4 starts at the Head NSO row (60); station officials follow in claim order with their WFTDA role names.
@@ -183,21 +200,27 @@ func fillIGRF(w *writer, d service.StatsbookData, names map[string][]string) {
 		if row > 79 {
 			break
 		}
-		w.set(s, 0, row, igrfRole[o.Role])
-		w.set(s, 2, row, o.Name)
+		w.set(sheetIGRF, 0, row, igrfRole[o.Role])
+		w.set(sheetIGRF, 2, row, o.Name)
 		row++
 	}
 	// Sheet headers that CRG fills from its officials roster: scorekeepers, lineup trackers, penalty and box trackers.
 	for _, row := range []int{1, 43} {
-		w.set("Score", 11, row, first(append(names[service.RoleSK1], names[service.RoleSK]...)))
-		w.set("Score", 30, row, first(append(names[service.RoleSK2], names[service.RoleSK]...)))
-		w.set("Lineups", 15, row, first(names[service.RolePLT1]))
-		w.set("Lineups", 41, row, first(names[service.RolePLT2]))
+		w.set(sheetScore, 11, row, first(slices.Concat(names[service.RoleSK1], names[service.RoleSK])))
+		w.set(sheetScore, 30, row, first(slices.Concat(names[service.RoleSK2], names[service.RoleSK])))
+		w.set(sheetLineups, 15, row, first(slices.Concat(names[service.RolePLT1], names[service.RolePLT])))
+		w.set(sheetLineups, 41, row, first(slices.Concat(names[service.RolePLT2], names[service.RolePLT])))
 	}
-	w.set("Penalties", 13, 1, first(append(names[service.RolePT1], names[service.RolePT]...)))
-	w.set("Penalties", 41, 1, first(append(names[service.RolePT2], names[service.RolePT]...)))
-	w.set("Penalty Box", 11, 1, first(names[service.RolePBT]))
-	w.set("Penalty Box", 28, 1, first(names[service.RolePBT]))
+	w.set(sheetPenalties, 13, 1, first(slices.Concat(names[service.RolePT1], names[service.RolePT])))
+	w.set(sheetPenalties, 41, 1, first(slices.Concat(names[service.RolePT2], names[service.RolePT])))
+	w.set(sheetPenaltyBox, 11, 1, first(names[service.RolePBT]))
+	w.set(sheetPenaltyBox, 28, 1, first(names[service.RolePBT]))
+}
+
+func sortedRoster(src []service.RosterSkater) []service.RosterSkater {
+	roster := slices.Clone(src)
+	slices.SortFunc(roster, func(a, b service.RosterSkater) int { return strings.Compare(a.Number, b.Number) })
+	return roster
 }
 
 func fillJams(w *writer, g *engine.Game, numbers [2]map[string]string) error {
@@ -225,7 +248,15 @@ func fillJams(w *writer, g *engine.Game, numbers [2]map[string]string) error {
 		for i, side := range []engine.TeamSide{engine.Home, engine.Away} {
 			jammer, pivot, blockers, _ := g.JamLineup(id, side)
 			num := func(id string) string { return numbers[i][id] }
-			fillScoreTeamJam(w, 19*i, row, id.Number, scores[i], starPass, num(jammer), num(pivot))
+			fillScoreTeamJam(w, scoreJamContext{
+				base:     19 * i,
+				row:      row,
+				jam:      id.Number,
+				score:    scores[i],
+				jamHasSP: starPass,
+				jammer:   num(jammer),
+				pivot:    num(pivot),
+			})
 			fillLineupsTeamJam(w, 26*i, row, scores[i].StarPassTrip != 0, num(jammer), num(pivot), mapNums(blockers, num))
 		}
 	}
@@ -247,73 +278,142 @@ func mark(b bool) string {
 	return ""
 }
 
+type scoreJamContext struct {
+	base     int
+	row      int
+	jam      int
+	score    engine.TeamJamScore
+	jamHasSP bool
+	jammer   string
+	pivot    string
+}
+
 // fillScoreTeamJam mirrors CRG fillScoreTeamJam: trip k lands in column base+5+k, points scored after the star pass go
 // on the SP row, and trips past 10 collapse into one summed formula in the last trip column.
-func fillScoreTeamJam(w *writer, base, row, jam int, s engine.TeamJamScore, jamHasSP bool, jammer, pivot string) {
-	const sh = "Score"
-	sp := row + 1
-	w.set(sh, base, row, jam)
-	w.set(sh, base+1, row, jammer)
-	if jamHasSP {
+func fillScoreTeamJam(w *writer, ctx scoreJamContext) {
+	fillScoreHeader(w, ctx)
+	fillScoreTrips(w, ctx)
+}
+
+func fillScoreHeader(w *writer, ctx scoreJamContext) {
+	s := ctx.score
+	w.set(sheetScore, ctx.base, ctx.row, ctx.jam)
+	w.set(sheetScore, ctx.base+1, ctx.row, ctx.jammer)
+	if ctx.jamHasSP {
 		if s.StarPassTrip != 0 {
-			w.set(sh, base, sp, "SP")
-			w.set(sh, base+1, sp, pivot)
+			w.set(sheetScore, ctx.base, ctx.row+1, "SP")
+			w.set(sheetScore, ctx.base+1, ctx.row+1, ctx.pivot)
 		} else {
-			w.set(sh, base, sp, "SP*")
+			w.set(sheetScore, ctx.base, ctx.row+1, "SP*")
 		}
 	}
-	w.set(sh, base+2, row, mark(s.Lost))
-	w.set(sh, base+3, row, mark(s.Lead))
-	w.set(sh, base+4, row, mark(s.Calloff))
-	w.set(sh, base+5, row, mark(s.Injury))
+	w.set(sheetScore, ctx.base+2, ctx.row, mark(s.Lost))
+	w.set(sheetScore, ctx.base+3, ctx.row, mark(s.Lead))
+	w.set(sheetScore, ctx.base+4, ctx.row, mark(s.Calloff))
+	w.set(sheetScore, ctx.base+5, ctx.row, mark(s.Injury))
 	if len(s.Trips) <= 1 && !s.ImmediateScoring {
-		w.set(sh, base+6, row, "X")
+		w.set(sheetScore, ctx.base+6, ctx.row, "X")
+	}
+}
+
+func fillScoreTrips(w *writer, ctx scoreJamContext) {
+	s := ctx.score
+	startK := 2
+	if s.ImmediateScoring && len(s.Trips) >= 1 {
+		fillImmediateTrip2(w, ctx)
+		startK = 3
 	}
 	var overflow [2][]string
-	for k := 2; k <= len(s.Trips); k++ {
-		t := s.Trips[k-1]
-		before, after := t.BeforeStarPass, t.AfterStarPass
-		if s.StarPassTrip != 0 && k > s.StarPassTrip {
-			before, after = 0, t.BeforeStarPass+t.AfterStarPass
-		}
-		col := base + 5 + k
+	for k := startK; k <= len(s.Trips); k++ {
+		before, after := tripSplitPoints(s.Trips[k-1], k, s.StarPassTrip)
+		preSP := s.StarPassTrip == 0 || k <= s.StarPassTrip
+		postSP := ctx.jamHasSP && s.StarPassTrip != 0 && k >= s.StarPassTrip
 		if k >= 10 {
-			overflow[0] = append(overflow[0], strconv.Itoa(before))
-			overflow[1] = append(overflow[1], strconv.Itoa(after))
+			if preSP {
+				overflow[0] = append(overflow[0], strconv.Itoa(before))
+			}
+			if postSP {
+				overflow[1] = append(overflow[1], strconv.Itoa(after))
+			}
 			continue
 		}
-		if s.StarPassTrip == 0 || k < s.StarPassTrip || k == s.StarPassTrip {
-			w.set(sh, col, row, before)
+		col := ctx.base + 5 + k
+		if preSP {
+			w.set(sheetScore, col, ctx.row, before)
 		}
-		if s.StarPassTrip != 0 && k >= s.StarPassTrip {
-			w.set(sh, col, sp, after)
-		}
-	}
-	for i, parts := range overflow {
-		if len(parts) > 0 {
-			w.formula(sh, base+15, row+i, strings.Join(parts, "+"))
+		if postSP {
+			w.set(sheetScore, col, ctx.row+1, after)
 		}
 	}
+	if len(overflow[0]) > 0 {
+		w.formula(sheetScore, ctx.base+15, ctx.row, strings.Join(overflow[0], "+"))
+	}
+	if ctx.jamHasSP && s.StarPassTrip != 0 && len(overflow[1]) > 0 {
+		w.formula(sheetScore, ctx.base+15, ctx.row+1, strings.Join(overflow[1], "+"))
+	}
+}
+
+// Per the WFTDA StatsBook Manual, Overtime/immediate-scoring Initial Trip points share the Trip 2 column (base+7)
+// because column base+6 is NI and non-blank NI zeroes Jam Total in the sheet formula.
+func fillImmediateTrip2(w *writer, ctx scoreJamContext) {
+	s := ctx.score
+	col := ctx.base + 7
+	b1, a1 := tripSplitPoints(s.Trips[0], 1, s.StarPassTrip)
+	if len(s.Trips) == 1 {
+		w.set(sheetScore, col, ctx.row, b1)
+		if ctx.jamHasSP && s.StarPassTrip == 1 {
+			w.set(sheetScore, col, ctx.row+1, a1)
+		}
+		return
+	}
+	b2, a2 := tripSplitPoints(s.Trips[1], 2, s.StarPassTrip)
+	if s.StarPassTrip == 1 {
+		w.set(sheetScore, col, ctx.row, b1)
+	} else {
+		writeCombinedTripPoints(w, col, ctx.row, b1, b2)
+	}
+	if !ctx.jamHasSP || s.StarPassTrip == 0 || s.StarPassTrip > 2 {
+		return
+	}
+	if s.StarPassTrip == 2 {
+		w.set(sheetScore, col, ctx.row+1, a2)
+		return
+	}
+	writeCombinedTripPoints(w, col, ctx.row+1, a1, a2)
+}
+
+func writeCombinedTripPoints(w *writer, col, row, firstPts, secondPts int) {
+	if firstPts > 0 {
+		w.formula(sheetScore, col, row, fmt.Sprintf("%d+%d", firstPts, secondPts))
+		return
+	}
+	w.set(sheetScore, col, row, secondPts)
+}
+
+func tripSplitPoints(t engine.TripScore, k, starPassTrip int) (before, after int) {
+	if starPassTrip != 0 && k > starPassTrip {
+		return 0, t.BeforeStarPass + t.AfterStarPass
+	}
+	return t.BeforeStarPass, t.AfterStarPass
 }
 
 // fillLineupsTeamJam mirrors CRG fillLineupsTeamJam without box-trip symbols (JamLine tracks box trips on the Penalty
 // Box sheet's source data, not per fielding). The jammer number itself comes from the Score sheet's formula.
 func fillLineupsTeamJam(w *writer, c, row int, starPassed bool, jammer, pivot string, blockers []string) {
-	const sh = "Lineups"
 	noPivot := pivot == ""
 	if noPivot && len(blockers) == 4 {
 		pivot, blockers = blockers[0], blockers[1:]
 	}
-	w.set(sh, c+1, row, mark(noPivot))
-	w.set(sh, c+6, row, pivot)
+	w.set(sheetLineups, c+1, row, mark(noPivot))
+	w.set(sheetLineups, c+6, row, pivot)
 	for i, b := range blockers[:min(len(blockers), 3)] {
-		w.set(sh, c+10+4*i, row, b)
+		w.set(sheetLineups, c+10+4*i, row, b)
 	}
 	if starPassed {
-		w.set(sh, c+1, row+1, "X")
-		w.set(sh, c+6, row+1, jammer)
+		w.set(sheetLineups, c+1, row+1, "X")
+		w.set(sheetLineups, c+6, row+1, jammer)
 		for i, b := range blockers[:min(len(blockers), 3)] {
-			w.set(sh, c+10+4*i, row+1, b)
+			w.set(sheetLineups, c+10+4*i, row+1, b)
 		}
 	}
 }
@@ -321,41 +421,43 @@ func fillLineupsTeamJam(w *writer, c, row int, starPassed bool, jammer, pivot st
 // fillPenalties mirrors CRG fillPenalties: one row pair per rostered skater in number order, the nth penalty in column n
 // (period 2 shifted 28 columns, away 15), and a seventh-penalty foul-out repeated as FO in the FO/EXP column.
 func fillPenalties(w *writer, d service.StatsbookData) {
-	const sh = "Penalties"
-	for i, side := range []engine.TeamSide{engine.Home, engine.Away} {
-		team := d.Teams.Home
-		if side == engine.Away {
-			team = d.Teams.Away
+	fillTeamPenalties(w, 0, d.Teams.Home, d.Game.SkaterPenalties(engine.Home))
+	fillTeamPenalties(w, 1, d.Teams.Away, d.Game.SkaterPenalties(engine.Away))
+}
+
+func fillTeamPenalties(w *writer, teamIdx int, team service.TeamInfo, penalties []engine.PenaltyRecord) {
+	rowOf := rosterPenaltyRowMap(team.Roster)
+	count := map[string]int{}
+	var foul []engine.PenaltyRecord
+	for _, p := range penalties {
+		row, ok := rowOf[p.SkaterID]
+		if !ok || p.Jam.Period < 1 || p.Jam.Period > 2 {
+			continue
 		}
-		roster := slices.Clone(team.Roster)
-		slices.SortFunc(roster, func(a, b service.RosterSkater) int { return strings.Compare(a.Number, b.Number) })
-		rowOf := map[string]int{}
-		for j, sk := range roster[:min(len(roster), maxRosterRows)] {
-			rowOf[sk.ID] = 4 + 2*j
+		count[p.SkaterID]++
+		n := count[p.SkaterID]
+		if n == 7 {
+			foul = append(foul, p)
 		}
-		count := map[string]int{}
-		var foul []engine.PenaltyRecord
-		for _, p := range d.Game.SkaterPenalties(side) {
-			row, ok := rowOf[p.SkaterID]
-			if !ok || p.Jam.Period < 1 || p.Jam.Period > 2 {
-				continue
-			}
-			count[p.SkaterID]++
-			n := count[p.SkaterID]
-			if n == 7 {
-				foul = append(foul, p)
-			}
-			if n > maxPenaltyNumber {
-				continue
-			}
-			col := n + 15*i + 28*(p.Jam.Period-1)
-			w.set(sh, col, row, p.Code)
-			w.set(sh, col, row+1, p.Jam.Number)
+		if n > maxPenaltyNumber {
+			continue
 		}
-		for _, p := range foul {
-			col := 10 + 15*i + 28*(p.Jam.Period-1)
-			w.set(sh, col, rowOf[p.SkaterID], "FO")
-			w.set(sh, col, rowOf[p.SkaterID]+1, p.Jam.Number)
-		}
+		col := n + 15*teamIdx + 28*(p.Jam.Period-1)
+		w.set(sheetPenalties, col, row, p.Code)
+		w.set(sheetPenalties, col, row+1, p.Jam.Number)
 	}
+	for _, p := range foul {
+		col := 10 + 15*teamIdx + 28*(p.Jam.Period-1)
+		w.set(sheetPenalties, col, rowOf[p.SkaterID], "FO")
+		w.set(sheetPenalties, col, rowOf[p.SkaterID]+1, p.Jam.Number)
+	}
+}
+
+func rosterPenaltyRowMap(src []service.RosterSkater) map[string]int {
+	roster := sortedRoster(src)
+	rowOf := make(map[string]int, min(len(roster), maxRosterRows))
+	for j, sk := range roster[:min(len(roster), maxRosterRows)] {
+		rowOf[sk.ID] = 4 + 2*j
+	}
+	return rowOf
 }

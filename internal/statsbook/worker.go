@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"jamline/internal/service"
@@ -11,6 +12,8 @@ import (
 )
 
 const xlsxType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+var errPermanentExport = errors.New("permanent statsbook export failure")
 
 type ObjectWriter interface {
 	PutObject(ctx context.Context, bucket, key, contentType string, body []byte) error
@@ -40,7 +43,7 @@ func (w *Worker) Export(ctx context.Context, boutID string) error {
 	xlsx, err := Export(w.Template, data)
 	if err != nil {
 		_ = w.Service.MarkStatsbook(ctx, boutID, store.ExportFailed, "")
-		return err
+		return fmt.Errorf("%w: %w", errPermanentExport, err)
 	}
 	key := "statsbooks/" + boutID + "/" + Filename(data)
 	if err := w.Objects.PutObject(ctx, w.Bucket, key, xlsxType, xlsx); err != nil {
@@ -83,7 +86,7 @@ func (w *Worker) HandleSQS(ctx context.Context, raw json.RawMessage) (any, error
 		err := w.Export(ctx, msg.BoutID)
 		switch {
 		case err == nil:
-		case errors.Is(err, ErrNoTemplate), errors.Is(err, service.ErrBoutNotFound), errors.Is(err, service.ErrBoutNotFinal):
+		case errors.Is(err, ErrNoTemplate), errors.Is(err, errPermanentExport), errors.Is(err, service.ErrBoutNotFound), errors.Is(err, service.ErrBoutNotFinal):
 			slog.ErrorContext(ctx, "statsbook export cannot succeed", "bout_id", msg.BoutID, "error", err)
 		default:
 			slog.WarnContext(ctx, "statsbook export will retry", "bout_id", msg.BoutID, "error", err)

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -142,72 +143,74 @@ func (g *Game) MarshalSnapshot() ([]byte, error) {
 		PeriodEndDeclined:         g.periodEndDeclined,
 		PeriodStatus:              g.periodStatus,
 		LineupElapsedMs:           g.lineupElapsedMs,
+		JamScores:                 g.encodeJamScores(),
 		TeamPoints:                g.teamPoints,
 		PreviousJamID:             g.previousJamID,
 		BoxTrips:                  encodeBoxTrips(g.boxTrips),
 		Rosters:                   encodeRosters(g.rosters),
 		Unrostered:                encodeUnrostered(g.unrostered),
+		Lineups:                   g.encodeLineups(),
 		Penalties:                 [2][]PenaltyRecord{slices.Clone(g.penalties[0]), slices.Clone(g.penalties[1])},
 		NextPenaltyID:             g.nextPenaltyID,
-		Undo: clockUndoSnapshot{
-			Head: g.undo.head,
-			Size: g.undo.size,
-		},
+		Undo:                      g.encodeUndoRing(),
 	}
+	return json.Marshal(snap)
+}
 
-	if len(g.jamOrder) > 0 {
-		snap.JamScores = make([]jamScoreSnapshot, 0, len(g.jamOrder))
-		for _, id := range g.jamOrder {
-			js, ok := g.jamScores[id]
-			if !ok {
-				continue
-			}
-			var teams [2]TeamJamScore
-			for i := range js.teams {
-				teams[i] = js.teams[i]
-				teams[i].Trips = slices.Clone(js.teams[i].Trips)
-			}
-			snap.JamScores = append(snap.JamScores, jamScoreSnapshot{
-				ID:       id,
-				Teams:    teams,
-				Overtime: js.overtime,
-			})
-		}
+func (g *Game) encodeJamScores() []jamScoreSnapshot {
+	if len(g.jamOrder) == 0 {
+		return nil
 	}
-
-	if len(g.lineups) > 0 {
-		snap.Lineups = make([]lineupSnapshot, 0, len(g.lineups))
-		for id, pair := range g.lineups {
-			var cloned [2]jamLineup
-			for i := range pair {
-				cloned[i] = jamLineup{
-					JammerID:   pair[i].JammerID,
-					PivotID:    pair[i].PivotID,
-					BlockerIDs: slices.Clone(pair[i].BlockerIDs),
-				}
-			}
-			snap.Lineups = append(snap.Lineups, lineupSnapshot{Jam: id, Teams: cloned})
+	out := make([]jamScoreSnapshot, 0, len(g.jamOrder))
+	for _, id := range g.jamOrder {
+		js, ok := g.jamScores[id]
+		if !ok {
+			continue
 		}
-		slices.SortFunc(snap.Lineups, func(a, b lineupSnapshot) int {
-			if a.Jam.Period != b.Jam.Period {
-				if a.Jam.Period < b.Jam.Period {
-					return -1
-				}
-				return 1
-			}
-			if a.Jam.Number < b.Jam.Number {
-				return -1
-			}
-			if a.Jam.Number > b.Jam.Number {
-				return 1
-			}
-			return 0
+		var teams [2]TeamJamScore
+		for i := range js.teams {
+			teams[i] = js.teams[i]
+			teams[i].Trips = slices.Clone(js.teams[i].Trips)
+		}
+		out = append(out, jamScoreSnapshot{
+			ID:       id,
+			Teams:    teams,
+			Overtime: js.overtime,
 		})
 	}
+	return out
+}
 
+func (g *Game) encodeLineups() []lineupSnapshot {
+	if len(g.lineups) == 0 {
+		return nil
+	}
+	out := make([]lineupSnapshot, 0, len(g.lineups))
+	for id, pair := range g.lineups {
+		var cloned [2]jamLineup
+		for i := range pair {
+			cloned[i] = jamLineup{
+				JammerID:   pair[i].JammerID,
+				PivotID:    pair[i].PivotID,
+				BlockerIDs: slices.Clone(pair[i].BlockerIDs),
+			}
+		}
+		out = append(out, lineupSnapshot{Jam: id, Teams: cloned})
+	}
+	slices.SortFunc(out, func(a, b lineupSnapshot) int {
+		if c := cmp.Compare(a.Jam.Period, b.Jam.Period); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Jam.Number, b.Jam.Number)
+	})
+	return out
+}
+
+func (g *Game) encodeUndoRing() clockUndoSnapshot {
+	out := clockUndoSnapshot{Head: g.undo.head, Size: g.undo.size}
 	for i := range g.undo.ring {
 		entry := g.undo.ring[i]
-		snap.Undo.Ring[i] = undoEntrySnapshot{
+		out.Ring[i] = undoEntrySnapshot{
 			Transition:                entry.transition,
 			State:                     entry.state,
 			LastJamEndedAtMs:          entry.lastJamEndedAtMs,
@@ -224,8 +227,7 @@ func (g *Game) MarshalSnapshot() ([]byte, error) {
 			Unrostered:                encodeUnrostered(entry.unrostered),
 		}
 	}
-
-	return json.Marshal(snap)
+	return out
 }
 
 func UnmarshalSnapshot(rules Ruleset, data []byte) (*Game, error) {
@@ -237,13 +239,7 @@ func UnmarshalSnapshot(rules Ruleset, data []byte) (*Game, error) {
 	if err := json.Unmarshal(data, &snap); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidSnapshot, err)
 	}
-	if snap.Version != snapshotVersion {
-		return nil, ErrInvalidSnapshot
-	}
-	if snap.Undo.Head < 0 || snap.Undo.Head >= clockUndoDepth || snap.Undo.Size < 0 || snap.Undo.Size > clockUndoDepth {
-		return nil, ErrInvalidSnapshot
-	}
-	if snap.PeriodStatus > periodEndedByOfficials {
+	if !validSnapshotHeader(snap) {
 		return nil, ErrInvalidSnapshot
 	}
 
@@ -264,9 +260,28 @@ func UnmarshalSnapshot(rules Ruleset, data []byte) (*Game, error) {
 	g.penalties = [2][]PenaltyRecord{slices.Clone(snap.Penalties[0]), slices.Clone(snap.Penalties[1])}
 	g.nextPenaltyID = snap.NextPenaltyID
 
-	g.jamScores = make(map[JamID]*jamScore, len(snap.JamScores))
-	g.jamOrder = make([]JamID, 0, len(snap.JamScores))
-	for _, js := range snap.JamScores {
+	g.decodeJamScores(snap.JamScores)
+	g.decodeLineups(snap.Lineups)
+	if err := g.decodeUndoRing(snap.Undo); err != nil {
+		return nil, err
+	}
+	return g, nil
+}
+
+func validSnapshotHeader(snap gameSnapshot) bool {
+	if snap.Version != snapshotVersion {
+		return false
+	}
+	if snap.Undo.Head < 0 || snap.Undo.Head >= clockUndoDepth || snap.Undo.Size < 0 || snap.Undo.Size > clockUndoDepth {
+		return false
+	}
+	return snap.PeriodStatus <= periodEndedByOfficials
+}
+
+func (g *Game) decodeJamScores(src []jamScoreSnapshot) {
+	g.jamScores = make(map[JamID]*jamScore, len(src))
+	g.jamOrder = make([]JamID, 0, len(src))
+	for _, js := range src {
 		var teams [2]TeamJamScore
 		for i := range js.Teams {
 			teams[i] = js.Teams[i]
@@ -278,28 +293,33 @@ func UnmarshalSnapshot(rules Ruleset, data []byte) (*Game, error) {
 		}
 		g.jamOrder = append(g.jamOrder, js.ID)
 	}
+}
 
-	if len(snap.Lineups) > 0 {
-		g.lineups = make(map[JamID][2]jamLineup, len(snap.Lineups))
-		for _, l := range snap.Lineups {
-			var pair [2]jamLineup
-			for i := range l.Teams {
-				pair[i] = jamLineup{
-					JammerID:   l.Teams[i].JammerID,
-					PivotID:    l.Teams[i].PivotID,
-					BlockerIDs: slices.Clone(l.Teams[i].BlockerIDs),
-				}
-			}
-			g.lineups[l.Jam] = pair
-		}
+func (g *Game) decodeLineups(src []lineupSnapshot) {
+	if len(src) == 0 {
+		return
 	}
+	g.lineups = make(map[JamID][2]jamLineup, len(src))
+	for _, l := range src {
+		var pair [2]jamLineup
+		for i := range l.Teams {
+			pair[i] = jamLineup{
+				JammerID:   l.Teams[i].JammerID,
+				PivotID:    l.Teams[i].PivotID,
+				BlockerIDs: slices.Clone(l.Teams[i].BlockerIDs),
+			}
+		}
+		g.lineups[l.Jam] = pair
+	}
+}
 
-	g.undo.head = snap.Undo.Head
-	g.undo.size = snap.Undo.Size
+func (g *Game) decodeUndoRing(src clockUndoSnapshot) error {
+	g.undo.head = src.Head
+	g.undo.size = src.Size
 	for i := range g.undo.ring {
-		entry := snap.Undo.Ring[i]
+		entry := src.Ring[i]
 		if entry.JamCount < 0 || entry.JamCount > len(g.jamOrder) {
-			return nil, ErrInvalidSnapshot
+			return ErrInvalidSnapshot
 		}
 		g.undo.ring[i] = undoSnapshot{
 			transition:                entry.Transition,
@@ -318,7 +338,7 @@ func UnmarshalSnapshot(rules Ruleset, data []byte) (*Game, error) {
 			unrostered:                decodeUnrostered(entry.Unrostered),
 		}
 	}
-	return g, nil
+	return nil
 }
 
 func encodeBoxTrips(src []BoxTrip) []boxTripSnapshot {

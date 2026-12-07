@@ -80,15 +80,35 @@ func (g *Game) SetTeamRoster(team TeamSide, skaters []Skater) error {
 	if g.rules.MaxRosterSize > 0 && len(skaters) > g.rules.MaxRosterSize {
 		return ErrRosterLimitExceeded
 	}
-	seenIDs := make(map[string]bool, len(skaters))
-	seenNumbers := make(map[string]bool, len(skaters))
-	captains, alternates := 0, 0
+	if err := validateRosterEntries(skaters); err != nil {
+		return err
+	}
 	existing := make(map[string]Skater, len(g.rosters[team-Home]))
 	for _, s := range g.rosters[team-Home] {
 		existing[s.ID] = s
 	}
 	cleaned := make([]Skater, len(skaters))
 	for i, s := range skaters {
+		if prev, ok := existing[s.ID]; ok {
+			mergeStatusFlags(&s, prev.FouledOut, prev.Expelled, prev.SafetyRemoved, prev.InjurySitOut, prev.PeriodInjuries, prev.RemovedPeriod, prev.injuryRecordedJam)
+		}
+		if prevU, ok := g.unrostered[team-Home][s.ID]; ok {
+			mergeStatusFlags(&s, prevU.FouledOut, prevU.Expelled, prevU.SafetyRemoved, prevU.InjurySitOut, prevU.PeriodInjuries, prevU.RemovedPeriod, prevU.injuryRecordedJam)
+		}
+		cleaned[i] = s
+	}
+	for _, s := range cleaned {
+		delete(g.unrostered[team-Home], s.ID)
+	}
+	g.rosters[team-Home] = cleaned
+	return nil
+}
+
+func validateRosterEntries(skaters []Skater) error {
+	seenIDs := make(map[string]bool, len(skaters))
+	seenNumbers := make(map[string]bool, len(skaters))
+	captains, alternates := 0, 0
+	for _, s := range skaters {
 		if s.ID == "" || s.Number == "" || seenIDs[s.ID] || seenNumbers[s.Number] {
 			return ErrInvalidRoster
 		}
@@ -106,47 +126,26 @@ func (g *Game) SetTeamRoster(team TeamSide, skaters []Skater) error {
 		if captains > 1 || alternates > 1 {
 			return ErrInvalidRoster
 		}
-		if prev, ok := existing[s.ID]; ok {
-			s.FouledOut = s.FouledOut || prev.FouledOut
-			s.Expelled = s.Expelled || prev.Expelled
-			s.SafetyRemoved = s.SafetyRemoved || prev.SafetyRemoved
-			if s.InjurySitOut == 0 {
-				s.InjurySitOut = prev.InjurySitOut
-			}
-			if s.injuryRecordedJam == (JamID{}) {
-				s.injuryRecordedJam = prev.injuryRecordedJam
-			}
-			if s.PeriodInjuries == 0 {
-				s.PeriodInjuries = prev.PeriodInjuries
-			}
-			if s.RemovedPeriod == 0 {
-				s.RemovedPeriod = prev.RemovedPeriod
-			}
-		}
-		if prevU, ok := g.unrostered[team-Home][s.ID]; ok {
-			s.FouledOut = s.FouledOut || prevU.FouledOut
-			s.Expelled = s.Expelled || prevU.Expelled
-			s.SafetyRemoved = s.SafetyRemoved || prevU.SafetyRemoved
-			if s.InjurySitOut == 0 {
-				s.InjurySitOut = prevU.InjurySitOut
-			}
-			if s.injuryRecordedJam == (JamID{}) {
-				s.injuryRecordedJam = prevU.injuryRecordedJam
-			}
-			if s.PeriodInjuries == 0 {
-				s.PeriodInjuries = prevU.PeriodInjuries
-			}
-			if s.RemovedPeriod == 0 {
-				s.RemovedPeriod = prevU.RemovedPeriod
-			}
-		}
-		cleaned[i] = s
 	}
-	for _, s := range cleaned {
-		delete(g.unrostered[team-Home], s.ID)
-	}
-	g.rosters[team-Home] = cleaned
 	return nil
+}
+
+func mergeStatusFlags(s *Skater, fouledOut, expelled, safetyRemoved bool, sitOut, periodInjuries, removedPeriod int, injuryJam JamID) {
+	s.FouledOut = s.FouledOut || fouledOut
+	s.Expelled = s.Expelled || expelled
+	s.SafetyRemoved = s.SafetyRemoved || safetyRemoved
+	if s.InjurySitOut == 0 {
+		s.InjurySitOut = sitOut
+	}
+	if s.injuryRecordedJam == (JamID{}) {
+		s.injuryRecordedJam = injuryJam
+	}
+	if s.PeriodInjuries == 0 {
+		s.PeriodInjuries = periodInjuries
+	}
+	if s.RemovedPeriod == 0 {
+		s.RemovedPeriod = removedPeriod
+	}
 }
 
 func (g *Game) TeamRoster(team TeamSide) []Skater {
@@ -175,6 +174,41 @@ func (g *Game) ForfeitWarning(team TeamSide) bool {
 }
 
 func (g *Game) SetJamLineup(jam JamID, team TeamSide, jammerID, pivotID string, blockerIDs []string) error {
+	if err := g.validateLineupTarget(jam, team, jammerID, pivotID, blockerIDs); err != nil {
+		return err
+	}
+	ids, err := collectUniqueLineupIDs(jammerID, pivotID, blockerIDs)
+	if err != nil {
+		return err
+	}
+	if err := g.validateLineupEligibility(jam, team, ids); err != nil {
+		return err
+	}
+	// WFTDA 2.2: at least one fielded blocker must not be serving a penalty.
+	if !g.hasUnpenalizedBlocker(team, pivotID, blockerIDs) {
+		return ErrNoUnpenalizedBlocker
+	}
+	// WFTDA 2.2.1 & C5.4.A: a jammer still serving an open box trip remains jammer for the next jam unless substituted or removed,
+	// and a skater with an open box trip cannot switch between Jammer and Blocker/Pivot roles across jams.
+	if jam == g.nextJamID() {
+		if err := g.validateNextJamBoxRoleContinuity(team, jammerID, pivotID, blockerIDs); err != nil {
+			return err
+		}
+	}
+	if g.lineups == nil {
+		g.lineups = make(map[JamID][2]jamLineup)
+	}
+	pair := g.lineups[jam]
+	pair[team-Home] = jamLineup{
+		JammerID:   jammerID,
+		PivotID:    pivotID,
+		BlockerIDs: slices.Clone(blockerIDs),
+	}
+	g.lineups[jam] = pair
+	return nil
+}
+
+func (g *Game) validateLineupTarget(jam JamID, team TeamSide, jammerID, pivotID string, blockerIDs []string) error {
 	if team != Home && team != Away {
 		return ErrUnknownTeam
 	}
@@ -194,84 +228,81 @@ func (g *Game) SetJamLineup(jam JamID, team TeamSide, jammerID, pivotID string, 
 	if totalBlockers < 1 || totalBlockers > 4 {
 		return ErrInvalidLineup
 	}
+	return nil
+}
+
+func collectUniqueLineupIDs(jammerID, pivotID string, blockerIDs []string) ([]string, error) {
 	seen := map[string]bool{jammerID: true}
+	ids := make([]string, 0, 1+1+len(blockerIDs))
+	ids = append(ids, jammerID)
 	if pivotID != "" {
 		if seen[pivotID] {
-			return ErrInvalidLineup
+			return nil, ErrInvalidLineup
 		}
 		seen[pivotID] = true
+		ids = append(ids, pivotID)
 	}
 	for _, id := range blockerIDs {
 		if id == "" || seen[id] {
-			return ErrInvalidLineup
+			return nil, ErrInvalidLineup
 		}
 		seen[id] = true
+		ids = append(ids, id)
 	}
+	return ids, nil
+}
 
-	roster := g.rosters[team-Home]
-	for id := range seen {
-		if len(roster) > 0 {
-			skater, ok := g.findSkater(team, id)
-			if !ok {
-				return ErrUnknownSkater
-			}
-			if !skater.Eligible(jam.Period) {
+func (g *Game) validateLineupEligibility(jam JamID, team TeamSide, ids []string) error {
+	hasRoster := len(g.rosters[team-Home]) > 0
+	for _, id := range ids {
+		if !hasRoster {
+			if g.isIneligibleInJam(team, id, jam.Period) {
 				return ErrInvalidLineup
 			}
-		} else if g.isIneligibleInJam(team, id, jam.Period) {
+			continue
+		}
+		skater, ok := g.findSkater(team, id)
+		if !ok {
+			return ErrUnknownSkater
+		}
+		if !skater.Eligible(jam.Period) {
 			return ErrInvalidLineup
 		}
 	}
+	return nil
+}
 
-	// WFTDA 2.2: at least one fielded blocker must not be serving a penalty.
-	unpenalizedBlocker := false
+func (g *Game) hasUnpenalizedBlocker(team TeamSide, pivotID string, blockerIDs []string) bool {
 	if pivotID != "" && !g.skaterHasOpenTrip(team, pivotID, 0) {
-		unpenalizedBlocker = true
+		return true
 	}
 	for _, id := range blockerIDs {
 		if !g.skaterHasOpenTrip(team, id, 0) {
-			unpenalizedBlocker = true
-			break
+			return true
 		}
 	}
-	if !unpenalizedBlocker {
-		return ErrNoUnpenalizedBlocker
-	}
+	return false
+}
 
-	// WFTDA 2.2.1 & C5.4.A: a jammer still serving an open box trip remains jammer for the next jam unless substituted or removed,
-	// and a skater with an open box trip cannot switch between Jammer and Blocker/Pivot roles across jams.
-	if jam == g.nextJamID() {
-		for _, trip := range g.boxTrips {
-			if trip.Ended || trip.Team != team {
-				continue
-			}
-			activeID := activeBoxSkater(trip)
-			if activeID == "" {
-				continue
-			}
-			if trip.Role == RoleJammer {
-				if !trip.RemovedFromPlay && activeID != jammerID {
-					return ErrInvalidLineup
-				}
-				if activeID == pivotID || slices.Contains(blockerIDs, activeID) {
-					return ErrInvalidLineup
-				}
-			} else if activeID == jammerID {
+func (g *Game) validateNextJamBoxRoleContinuity(team TeamSide, jammerID, pivotID string, blockerIDs []string) error {
+	for _, trip := range g.boxTrips {
+		if trip.Ended || trip.Team != team {
+			continue
+		}
+		activeID := activeBoxSkater(trip)
+		if activeID == "" {
+			continue
+		}
+		if trip.Role != RoleJammer {
+			if activeID == jammerID {
 				return ErrInvalidLineup
 			}
+			continue
+		}
+		if (!trip.RemovedFromPlay && activeID != jammerID) || activeID == pivotID || slices.Contains(blockerIDs, activeID) {
+			return ErrInvalidLineup
 		}
 	}
-
-	if g.lineups == nil {
-		g.lineups = make(map[JamID][2]jamLineup)
-	}
-	pair := g.lineups[jam]
-	pair[team-Home] = jamLineup{
-		JammerID:   jammerID,
-		PivotID:    pivotID,
-		BlockerIDs: slices.Clone(blockerIDs),
-	}
-	g.lineups[jam] = pair
 	return nil
 }
 
@@ -612,81 +643,38 @@ func (g *Game) hasActiveOpposingJammer(jam JamID, team TeamSide) bool {
 	return !g.isIneligibleInJam(other, activeJammer, jam.Period)
 }
 
-func (g *Game) isSoleActiveBlocker(jam JamID, team TeamSide, skaterID string, jamActive bool) bool {
-	if !jamActive || skaterID == "" || g.lineups == nil {
-		return false
-	}
-	pair, ok := g.lineups[jam]
-	if !ok {
-		return false
-	}
-	lineup := pair[team-Home]
-	starPassed := false
-	if js := g.jamScores[jam]; js != nil && js.teams[team-Home].StarPassTrip != 0 {
-		starPassed = true
-	}
-	var blockers []string
-	if starPassed {
-		if lineup.JammerID != "" {
-			blockers = append(blockers, lineup.JammerID)
-		}
-	} else if lineup.PivotID != "" {
-		blockers = append(blockers, lineup.PivotID)
-	}
-	blockers = append(blockers, lineup.BlockerIDs...)
-	if !slices.Contains(blockers, skaterID) {
-		return false
-	}
-	for _, b := range blockers {
-		if b == skaterID {
-			continue
-		}
-		if !g.skaterHasOpenTrip(team, b, 0) && !g.isIneligibleInJam(team, b, jam.Period) {
-			return false
-		}
-	}
-	return true
-}
-
 func (g *Game) restoreInjurySnapshots(rosters [2][]Skater, unrostered [2]map[string]unrosteredStatus) {
 	for t := range g.rosters {
 		prevRoster := make(map[string]Skater, len(rosters[t]))
 		for _, s := range rosters[t] {
 			prevRoster[s.ID] = s
 		}
-		for j := range g.rosters[t] {
-			s := &g.rosters[t][j]
-			if prev, ok := prevRoster[s.ID]; ok {
-				s.InjurySitOut = prev.InjurySitOut
-				s.PeriodInjuries = prev.PeriodInjuries
-				s.RemovedPeriod = prev.RemovedPeriod
-				s.injuryRecordedJam = prev.injuryRecordedJam
-			} else if prevU, ok := unrostered[t][s.ID]; ok {
-				s.InjurySitOut = prevU.InjurySitOut
-				s.PeriodInjuries = prevU.PeriodInjuries
-				s.RemovedPeriod = prevU.RemovedPeriod
-				s.injuryRecordedJam = prevU.injuryRecordedJam
-			} else {
-				s.InjurySitOut = 0
-				s.PeriodInjuries = 0
-				s.RemovedPeriod = 0
-				s.injuryRecordedJam = JamID{}
-			}
+		g.restoreTeamRosterInjuries(t, prevRoster, unrostered[t])
+		g.restoreTeamUnrosteredInjuries(t, unrostered[t])
+	}
+}
+
+func (g *Game) restoreTeamRosterInjuries(team int, prevRoster map[string]Skater, prevUnrostered map[string]unrosteredStatus) {
+	for j := range g.rosters[team] {
+		s := &g.rosters[team][j]
+		if prev, ok := prevRoster[s.ID]; ok {
+			s.InjurySitOut, s.PeriodInjuries, s.RemovedPeriod, s.injuryRecordedJam = prev.InjurySitOut, prev.PeriodInjuries, prev.RemovedPeriod, prev.injuryRecordedJam
+		} else if prevU, ok := prevUnrostered[s.ID]; ok {
+			s.InjurySitOut, s.PeriodInjuries, s.RemovedPeriod, s.injuryRecordedJam = prevU.InjurySitOut, prevU.PeriodInjuries, prevU.RemovedPeriod, prevU.injuryRecordedJam
+		} else {
+			s.InjurySitOut, s.PeriodInjuries, s.RemovedPeriod, s.injuryRecordedJam = 0, 0, 0, JamID{}
 		}
-		for id, st := range g.unrostered[t] {
-			if prevU, ok := unrostered[t][id]; ok {
-				st.InjurySitOut = prevU.InjurySitOut
-				st.PeriodInjuries = prevU.PeriodInjuries
-				st.RemovedPeriod = prevU.RemovedPeriod
-				st.injuryRecordedJam = prevU.injuryRecordedJam
-			} else {
-				st.InjurySitOut = 0
-				st.PeriodInjuries = 0
-				st.RemovedPeriod = 0
-				st.injuryRecordedJam = JamID{}
-			}
-			g.unrostered[t][id] = st
+	}
+}
+
+func (g *Game) restoreTeamUnrosteredInjuries(team int, prevUnrostered map[string]unrosteredStatus) {
+	for id, st := range g.unrostered[team] {
+		if prevU, ok := prevUnrostered[id]; ok {
+			st.InjurySitOut, st.PeriodInjuries, st.RemovedPeriod, st.injuryRecordedJam = prevU.InjurySitOut, prevU.PeriodInjuries, prevU.RemovedPeriod, prevU.injuryRecordedJam
+		} else {
+			st.InjurySitOut, st.PeriodInjuries, st.RemovedPeriod, st.injuryRecordedJam = 0, 0, 0, JamID{}
 		}
+		g.unrostered[team][id] = st
 	}
 }
 

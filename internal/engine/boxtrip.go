@@ -73,17 +73,8 @@ func (b BoxTrip) expiryMs() (int64, bool) {
 }
 
 func (g *Game) StartBoxTrip(serverNowMs int64, team TeamSide, skaterID string, penalties int) (BoxTripID, error) {
-	if serverNowMs < g.lastCommandMs {
-		return 0, ErrStaleTransition
-	}
-	if team != Home && team != Away {
-		return 0, ErrUnknownTeam
-	}
-	if g.state.Phase == PhaseScheduled || g.state.Phase == PhaseRegulationEnded {
-		return 0, ErrInvalidTransition
-	}
-	if penalties < 1 || int64(penalties) > math.MaxInt64/g.rules.PenaltyDurationMs {
-		return 0, ErrInvalidPenaltyCount
+	if err := g.validateStartBoxTrip(serverNowMs, team, penalties); err != nil {
+		return 0, err
 	}
 	limitMs := g.boxTimeLimitMs(serverNowMs)
 	jamActive := g.jamActiveAt(serverNowMs)
@@ -93,26 +84,9 @@ func (g *Game) StartBoxTrip(serverNowMs int64, team TeamSide, skaterID string, p
 	}
 
 	role := g.boxRoleForSkater(team, skaterID)
-	var codes []string
-	var linkedIdx []int
-	hasCaptainServed := false
-	hasNonCaptainServed := false
-	if skaterID != "" {
-		for i := range g.penalties[team-Home] {
-			p := &g.penalties[team-Home][i]
-			if p.SkaterID == skaterID && p.BoxTripID == 0 && len(codes) < penalties {
-				codes = append(codes, p.Code)
-				linkedIdx = append(linkedIdx, i)
-				if p.CaptainServed {
-					hasCaptainServed = true
-				} else {
-					hasNonCaptainServed = true
-				}
-			}
-		}
-		if hasCaptainServed && (!jamActive || !hasNonCaptainServed) {
-			role = RoleBlocker
-		}
+	codes, linkedIdx, forceBlocker := g.linkPendingPenalties(team, skaterID, penalties, jamActive)
+	if forceBlocker {
+		role = RoleBlocker
 	}
 
 	trip := BoxTrip{
@@ -128,34 +102,7 @@ func (g *Game) StartBoxTrip(serverNowMs int64, team TeamSide, skaterID string, p
 		RemovedFromPlay:    g.isRemovedFromPlay(team, skaterID),
 	}
 
-	var soloJammerEnd bool
-	if role == RoleJammer {
-		other := TeamSide(otherTeamIndex(team)) + Home
-		oppTrip := g.openJammerBoxTrip(other)
-		if oppTrip != nil {
-			if jamActive {
-				g.applyJammerSwap(&trip, oppTrip, limitMs, g.currentJamID(), jamActive, true)
-			}
-		} else {
-			if jamActive {
-				trip.Served = trip.Served.StartAt(limitMs)
-				if !g.hasActiveOpposingJammer(g.currentJamID(), team) {
-					soloJammerEnd = true
-				}
-			}
-		}
-	} else {
-		if g.occupiedBlockerSeats(team, limitMs) >= 2 || (!trip.RemovedFromPlay && g.isSoleActiveBlocker(g.currentJamID(), team, skaterID, jamActive)) {
-			trip.InQueue = true
-			if trip.RemovedFromPlay && jamActive {
-				// WFTDA 2025 §4.5: mid-Jam removed In-Queue skater stands beside the Box rather than returning to track.
-				trip.StandingBesideBox = true
-			}
-		} else if jamActive {
-			trip.Served = trip.Served.StartAt(limitMs)
-		}
-	}
-
+	soloJammerEnd := g.placeNewBoxTrip(&trip, limitMs, jamActive)
 	g.boxTrips = append(g.boxTrips, trip)
 	for _, idx := range linkedIdx {
 		g.penalties[team-Home][idx].BoxTripID = trip.ID
@@ -165,6 +112,82 @@ func (g *Game) StartBoxTrip(serverNowMs int64, team TeamSide, skaterID string, p
 	}
 	g.lastCommandMs = serverNowMs
 	return trip.ID, nil
+}
+
+func (g *Game) validateStartBoxTrip(serverNowMs int64, team TeamSide, penalties int) error {
+	if serverNowMs < g.lastCommandMs {
+		return ErrStaleTransition
+	}
+	if team != Home && team != Away {
+		return ErrUnknownTeam
+	}
+	if g.state.Phase == PhaseScheduled || g.state.Phase == PhaseRegulationEnded {
+		return ErrInvalidTransition
+	}
+	if penalties < 1 || int64(penalties) > math.MaxInt64/g.rules.PenaltyDurationMs {
+		return ErrInvalidPenaltyCount
+	}
+	return nil
+}
+
+func (g *Game) linkPendingPenalties(team TeamSide, skaterID string, penalties int, jamActive bool) (codes []string, linkedIdx []int, forceBlocker bool) {
+	if skaterID == "" {
+		return nil, nil, false
+	}
+	hasCaptainServed := false
+	hasNonCaptainServed := false
+	for i := range g.penalties[team-Home] {
+		p := &g.penalties[team-Home][i]
+		if p.SkaterID != skaterID || p.BoxTripID != 0 || len(codes) >= penalties {
+			continue
+		}
+		codes = append(codes, p.Code)
+		linkedIdx = append(linkedIdx, i)
+		if p.CaptainServed {
+			hasCaptainServed = true
+		} else {
+			hasNonCaptainServed = true
+		}
+	}
+	return codes, linkedIdx, hasCaptainServed && (!jamActive || !hasNonCaptainServed)
+}
+
+func (g *Game) placeNewBoxTrip(trip *BoxTrip, limitMs int64, jamActive bool) bool {
+	if trip.Role == RoleJammer {
+		return g.placeJammerBoxTrip(trip, limitMs, jamActive)
+	}
+	g.placeBlockerBoxTrip(trip, limitMs, jamActive)
+	return false
+}
+
+func (g *Game) placeJammerBoxTrip(trip *BoxTrip, limitMs int64, jamActive bool) bool {
+	other := TeamSide(otherTeamIndex(trip.Team)) + Home
+	oppTrip := g.openJammerBoxTrip(other)
+	if oppTrip != nil {
+		if jamActive {
+			g.applyJammerSwap(trip, oppTrip, limitMs, g.currentJamID(), jamActive, true)
+		}
+		return false
+	}
+	if !jamActive {
+		return false
+	}
+	trip.Served = trip.Served.StartAt(limitMs)
+	return !g.hasActiveOpposingJammer(g.currentJamID(), trip.Team)
+}
+
+func (g *Game) placeBlockerBoxTrip(trip *BoxTrip, limitMs int64, jamActive bool) {
+	if g.occupiedBlockerSeats(trip.Team, limitMs) >= 2 || (!trip.RemovedFromPlay && g.isSoleActiveBlockerOnSlice(g.boxTrips, g.currentJamID(), trip.Team, trip.SkaterID, jamActive)) {
+		trip.InQueue = true
+		if trip.RemovedFromPlay && jamActive {
+			// WFTDA 2025 §4.5: mid-Jam removed In-Queue skater stands beside the Box rather than returning to track.
+			trip.StandingBesideBox = true
+		}
+		return
+	}
+	if jamActive {
+		trip.Served = trip.Served.StartAt(limitMs)
+	}
 }
 
 func (g *Game) AddBoxTripPenalty(serverNowMs int64, id BoxTripID) error {
@@ -194,53 +217,66 @@ func (g *Game) changeBoxTripPenalties(serverNowMs int64, id BoxTripID, delta int
 			trip.extraWaivedMs = maxExtra
 		}
 	}
-	newDuration := max(0, int64(newPenalties)*g.rules.PenaltyDurationMs-trip.waivedMs-trip.extraWaivedMs)
 	trip.Penalties = newPenalties
-	trip.DurationMs = newDuration
+	trip.DurationMs = max(0, int64(newPenalties)*g.rules.PenaltyDurationMs-trip.waivedMs-trip.extraWaivedMs)
 	if delta < 0 && len(trip.PenaltyCodes) > newPenalties {
-		trip.PenaltyCodes = trip.PenaltyCodes[:newPenalties]
-		kept := 0
-		for i := range g.penalties[trip.Team-Home] {
-			if g.penalties[trip.Team-Home][i].BoxTripID == trip.ID {
-				if kept >= newPenalties {
-					g.penalties[trip.Team-Home][i].BoxTripID = 0
-				}
-				kept++
-			}
-		}
+		g.trimExcessBoxTripPenalties(trip, newPenalties)
 	}
 	jamActive := g.jamActiveAt(serverNowMs)
 	if trip.Standing {
-		rem := trip.RemainingMs(limitMs)
-		if rem > standingCueWindowMs && trip.Role != RoleJammer && g.occupiedBlockerSeatsExcluding(g.boxTrips, trip.Team, limitMs, trip.ID) >= 2 {
-			// Seat was taken while standing in the final 10s, so pushing remaining time >10s queues the skater.
-			trip.Standing = false
-			trip.standingViolation = false
-			trip.InQueue = true
-			trip.TimingStopped = trip.manualStop
-			trip.Served = trip.Served.StopAt(limitMs)
-			trip.StandingBesideBox = trip.RemovedFromPlay && jamActive
-		} else {
-			trip.standingViolation = rem > standingCueWindowMs
-			trip.TimingStopped = trip.manualStop || trip.standingViolation
-			if trip.TimingStopped {
-				trip.Served = trip.Served.StopAt(limitMs)
-			} else if jamActive && !trip.InQueue {
-				trip.Served = trip.Served.StartAt(limitMs)
+		g.updateStandingAfterPenaltyChange(trip, limitMs, jamActive)
+	}
+	g.finishPenaltyCountChange(trip, limitMs, jamActive)
+	g.lastCommandMs = serverNowMs
+	return nil
+}
+
+func (g *Game) trimExcessBoxTripPenalties(trip *BoxTrip, newPenalties int) {
+	trip.PenaltyCodes = trip.PenaltyCodes[:newPenalties]
+	kept := 0
+	for i := range g.penalties[trip.Team-Home] {
+		if g.penalties[trip.Team-Home][i].BoxTripID == trip.ID {
+			if kept >= newPenalties {
+				g.penalties[trip.Team-Home][i].BoxTripID = 0
 			}
+			kept++
 		}
 	}
+}
+
+func (g *Game) updateStandingAfterPenaltyChange(trip *BoxTrip, limitMs int64, jamActive bool) {
+	rem := trip.RemainingMs(limitMs)
+	if rem > standingCueWindowMs && trip.Role != RoleJammer && g.occupiedBlockerSeatsExcluding(g.boxTrips, trip.Team, limitMs, trip.ID) >= 2 {
+		// Seat was taken while standing in the final 10s, so pushing remaining time >10s queues the skater.
+		trip.Standing = false
+		trip.standingViolation = false
+		trip.InQueue = true
+		trip.TimingStopped = trip.manualStop
+		trip.Served = trip.Served.StopAt(limitMs)
+		trip.StandingBesideBox = trip.RemovedFromPlay && jamActive
+		return
+	}
+	trip.standingViolation = rem > standingCueWindowMs
+	trip.TimingStopped = trip.manualStop || trip.standingViolation
+	if trip.TimingStopped {
+		trip.Served = trip.Served.StopAt(limitMs)
+	} else if jamActive && !trip.InQueue {
+		trip.Served = trip.Served.StartAt(limitMs)
+	}
+}
+
+func (g *Game) finishPenaltyCountChange(trip *BoxTrip, limitMs int64, jamActive bool) {
 	if trip.RemainingMs(limitMs) == 0 {
 		// Mirrors CRG BoxTripImpl ending a trip once its clock is at its end; the overserved time stays on the closed trip.
 		g.endBoxTrip(trip, limitMs, g.currentJamID(), !jamActive)
 		if trip.Role != RoleJammer {
 			g.promoteQueuedBlockers(trip.Team, limitMs, jamActive)
 		}
-	} else if trip.Standing && !trip.standingViolation && trip.Role != RoleJammer {
+		return
+	}
+	if trip.Standing && !trip.standingViolation && trip.Role != RoleJammer {
 		g.promoteQueuedBlockers(trip.Team, limitMs, jamActive)
 	}
-	g.lastCommandMs = serverNowMs
-	return nil
 }
 
 func (g *Game) SetBoxTripTimingStopped(serverNowMs int64, id BoxTripID, stopped bool) error {
@@ -302,6 +338,17 @@ func (g *Game) SubstituteBoxTrip(serverNowMs int64, id BoxTripID, subSkaterID st
 	if err != nil {
 		return err
 	}
+	if err := g.validateBoxSubstitute(trip, id, subSkaterID); err != nil {
+		return err
+	}
+	trip.SubstitutedBy = subSkaterID
+	trip.RemovedFromPlay = false
+	trip.StandingBesideBox = false
+	g.lastCommandMs = serverNowMs
+	return nil
+}
+
+func (g *Game) validateBoxSubstitute(trip *BoxTrip, id BoxTripID, subSkaterID string) error {
 	if g.state.Phase == PhaseScheduled || g.state.Phase == PhaseJam || g.state.Phase == PhaseRegulationEnded {
 		return ErrInvalidTransition
 	}
@@ -311,30 +358,32 @@ func (g *Game) SubstituteBoxTrip(serverNowMs int64, id BoxTripID, subSkaterID st
 	if g.skaterHasOpenTrip(trip.Team, subSkaterID, id) {
 		return ErrSkaterAlreadyInBox
 	}
-	subPeriod := g.nextJamID().Period
-	if len(g.rosters[trip.Team-Home]) > 0 {
-		s, ok := g.findSkater(trip.Team, subSkaterID)
-		if !ok {
-			return ErrUnknownSkater
-		}
-		if !s.Eligible(subPeriod) {
-			return ErrInvalidLineup
-		}
-	} else if g.isIneligibleInJam(trip.Team, subSkaterID, subPeriod) {
-		return ErrInvalidLineup
+	if err := g.validateSubstituteEligibility(trip.Team, subSkaterID, g.nextJamID().Period); err != nil {
+		return err
 	}
 	// WFTDA 4.4.3 / C4.4.3.A: substitute must fill the same Role when a next-jam lineup is already declared.
 	if role := g.skaterRoleForJam(g.nextJamID(), trip.Team, subSkaterID); role != "" {
-		isJammer := trip.Role == RoleJammer
-		subIsJammer := role == RoleJammer
-		if isJammer != subIsJammer {
+		if (trip.Role == RoleJammer) != (role == RoleJammer) {
 			return ErrInvalidLineup
 		}
 	}
-	trip.SubstitutedBy = subSkaterID
-	trip.RemovedFromPlay = false
-	trip.StandingBesideBox = false
-	g.lastCommandMs = serverNowMs
+	return nil
+}
+
+func (g *Game) validateSubstituteEligibility(team TeamSide, subSkaterID string, period int) error {
+	if len(g.rosters[team-Home]) == 0 {
+		if g.isIneligibleInJam(team, subSkaterID, period) {
+			return ErrInvalidLineup
+		}
+		return nil
+	}
+	s, ok := g.findSkater(team, subSkaterID)
+	if !ok {
+		return ErrUnknownSkater
+	}
+	if !s.Eligible(period) {
+		return ErrInvalidLineup
+	}
 	return nil
 }
 
@@ -446,18 +495,7 @@ func (g *Game) settleBoxTripsOnSlice(trips []BoxTrip, limitMs int64) {
 		return
 	}
 	for {
-		earliestIdx := -1
-		var earliestMs int64
-		for i := range trips {
-			exp, ok := trips[i].expiryMs()
-			if !ok || exp > limitMs {
-				continue
-			}
-			if earliestIdx == -1 || exp < earliestMs {
-				earliestIdx = i
-				earliestMs = exp
-			}
-		}
+		earliestIdx, earliestMs := earliestExpiringTrip(trips, limitMs)
 		if earliestIdx == -1 {
 			return
 		}
@@ -468,6 +506,22 @@ func (g *Game) settleBoxTripsOnSlice(trips []BoxTrip, limitMs int64) {
 			g.promoteQueuedBlockersOnSlice(trips, trip.Team, earliestMs, true)
 		}
 	}
+}
+
+func earliestExpiringTrip(trips []BoxTrip, limitMs int64) (int, int64) {
+	earliestIdx := -1
+	var earliestMs int64
+	for i := range trips {
+		exp, ok := trips[i].expiryMs()
+		if !ok || exp > limitMs {
+			continue
+		}
+		if earliestIdx == -1 || exp < earliestMs {
+			earliestIdx = i
+			earliestMs = exp
+		}
+	}
+	return earliestIdx, earliestMs
 }
 
 func (g *Game) occupiedBlockerSeats(team TeamSide, atMs int64) int {
@@ -517,12 +571,31 @@ func (g *Game) promoteQueuedBlockersOnSlice(trips []BoxTrip, team TeamSide, atMs
 }
 
 func (g *Game) isSoleActiveBlockerOnSlice(trips []BoxTrip, jam JamID, team TeamSide, skaterID string, jamActive bool) bool {
-	if !jamActive || skaterID == "" || g.lineups == nil {
+	if !jamActive || skaterID == "" {
 		return false
+	}
+	blockers := g.jamBlockers(jam, team)
+	if !slices.Contains(blockers, skaterID) {
+		return false
+	}
+	for _, b := range blockers {
+		if b == skaterID {
+			continue
+		}
+		if !hasOpenBoxTripOnSlice(trips, team, b) && !g.isIneligibleInJam(team, b, jam.Period) {
+			return false
+		}
+	}
+	return true
+}
+
+func (g *Game) jamBlockers(jam JamID, team TeamSide) []string {
+	if g.lineups == nil {
+		return nil
 	}
 	pair, ok := g.lineups[jam]
 	if !ok {
-		return false
+		return nil
 	}
 	lineup := pair[team-Home]
 	starPassed := false
@@ -537,27 +610,16 @@ func (g *Game) isSoleActiveBlockerOnSlice(trips []BoxTrip, jam JamID, team TeamS
 	} else if lineup.PivotID != "" {
 		blockers = append(blockers, lineup.PivotID)
 	}
-	blockers = append(blockers, lineup.BlockerIDs...)
-	if !slices.Contains(blockers, skaterID) {
-		return false
-	}
-	hasOpen := func(id string) bool {
-		for _, trip := range trips {
-			if !trip.Ended && trip.Team == team && activeBoxSkater(trip) == id {
-				return true
-			}
-		}
-		return false
-	}
-	for _, b := range blockers {
-		if b == skaterID {
-			continue
-		}
-		if !hasOpen(b) && !g.isIneligibleInJam(team, b, jam.Period) {
-			return false
+	return append(blockers, lineup.BlockerIDs...)
+}
+
+func hasOpenBoxTripOnSlice(trips []BoxTrip, team TeamSide, skaterID string) bool {
+	for _, trip := range trips {
+		if !trip.Ended && trip.Team == team && activeBoxSkater(trip) == skaterID {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 func (g *Game) openJammerBoxTrip(team TeamSide) *BoxTrip {

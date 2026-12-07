@@ -43,48 +43,15 @@ func (g *Game) UseOfficialReviewAsTimeoutFor(serverNowMs int64, team TeamSide, r
 }
 
 func (g *Game) startTimeout(serverNowMs int64, kind TimeoutKind, team TeamSide, requesterSkaterID string) error {
-	if serverNowMs < g.lastCommandMs {
-		return ErrStaleTransition
-	}
-	if kind != TimeoutOfficial && team != Home && team != Away {
-		return ErrUnknownTeam
-	}
-	switch g.state.Phase {
-	case PhaseLineup, PhaseAfterTimeout, PhaseBetweenPeriods, PhaseRegulationEnded:
-	default:
-		return ErrInvalidTransition
-	}
-	if kind != TimeoutOfficial {
-		if err := g.validateTimeoutRequester(team, requesterSkaterID); err != nil {
-			return err
-		}
+	if err := g.validateTimeoutStart(serverNowMs, kind, team, requesterSkaterID); err != nil {
+		return err
 	}
 	lineupExpired := g.state.Phase == PhaseLineup && !g.state.InOvertime && g.state.PeriodClock.ComputeDisplayMs(serverNowMs) == 0
-	periodClosed := g.state.Phase == PhaseBetweenPeriods || g.state.Phase == PhaseRegulationEnded || lineupExpired
-	var teams TeamTimeouts
-	if kind != TimeoutOfficial {
-		teams = g.state.Teams[team-Home]
+	if err := g.validateTimeoutTiming(serverNowMs, kind, lineupExpired); err != nil {
+		return err
 	}
-	switch kind {
-	case TimeoutTeam, TimeoutReviewAsTimeout:
-		// WFTDA 1.3.1 and 1.3.2 give no timeout after the period has ended, and an ended period is not reopened by one.
-		if periodClosed {
-			return ErrInvalidTransition
-		}
-	case TimeoutOfficialReview:
-		if periodClosed && serverNowMs-g.lastJamEndedAtMs > officialReviewWindowMs {
-			return ErrInvalidTransition
-		}
-	}
-	switch kind {
-	case TimeoutTeam:
-		if teams.TimeoutsLeft < 1 {
-			return ErrNoTimeoutsRemaining
-		}
-	case TimeoutOfficialReview, TimeoutReviewAsTimeout:
-		if teams.ReviewsLeft < 1 {
-			return ErrNoReviewsRemaining
-		}
+	if err := g.validateTimeoutBudget(kind, team); err != nil {
+		return err
 	}
 
 	snapshot := g.captureUndo(TransitionStartTimeout)
@@ -99,6 +66,63 @@ func (g *Game) startTimeout(serverNowMs int64, kind TimeoutKind, team TeamSide, 
 			g.stopPlayClocks(serverNowMs)
 		}
 	}
+	g.applyTimeoutStart(serverNowMs, kind, team, snapshot)
+	return nil
+}
+
+func (g *Game) validateTimeoutStart(serverNowMs int64, kind TimeoutKind, team TeamSide, requesterSkaterID string) error {
+	if serverNowMs < g.lastCommandMs {
+		return ErrStaleTransition
+	}
+	if kind != TimeoutOfficial && team != Home && team != Away {
+		return ErrUnknownTeam
+	}
+	switch g.state.Phase {
+	case PhaseLineup, PhaseAfterTimeout, PhaseBetweenPeriods, PhaseRegulationEnded:
+	default:
+		return ErrInvalidTransition
+	}
+	if kind != TimeoutOfficial {
+		return g.validateTimeoutRequester(team, requesterSkaterID)
+	}
+	return nil
+}
+
+func (g *Game) validateTimeoutTiming(serverNowMs int64, kind TimeoutKind, lineupExpired bool) error {
+	periodClosed := g.state.Phase == PhaseBetweenPeriods || g.state.Phase == PhaseRegulationEnded || lineupExpired
+	switch kind {
+	case TimeoutTeam, TimeoutReviewAsTimeout:
+		// WFTDA 1.3.1 and 1.3.2 give no timeout after the period has ended, and an ended period is not reopened by one.
+		if periodClosed {
+			return ErrInvalidTransition
+		}
+	case TimeoutOfficialReview:
+		if periodClosed && serverNowMs-g.lastJamEndedAtMs > officialReviewWindowMs {
+			return ErrInvalidTransition
+		}
+	}
+	return nil
+}
+
+func (g *Game) validateTimeoutBudget(kind TimeoutKind, team TeamSide) error {
+	if kind == TimeoutOfficial {
+		return nil
+	}
+	teams := g.state.Teams[team-Home]
+	switch kind {
+	case TimeoutTeam:
+		if teams.TimeoutsLeft < 1 {
+			return ErrNoTimeoutsRemaining
+		}
+	case TimeoutOfficialReview, TimeoutReviewAsTimeout:
+		if teams.ReviewsLeft < 1 {
+			return ErrNoReviewsRemaining
+		}
+	}
+	return nil
+}
+
+func (g *Game) applyTimeoutStart(serverNowMs int64, kind TimeoutKind, team TeamSide, snapshot undoSnapshot) {
 	clock := ClockAnchor{}
 	switch kind {
 	case TimeoutTeam:
@@ -117,7 +141,6 @@ func (g *Game) startTimeout(serverNowMs int64, kind TimeoutKind, team TeamSide, 
 	g.state.Phase = PhaseOfficialTimeout
 	g.lastCommandMs = serverNowMs
 	g.undo.push(snapshot)
-	return nil
 }
 
 // A retained review is restored to the team (WFTDA 1.3.2); the rule allows retaining once per period and never for a review used as a timeout. The retain is a clock-undo transition so undo restores the count with the rest of the state.
@@ -164,13 +187,6 @@ func (g *Game) EndTimeout(serverNowMs int64) error {
 	snapshot := g.captureUndo(TransitionEndTimeout)
 	g.state.TimeoutClock = g.state.TimeoutClock.StopAt(serverNowMs)
 	g.state.TimeoutKind, g.state.TimeoutTeam = TimeoutNone, 0
-	if g.state.Period == 0 {
-		// No jam or lineup has happened yet, so there is no period to close and no post-timeout start window (WFTDA 1.3, glossary Lineup Time).
-		g.state.Phase = PhaseScheduled
-		g.lastCommandMs = serverNowMs
-		g.undo.push(snapshot)
-		return nil
-	}
 	// WFTDA 1.5.1 treats overtime as an extension of the last period, so a timeout during the overtime lineup must not close the period or clear InOvertime.
 	if !g.state.InOvertime {
 		status := g.periodStatus

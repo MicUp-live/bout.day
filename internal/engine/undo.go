@@ -143,47 +143,65 @@ func (g *Game) ClockUndo(serverNowMs int64) error {
 
 // Undo rewinds only box time served during the undone transition; seats, penalties, Time Stopped, and tracker ends belong to the penalty box tracker and stay.
 func (g *Game) restoreBoxTimers(serverNowMs, stoppedAtMs int64, saved []BoxTrip, deletedJams map[JamID]bool) {
+	g.rewindUndoneBoxTrips(saved, deletedJams)
+	checkAtMs := g.boxTimeLimitMs(serverNowMs)
+	jamActive := g.jamActiveAt(serverNowMs)
+	g.restoreBoxServedAnchors(saved, checkAtMs)
+	g.requeueOverflowBlockers(saved, checkAtMs, jamActive)
+	g.finalizeUndoneBoxTrips(serverNowMs, stoppedAtMs, deletedJams)
+	g.promoteQueuedBlockers(Home, checkAtMs, jamActive)
+	g.promoteQueuedBlockers(Away, checkAtMs, jamActive)
+}
+
+func (g *Game) rewindUndoneBoxTrips(saved []BoxTrip, deletedJams map[JamID]bool) {
 	// Newest first, so when two trips for one skater could reopen, the newer sit is the one left open.
 	for i := len(g.boxTrips) - 1; i >= 0; i-- {
 		trip := &g.boxTrips[i]
 		if trip.Ended && trip.endedBySwap && deletedJams[trip.EndedInJam] {
 			trip.endedBySwap = false
-			if !g.skaterHasOpenTrip(trip.Team, trip.SkaterID, trip.ID) && !g.skaterHasOpenTrip(trip.Team, trip.SubstitutedBy, trip.ID) {
-				trip.Ended, trip.EndedInJam, trip.EndedBetweenJams = false, JamID{}, false
-			}
+			g.reopenTripIfUnique(trip)
 		}
-		if i >= len(saved) {
-			if trip.shortened && deletedJams[trip.StartedInJam] {
-				// Reverse automatic two-jammer shortening applied in an undone jam.
-				trip.shortened = false
-				trip.ShortenedToMs = 0
-				trip.waivedMs = 0
-				trip.extraWaivedMs = 0
-				trip.DurationMs = int64(trip.Penalties) * g.rules.PenaltyDurationMs
-			}
-		} else if !saved[i].Ended && (trip.shortened != saved[i].shortened || trip.ShortenedToMs != saved[i].ShortenedToMs || trip.waivedMs != saved[i].waivedMs || trip.extraWaivedMs != saved[i].extraWaivedMs) {
-			// Reverse automatic two-jammer shortening applied in an undone jam while keeping any tracker penalty edits.
-			trip.shortened = saved[i].shortened
-			trip.ShortenedToMs = saved[i].ShortenedToMs
-			trip.waivedMs = saved[i].waivedMs
-			trip.extraWaivedMs = saved[i].extraWaivedMs
-			maxExtra := int64(trip.Penalties-1) * g.rules.PenaltyDurationMs
-			if trip.extraWaivedMs > maxExtra {
-				trip.extraWaivedMs = maxExtra
-			}
-			trip.DurationMs = max(0, int64(trip.Penalties)*g.rules.PenaltyDurationMs-trip.waivedMs-trip.extraWaivedMs)
-		}
+		g.restoreTripShortening(trip, i, saved, deletedJams)
 		if !trip.Ended || !trip.EndedAtExpiry || (i < len(saved) && saved[i].Ended) {
 			continue
 		}
 		trip.EndedAtExpiry = false
 		// JamLine delta: CRG ties a trip to one fielding, so it never has a second open trip to collide with. Here the newer sit stays open and this trip stays closed with its rewound time.
-		if !g.skaterHasOpenTrip(trip.Team, trip.SkaterID, trip.ID) && !g.skaterHasOpenTrip(trip.Team, trip.SubstitutedBy, trip.ID) {
-			trip.Ended, trip.EndedInJam, trip.EndedBetweenJams = false, JamID{}, false
-		}
+		g.reopenTripIfUnique(trip)
 	}
-	checkAtMs := g.boxTimeLimitMs(serverNowMs)
-	jamActive := g.jamActiveAt(serverNowMs)
+}
+
+func (g *Game) reopenTripIfUnique(trip *BoxTrip) {
+	if !g.skaterHasOpenTrip(trip.Team, trip.SkaterID, trip.ID) && !g.skaterHasOpenTrip(trip.Team, trip.SubstitutedBy, trip.ID) {
+		trip.Ended, trip.EndedInJam, trip.EndedBetweenJams = false, JamID{}, false
+	}
+}
+
+func (g *Game) restoreTripShortening(trip *BoxTrip, idx int, saved []BoxTrip, deletedJams map[JamID]bool) {
+	if idx >= len(saved) {
+		if trip.shortened && deletedJams[trip.StartedInJam] {
+			// Reverse automatic two-jammer shortening applied in an undone jam.
+			trip.shortened = false
+			trip.ShortenedToMs = 0
+			trip.waivedMs = 0
+			trip.extraWaivedMs = 0
+			trip.DurationMs = int64(trip.Penalties) * g.rules.PenaltyDurationMs
+		}
+		return
+	}
+	s := saved[idx]
+	if s.Ended || (trip.shortened == s.shortened && trip.ShortenedToMs == s.ShortenedToMs && trip.waivedMs == s.waivedMs && trip.extraWaivedMs == s.extraWaivedMs) {
+		return
+	}
+	// Reverse automatic two-jammer shortening applied in an undone jam while keeping any tracker penalty edits.
+	trip.shortened = s.shortened
+	trip.ShortenedToMs = s.ShortenedToMs
+	trip.waivedMs = s.waivedMs
+	trip.extraWaivedMs = min(s.extraWaivedMs, int64(trip.Penalties-1)*g.rules.PenaltyDurationMs)
+	trip.DurationMs = max(0, int64(trip.Penalties)*g.rules.PenaltyDurationMs-trip.waivedMs-trip.extraWaivedMs)
+}
+
+func (g *Game) restoreBoxServedAnchors(saved []BoxTrip, checkAtMs int64) {
 	for i := range g.boxTrips {
 		trip := &g.boxTrips[i]
 		if i < len(saved) {
@@ -197,50 +215,44 @@ func (g *Game) restoreBoxTimers(serverNowMs, stoppedAtMs int64, saved []BoxTrip,
 			trip.TimingStopped = trip.manualStop || trip.standingViolation
 		}
 	}
+}
+
+func (g *Game) requeueOverflowBlockers(saved []BoxTrip, checkAtMs int64, jamActive bool) {
 	// Queue overflow Blockers created during the undone transition first so prior seated Blockers keep their seats.
 	for i := len(saved); i < len(g.boxTrips); i++ {
 		trip := &g.boxTrips[i]
-		if trip.Ended || trip.InQueue || trip.Role == RoleJammer {
-			continue
-		}
-		if g.occupiedBlockerSeatsExcluding(g.boxTrips, trip.Team, checkAtMs, trip.ID) >= 2 {
-			trip.InQueue = true
-			trip.Standing = false
-			trip.standingViolation = false
-			trip.TimingStopped = trip.manualStop
-			trip.StandingBesideBox = trip.RemovedFromPlay && jamActive
-			trip.Served = trip.Served.StopAt(checkAtMs)
+		if !trip.Ended && !trip.InQueue && trip.Role != RoleJammer && g.occupiedBlockerSeatsExcluding(g.boxTrips, trip.Team, checkAtMs, trip.ID) >= 2 {
+			queueRewoundTrip(trip, checkAtMs, trip.RemovedFromPlay && jamActive)
 		}
 	}
 	for i := range saved {
 		trip := &g.boxTrips[i]
 		if !trip.Ended && saved[i].InQueue && !trip.InQueue && trip.Role != RoleJammer && g.occupiedBlockerSeatsExcluding(g.boxTrips, trip.Team, checkAtMs, trip.ID) >= 2 {
-			trip.InQueue = true
-			trip.Standing = false
-			trip.standingViolation = false
-			trip.TimingStopped = trip.manualStop
-			trip.StandingBesideBox = saved[i].StandingBesideBox
-			trip.Served = trip.Served.StopAt(checkAtMs)
+			queueRewoundTrip(trip, checkAtMs, saved[i].StandingBesideBox)
 		}
 	}
 	// Enforce the 2-Blocker seat cap even when a standing trip's seat was taken and reclaimed during the undone transition.
 	for i := len(g.boxTrips) - 1; i >= 0; i-- {
 		trip := &g.boxTrips[i]
-		if trip.Ended || trip.InQueue || trip.Role == RoleJammer {
-			continue
-		}
-		if trip.Standing && trip.RemainingMs(checkAtMs) <= standingCueWindowMs {
+		if trip.Ended || trip.InQueue || trip.Role == RoleJammer || (trip.Standing && trip.RemainingMs(checkAtMs) <= standingCueWindowMs) {
 			continue
 		}
 		if g.occupiedBlockerSeatsExcluding(g.boxTrips, trip.Team, checkAtMs, trip.ID) >= 2 {
-			trip.InQueue = true
-			trip.Standing = false
-			trip.standingViolation = false
-			trip.TimingStopped = trip.manualStop
-			trip.StandingBesideBox = trip.RemovedFromPlay && jamActive
-			trip.Served = trip.Served.StopAt(checkAtMs)
+			queueRewoundTrip(trip, checkAtMs, trip.RemovedFromPlay && jamActive)
 		}
 	}
+}
+
+func queueRewoundTrip(trip *BoxTrip, checkAtMs int64, standingBeside bool) {
+	trip.InQueue = true
+	trip.Standing = false
+	trip.standingViolation = false
+	trip.TimingStopped = trip.manualStop
+	trip.StandingBesideBox = standingBeside
+	trip.Served = trip.Served.StopAt(checkAtMs)
+}
+
+func (g *Game) finalizeUndoneBoxTrips(serverNowMs, stoppedAtMs int64, deletedJams map[JamID]bool) {
 	for i := range g.boxTrips {
 		trip := &g.boxTrips[i]
 		if deletedJams[trip.StartedInJam] {
@@ -260,6 +272,4 @@ func (g *Game) restoreBoxTimers(serverNowMs, stoppedAtMs int64, saved []BoxTrip,
 		}
 		trip.Served = trip.Served.StopAt(stopMs)
 	}
-	g.promoteQueuedBlockers(Home, checkAtMs, jamActive)
-	g.promoteQueuedBlockers(Away, checkAtMs, jamActive)
 }

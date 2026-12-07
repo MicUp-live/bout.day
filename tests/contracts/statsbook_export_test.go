@@ -5,14 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/xuri/excelize/v2"
 
+	"jamline/internal/engine"
 	"jamline/internal/service"
 	"jamline/internal/statsbook"
+	"jamline/internal/store"
 )
 
 // blankTemplate stands in for the WFTDA workbook: same sheet names, empty cells, so the test pins JamLine's cell
@@ -156,7 +159,221 @@ func TestStatsbookWorkerRetriesOnlyTransientFailures(t *testing.T) {
 	if string(raw) != `{"batchItemFailures":[]}` {
 		t.Fatalf("a missing template must not retry: %s", raw)
 	}
-	if n := b.count(t, `SELECT COUNT(*) FROM statsbook_exports WHERE bout_id = $1 AND status = 'failed'`, final.ID); n != 1 {
+	if b.count(t, `SELECT COUNT(*) FROM statsbook_exports WHERE bout_id = $1 AND status = 'failed'`, final.ID) != 1 {
 		t.Fatal("a missing template must mark the export failed")
+	}
+
+	var tooMany service.BoutView
+	o.into(o.post("/api/bouts", map[string]any{"home_team_id": o.home.ID, "away_team_id": o.away.ID,
+		"ruleset_overrides": map[string]any{"Periods": 1, "PeriodDurationMs": 2_000_000}}), &tooMany)
+	sbo2 := o.claim(t, tooMany, "sbo", "laptop2", "Alex")
+	for range 39 {
+		b.command(t, sbo2, tooMany.ID, service.Command{Type: "start_jam"})
+		clock.advance(time.Second)
+		b.command(t, sbo2, tooMany.ID, service.Command{Type: "end_jam"})
+		clock.advance(30 * time.Second)
+	}
+	clock.advance(800 * time.Second)
+	b.command(t, sbo2, tooMany.ID, service.Command{Type: "end_period"})
+	if r := o.post("/api/bouts/"+tooMany.ID+"/finalize", map[string]string{}); r.status != 200 {
+		t.Fatalf("finalize tooMany: %d %s", r.status, r.raw)
+	}
+	w.Template = blankTemplate(t)
+	permEvent := `{"Records":[{"messageId":"m4","body":"{\"bout_id\":\"` + tooMany.ID + `\"}"}]}`
+	out, err = w.HandleSQS(context.Background(), json.RawMessage(permEvent))
+	must(t, err)
+	raw, _ = json.Marshal(out)
+	if string(raw) != `{"batchItemFailures":[]}` {
+		t.Fatalf("permanent row-overflow export error must not retry: %s", raw)
+	}
+	if b.count(t, `SELECT COUNT(*) FROM statsbook_exports WHERE bout_id = $1 AND status = 'failed'`, tooMany.ID) != 1 {
+		t.Fatal("permanent row-overflow export error must mark the export failed")
+	}
+}
+
+func loadRealTemplate(t *testing.T) []byte {
+	t.Helper()
+	b, err := os.ReadFile("../../internal/statsbook/templates/statsbook-blank.xlsx")
+	must(t, err)
+	return b
+}
+
+func makeStatsbookData(g *engine.Game, officials []service.StatsbookOfficial) service.StatsbookData {
+	return service.StatsbookData{
+		Bout: store.Bout{
+			ID:        "b_test",
+			Title:     "Regression Bout",
+			EventDate: "2026-12-07",
+			Status:    store.BoutFinal,
+		},
+		Teams: service.BoutTeams{
+			Home: service.TeamInfo{Name: "Home", Roster: []service.RosterSkater{{ID: "h1", Number: "1", Name: "H1"}, {ID: "h2", Number: "2", Name: "H2"}}},
+			Away: service.TeamInfo{Name: "Away", Roster: []service.RosterSkater{{ID: "a1", Number: "1", Name: "A1"}, {ID: "a2", Number: "2", Name: "A2"}}},
+		},
+		Officials: officials,
+		Game:      g,
+	}
+}
+
+// Story: Overtime and Sudden Scoring jams preserve Trip 1 points in Trip 2 (not NI), >=10 trips without a Star Pass
+// never overwrite the next jam's overflow cell, RolePLT/RoleJT map to IGRF + Lineups, and >38 jams returns an error.
+func TestStatsbookExportOvertimeOverflowAndCombinedRoles(t *testing.T) {
+	tpl := loadRealTemplate(t)
+	verifyOvertimeStatsbookExport(t, tpl)
+	verifySuddenScoringStarPassExport(t, tpl)
+	verifyOverflowWithoutStarPassExport(t, tpl)
+	verifyCombinedRolesAndRowLimitExport(t)
+}
+
+func verifyOvertimeStatsbookExport(t *testing.T, tpl []byte) {
+	t.Helper()
+	otGame := newGame(t, shortPeriodRules())
+	otJam := startOvertimeJam(t, otGame)
+	must(t, otGame.SetJamLineup(otJam, engine.Home, "h1", "", []string{"h2"}))
+	must(t, otGame.SetJamLineup(otJam, engine.Away, "a1", "a2", []string{}))
+	must(t, otGame.SetTripScore(otJam, engine.Home, 1, engine.TripScore{BeforeStarPass: 4}))
+	must(t, otGame.SetTripScore(otJam, engine.Away, 1, engine.TripScore{BeforeStarPass: 3}))
+	must(t, otGame.AdvanceTrip(otJam, engine.Away, 1))
+	must(t, otGame.SetTripScore(otJam, engine.Away, 2, engine.TripScore{BeforeStarPass: 2}))
+	must(t, otGame.AdvanceTrip(otJam, engine.Away, 2))
+	must(t, otGame.RecordStarPass(otJam, engine.Away, 3))
+	must(t, otGame.SetTripScore(otJam, engine.Away, 3, engine.TripScore{AfterStarPass: 1}))
+	must(t, otGame.EndJam(250_000))
+
+	otXlsx, err := statsbook.Export(tpl, makeStatsbookData(otGame, nil))
+	must(t, err)
+	otFile, err := excelize.OpenReader(bytes.NewReader(otXlsx))
+	must(t, err)
+	defer otFile.Close()
+
+	// Period 2 Jam 1 is row 46; Overtime Jam 2 is row 47 (+ row 48 for Away SP).
+	if ni, _ := otFile.GetCellValue("Score", "G47"); ni != "" {
+		t.Fatalf("ImmediateScoring jam must leave NI blank, got %q", ni)
+	}
+	if got, _ := otFile.GetCellValue("Score", "H47"); got != "4" {
+		t.Fatalf("Home OT Trip 1 points must land in Trip 2 (H47), got %q", got)
+	}
+	if total, err := otFile.CalcCellValue("Score", "Q47"); err != nil || total != "4" {
+		t.Fatalf("Home OT Jam Total (Q47) = %q err=%v, want 4", total, err)
+	}
+	if fml, _ := otFile.GetCellFormula("Score", "AA47"); fml != "3+2" {
+		t.Fatalf("Away OT Trip 1+2 formula (AA47) = %q, want 3+2", fml)
+	}
+	if total, err := otFile.CalcCellValue("Score", "AJ47"); err != nil || total != "5" {
+		t.Fatalf("Away OT Jam Total (AJ47) = %q err=%v, want 5", total, err)
+	}
+	if spPts, _ := otFile.GetCellValue("Score", "AB48"); spPts != "1" {
+		t.Fatalf("Away OT Trip 3 post-SP (AB48) = %q, want 1", spPts)
+	}
+}
+
+func verifySuddenScoringStarPassExport(t *testing.T, tpl []byte) {
+	t.Helper()
+	ssRules := engine.StandardFlatTrackRules()
+	ssRules.SuddenScoring = true
+	ssRules.SuddenScoringMinPointsDifference = 0
+	ssGame := newGame(t, ssRules)
+	must(t, ssGame.StartJam(1_000))
+	j1 := engine.JamID{Period: 1, Number: 1}
+	must(t, ssGame.RecordStarPass(j1, engine.Home, 1))
+	must(t, ssGame.SetTripScore(j1, engine.Home, 1, engine.TripScore{BeforeStarPass: 2, AfterStarPass: 2}))
+	must(t, ssGame.AdvanceTrip(j1, engine.Home, 1))
+	must(t, ssGame.SetTripScore(j1, engine.Home, 2, engine.TripScore{AfterStarPass: 1}))
+	must(t, ssGame.EndJam(10_000))
+
+	ssXlsx, err := statsbook.Export(tpl, makeStatsbookData(ssGame, nil))
+	must(t, err)
+	ssFile, err := excelize.OpenReader(bytes.NewReader(ssXlsx))
+	must(t, err)
+	defer ssFile.Close()
+
+	if got, _ := ssFile.GetCellValue("Score", "H4"); got != "2" {
+		t.Fatalf("SuddenScoring Trip 1 pre-SP (H4) = %q, want 2", got)
+	}
+	if fml, _ := ssFile.GetCellFormula("Score", "H5"); fml != "2+1" {
+		t.Fatalf("SuddenScoring Trip 1+2 post-SP formula (H5) = %q, want 2+1", fml)
+	}
+	if tot, _ := ssFile.CalcCellValue("Score", "Q5"); tot != "3" {
+		t.Fatalf("SuddenScoring SP Jam Total (Q5) = %q, want 3", tot)
+	}
+}
+
+func verifyOverflowWithoutStarPassExport(t *testing.T, tpl []byte) {
+	t.Helper()
+	ovGame := newGame(t, engine.StandardFlatTrackRules())
+	must(t, ovGame.StartJam(1_000))
+	j1 := engine.JamID{Period: 1, Number: 1}
+	for k := 1; k <= 10; k++ {
+		must(t, ovGame.AdvanceTrip(j1, engine.Home, k))
+	}
+	must(t, ovGame.SetTripScore(j1, engine.Home, 10, engine.TripScore{BeforeStarPass: 2}))
+	must(t, ovGame.SetTripScore(j1, engine.Home, 11, engine.TripScore{BeforeStarPass: 3}))
+	must(t, ovGame.EndJam(10_000))
+	must(t, ovGame.StartJam(40_000))
+	j2 := engine.JamID{Period: 1, Number: 2}
+	must(t, ovGame.AdvanceTrip(j2, engine.Home, 1))
+	must(t, ovGame.SetTripScore(j2, engine.Home, 2, engine.TripScore{BeforeStarPass: 1}))
+	must(t, ovGame.EndJam(50_000))
+
+	ovXlsx, err := statsbook.Export(tpl, makeStatsbookData(ovGame, nil))
+	must(t, err)
+	ovFile, err := excelize.OpenReader(bytes.NewReader(ovXlsx))
+	must(t, err)
+	defer ovFile.Close()
+
+	if fml, _ := ovFile.GetCellFormula("Score", "P4"); fml != "2+3" {
+		t.Fatalf("Jam 1 overflow formula (P4) = %q, want 2+3", fml)
+	}
+	if nextOverflow, _ := ovFile.GetCellValue("Score", "P5"); nextOverflow != "" {
+		t.Fatalf("Jam 2 overflow cell (P5) was corrupted: %q", nextOverflow)
+	}
+	if nextFml, _ := ovFile.GetCellFormula("Score", "P5"); nextFml != "" {
+		t.Fatalf("Jam 2 overflow formula (P5) was corrupted: %q", nextFml)
+	}
+	if got, _ := ovFile.GetCellValue("Score", "H5"); got != "1" {
+		t.Fatalf("Jam 2 Trip 2 (H5) = %q, want 1", got)
+	}
+}
+
+func verifyCombinedRolesAndRowLimitExport(t *testing.T) {
+	t.Helper()
+	g := newGame(t, engine.StandardFlatTrackRules())
+	must(t, g.StartJam(1_000))
+	must(t, g.EndJam(10_000))
+
+	officials := []service.StatsbookOfficial{
+		{Role: service.RolePLT, Name: "Pat"},
+		{Role: service.RoleJT, Name: "Sam"},
+		{Role: service.RolePLT1, Name: "Dee"},
+		{Role: service.RolePLT2, Name: "Eli"},
+	}
+	roleXlsx, err := statsbook.Export(blankTemplate(t), makeStatsbookData(g, officials))
+	must(t, err)
+	roleFile, err := excelize.OpenReader(bytes.NewReader(roleXlsx))
+	must(t, err)
+	defer roleFile.Close()
+
+	for ref, want := range map[string]string{
+		"IGRF!A61":     "Penalty Lineup Tracker",
+		"IGRF!C61":     "Pat",
+		"IGRF!A62":     "Jam Timer",
+		"IGRF!C62":     "Sam",
+		"Lineups!P1":   "Dee / Pat",
+		"Lineups!P43":  "Dee / Pat",
+		"Lineups!AP1":  "Eli / Pat",
+		"Lineups!AP43": "Eli / Pat",
+	} {
+		sh, cell, _ := strings.Cut(ref, "!")
+		if got, _ := roleFile.GetCellValue(sh, cell); got != want {
+			t.Errorf("%s = %q, want %q", ref, got, want)
+		}
+	}
+
+	bigRules := engine.StandardFlatTrackRules()
+	bigRules.PeriodDurationMs = 2_000_000
+	bigGame := newGame(t, bigRules)
+	playJams(t, bigGame, 39, 1_000)
+	if _, err := statsbook.Export(blankTemplate(t), makeStatsbookData(bigGame, nil)); err == nil || !strings.Contains(err.Error(), "StatsBook needs") {
+		t.Fatalf("expected >38 jam row error, got %v", err)
 	}
 }

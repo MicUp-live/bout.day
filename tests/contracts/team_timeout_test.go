@@ -292,7 +292,7 @@ func TestTeamsCanCallATimeoutAfterAnOfficialTimeoutAtTheEndOfAPeriod(t *testing.
 		return game
 	}
 
-	startNextJam := func(t *testing.T, game *engine.Game, nowMs int64, remainingMs int64) {
+	startNextJam := func(t *testing.T, game *engine.Game, nowMs, remainingMs int64) {
 		t.Helper()
 		must(t, game.StartJam(nowMs))
 		if state := game.State(); state.Phase != engine.PhaseJam || state.Jam != 2 || state.JamStartLate || !state.PeriodClock.Running ||

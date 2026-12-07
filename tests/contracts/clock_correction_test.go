@@ -14,6 +14,22 @@ func TestScoreboardOperatorSetsClocksDuringAnOfficialTimeout(t *testing.T) {
 	if err := game.StartJam(1_000); err != nil {
 		t.Fatal(err)
 	}
+	verifyPreTimeoutClockGuards(t, game)
+	if err := game.EndJam(41_000); err != nil {
+		t.Fatal(err)
+	}
+	if err := game.SetNextJamClock(42_000, 45_000); !errors.Is(err, engine.ErrInvalidTransition) {
+		t.Fatalf("a stopped jam clock alone should not enable correction, got %v", err)
+	}
+	if err := game.StartOfficialTimeout(43_000); err != nil {
+		t.Fatal(err)
+	}
+	verifyTimeoutClockCorrections(t, game)
+	verifyPostTimeoutClockRestart(t, game, rules)
+}
+
+func verifyPreTimeoutClockGuards(t *testing.T, game *engine.Game) {
+	t.Helper()
 	active := game.State()
 	if err := game.SetPeriodClock(40_000, 70_000); !errors.Is(err, engine.ErrInvalidTransition) {
 		t.Fatalf("setting the running period clock should fail, got %v", err)
@@ -24,15 +40,10 @@ func TestScoreboardOperatorSetsClocksDuringAnOfficialTimeout(t *testing.T) {
 	if err := game.StartOfficialTimeout(40_000); !errors.Is(err, engine.ErrInvalidTransition) || game.State() != active {
 		t.Fatalf("officials must end the active jam before the timeout, got %v and %+v", err, game.State())
 	}
-	if err := game.EndJam(41_000); err != nil {
-		t.Fatal(err)
-	}
-	if err := game.SetNextJamClock(42_000, 45_000); !errors.Is(err, engine.ErrInvalidTransition) {
-		t.Fatalf("a stopped jam clock alone should not enable correction, got %v", err)
-	}
-	if err := game.StartOfficialTimeout(43_000); err != nil {
-		t.Fatal(err)
-	}
+}
+
+func verifyTimeoutClockCorrections(t *testing.T, game *engine.Game) {
+	t.Helper()
 	timeout := game.State()
 	if timeout.Phase != engine.PhaseOfficialTimeout || timeout.PeriodClock.Running || timeout.JamClock.Running ||
 		timeout.LineupClock.Running || timeout.LineupClock.BaseMs != 2_000 || !timeout.TimeoutClock.Running ||
@@ -58,6 +69,10 @@ func TestScoreboardOperatorSetsClocksDuringAnOfficialTimeout(t *testing.T) {
 	if err := game.StartJam(46_000); !errors.Is(err, engine.ErrInvalidTransition) {
 		t.Fatalf("a jam cannot start during the timeout, got %v", err)
 	}
+}
+
+func verifyPostTimeoutClockRestart(t *testing.T, game *engine.Game, rules engine.Ruleset) {
+	t.Helper()
 	if err := game.EndOfficialTimeout(53_000); err != nil {
 		t.Fatal(err)
 	}
@@ -241,56 +256,61 @@ func TestOfficialsCanEndAShortPeriodAfterTimeout(t *testing.T) {
 		{name: "below the threshold only at timeout", jamEndedMs: 51_000},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			rules := engine.StandardFlatTrackRules()
-			rules.PeriodDurationMs = 60_000
-			rules.ShortPeriodThresholdMs = 10_000
-			game := newGame(t, rules)
-			if err := game.StartJam(1_000); err != nil {
-				t.Fatal(err)
-			}
-			if err := game.EndJam(scenario.jamEndedMs); err != nil {
-				t.Fatal(err)
-			}
-			if err := game.StartOfficialTimeout(53_000); err != nil {
-				t.Fatal(err)
-			}
-			if err := game.EndOfficialTimeout(80_000); err != nil {
-				t.Fatal(err)
-			}
-			waiting := game.State()
-			err := game.EndPeriod(81_000)
-			if !scenario.canEnd {
-				if !errors.Is(err, engine.ErrInvalidTransition) || game.State() != waiting {
-					t.Fatalf("the rule uses the time remaining at jam end, got %v and %+v", err, game.State())
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			closed := game.State()
-			if closed.Phase != engine.PhaseBetweenPeriods || closed.PeriodClock.Running || closed.PeriodClock.BaseMs != 8_000 {
-				t.Fatalf("closing a short period should preserve its remaining time, got %+v", closed)
-			}
-			if err := game.StartOfficialTimeout(82_000); err != nil {
-				t.Fatal(err)
-			}
-			if err := game.SetPeriodClock(83_000, closed.PeriodClock.BaseMs); err != nil {
-				t.Fatal(err)
-			}
-			if err := game.EndOfficialTimeout(84_000); err != nil {
-				t.Fatal(err)
-			}
-			if state := game.State(); state.Phase != engine.PhaseBetweenPeriods || state.PeriodClock != closed.PeriodClock {
-				t.Fatalf("a later correction should leave the period closed, got %+v", state)
-			}
-			if err := game.StartJam(180_000); err != nil {
-				t.Fatal(err)
-			}
-			if state := game.State(); state.Period != 2 || state.Jam != 1 || state.PeriodClock.BaseMs != rules.PeriodDurationMs {
-				t.Fatalf("the next start should begin a fresh period, got %+v", state)
-			}
+			runShortPeriodAfterTimeoutCase(t, scenario.jamEndedMs, scenario.canEnd)
 		})
+	}
+}
+
+func runShortPeriodAfterTimeoutCase(t *testing.T, jamEndedMs int64, canEnd bool) {
+	t.Helper()
+	rules := engine.StandardFlatTrackRules()
+	rules.PeriodDurationMs = 60_000
+	rules.ShortPeriodThresholdMs = 10_000
+	game := newGame(t, rules)
+	if err := game.StartJam(1_000); err != nil {
+		t.Fatal(err)
+	}
+	if err := game.EndJam(jamEndedMs); err != nil {
+		t.Fatal(err)
+	}
+	if err := game.StartOfficialTimeout(53_000); err != nil {
+		t.Fatal(err)
+	}
+	if err := game.EndOfficialTimeout(80_000); err != nil {
+		t.Fatal(err)
+	}
+	waiting := game.State()
+	err := game.EndPeriod(81_000)
+	if !canEnd {
+		if !errors.Is(err, engine.ErrInvalidTransition) || game.State() != waiting {
+			t.Fatalf("the rule uses the time remaining at jam end, got %v and %+v", err, game.State())
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := game.State()
+	if closed.Phase != engine.PhaseBetweenPeriods || closed.PeriodClock.Running || closed.PeriodClock.BaseMs != 8_000 {
+		t.Fatalf("closing a short period should preserve its remaining time, got %+v", closed)
+	}
+	if err := game.StartOfficialTimeout(82_000); err != nil {
+		t.Fatal(err)
+	}
+	if err := game.SetPeriodClock(83_000, closed.PeriodClock.BaseMs); err != nil {
+		t.Fatal(err)
+	}
+	if err := game.EndOfficialTimeout(84_000); err != nil {
+		t.Fatal(err)
+	}
+	if state := game.State(); state.Phase != engine.PhaseBetweenPeriods || state.PeriodClock != closed.PeriodClock {
+		t.Fatalf("a later correction should leave the period closed, got %+v", state)
+	}
+	if err := game.StartJam(180_000); err != nil {
+		t.Fatal(err)
+	}
+	if state := game.State(); state.Period != 2 || state.Jam != 1 || state.PeriodClock.BaseMs != rules.PeriodDurationMs {
+		t.Fatalf("the next start should begin a fresh period, got %+v", state)
 	}
 }
 

@@ -163,11 +163,28 @@ func (g *Game) startJam(serverNowMs int64) error {
 	}
 	state := g.state
 	endedJamID := g.currentJamID()
-	jamGapMs := serverNowMs - g.lastJamEndedAtMs
-	requiredGapMs := g.rules.LineupDurationMs
-	var lateStart bool
+	lateStart, err := g.advancePhaseForJamStart(serverNowMs, &state, continuation)
+	if err != nil {
+		return err
+	}
+	// Officials enforce lineup timing on the track; never block StartJam if the whistle blows early.
+	jamDurationMs := g.nextJamDurationMs(&state)
+	var endedJam *jamScore
+	if continuation {
+		endedJam, err = g.applyContinuationJam(&state, endedJamID)
+		if err != nil {
+			return err
+		}
+		jamDurationMs = state.JamClock.BaseMs
+	}
+	g.commitJam(serverNowMs, state, jamDurationMs, lateStart, endedJam, snapshot)
+	return nil
+}
+
+func (g *Game) advancePhaseForJamStart(serverNowMs int64, state *GameState, continuation bool) (bool, error) {
 	switch {
 	case continuation && (state.Phase == PhaseBetweenPeriods || state.Phase == PhaseRegulationEnded):
+		return false, nil
 	case state.Phase == PhaseScheduled, state.Phase == PhaseBetweenPeriods:
 		state.Period++
 		if g.rules.ResetJamNumberEachPeriod {
@@ -177,44 +194,37 @@ func (g *Game) startJam(serverNowMs int64) error {
 		if g.suddenScoringApplies() {
 			state.InSuddenScoring = true
 		}
+		return false, nil
 	case state.Phase == PhaseLineup && state.InOvertime:
-		jamGapMs = serverNowMs - state.LineupClock.StartedAtServerMs
-		requiredGapMs = g.rules.OvertimeLineupDurationMs
-		lateStart = jamGapMs > requiredGapMs
+		lateStart := serverNowMs-state.LineupClock.StartedAtServerMs > g.rules.OvertimeLineupDurationMs
 		state.LineupClock = state.LineupClock.StopAt(serverNowMs)
+		return lateStart, nil
 	case state.Phase == PhaseLineup:
 		if state.PeriodClock.ComputeDisplayMs(serverNowMs) == 0 {
-			return ErrInvalidTransition
+			return false, ErrInvalidTransition
 		}
-		lateStart = jamGapMs > g.rules.LineupDurationMs
+		lateStart := serverNowMs-g.lastJamEndedAtMs > g.rules.LineupDurationMs
 		state.LineupClock = state.LineupClock.StopAt(serverNowMs)
+		return lateStart, nil
 	case state.Phase == PhaseAfterTimeout:
-		if state.InOvertime {
-			jamGapMs = serverNowMs - g.overtimeLineupStartedAtMs
-			requiredGapMs = g.rules.OvertimeLineupDurationMs
-		}
-		lateStart = g.postTimeoutStartLate(serverNowMs)
 		// The period clock stays at zero during overtime and is not restarted after the timeout.
 		if !state.InOvertime {
 			state.PeriodClock = state.PeriodClock.StartAt(serverNowMs)
 		}
+		return g.postTimeoutStartLate(serverNowMs), nil
 	default:
-		return ErrInvalidTransition
+		return false, ErrInvalidTransition
 	}
-	// Officials enforce lineup timing on the track; never block StartJam if the whistle blows early.
-	jamDurationMs := g.nextJamDurationMs(&state)
-	var endedJam *jamScore
-	if continuation {
-		endedJam = g.jamScores[endedJamID]
-		if endedJam == nil || state.JamClock.BaseMs == 0 {
-			return ErrInvalidTransition
-		}
-		jamDurationMs = state.JamClock.BaseMs
-		state.InOvertime = state.InOvertime || endedJam.overtime
-		state.InjuryContinuationUpcoming = false
+}
+
+func (g *Game) applyContinuationJam(state *GameState, endedJamID JamID) (*jamScore, error) {
+	endedJam := g.jamScores[endedJamID]
+	if endedJam == nil || state.JamClock.BaseMs == 0 {
+		return nil, ErrInvalidTransition
 	}
-	g.commitJam(serverNowMs, state, jamDurationMs, lateStart, endedJam, snapshot)
-	return nil
+	state.InOvertime = state.InOvertime || endedJam.overtime
+	state.InjuryContinuationUpcoming = false
+	return endedJam, nil
 }
 
 func (g *Game) postTimeoutStartLate(serverNowMs int64) bool {
