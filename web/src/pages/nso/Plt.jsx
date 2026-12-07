@@ -23,7 +23,7 @@ export function Plt({ ctx, role }) {
   const lockedTeam = pinnedTeam[role] ?? null;
   const activeTeam = useSignal(lockedTeam ?? 'home');
   const picks = useSignal({ home: {}, away: {} });
-  const openSkater = useSignal(null); // skater id whose role picker is open
+  const openSkater = useSignal(null); // { id, align: 'left' | 'center' | 'right' }
   const slideChoice = useSignal(null); // highlighted choice during press-hold-slide
   const holdTimer = useRef(null);
   const gesture = useRef({ id: null, startX: 0, held: false, moved: false });
@@ -59,14 +59,23 @@ export function Plt({ ctx, role }) {
     slideChoice.value = null;
   };
 
+  const computeAlign = (el) => {
+    const r = el?.getBoundingClientRect?.();
+    if (!r) return 'center';
+    if (r.left < 110) return 'left';
+    if (window.innerWidth - r.right < 110) return 'right';
+    return 'center';
+  };
+
   const onSkaterDown = (skaterId, e) => {
     if (ineligible.has(skaterId)) return;
     clearTimeout(holdTimer.current);
-    gesture.current = { id: skaterId, startX: e.clientX, held: false, moved: false };
+    const align = computeAlign(e.currentTarget);
+    gesture.current = { id: skaterId, align, startX: e.clientX, held: false, moved: false };
     holdTimer.current = setTimeout(() => {
       if (gesture.current.id !== skaterId) return;
       gesture.current.held = true;
-      openSkater.value = skaterId;
+      openSkater.value = { id: skaterId, align };
       slideChoice.value = 'blocker';
     }, HOLD_MS);
   };
@@ -80,27 +89,34 @@ export function Plt({ ctx, role }) {
       if (!g.held) {
         clearTimeout(holdTimer.current);
         g.held = true;
-        openSkater.value = skaterId;
+        openSkater.value = { id: skaterId, align: g.align };
       }
     }
     if (g.held) {
-      if (dx < -SLIDE_THRESHOLD_PX) slideChoice.value = 'jammer';
-      else if (dx > SLIDE_THRESHOLD_PX) slideChoice.value = 'pivot';
-      else slideChoice.value = 'blocker';
+      const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.plt-pos-btn');
+      if (hit?.dataset?.pos) {
+        slideChoice.value = hit.dataset.pos;
+      } else if (dx < -SLIDE_THRESHOLD_PX) {
+        slideChoice.value = 'jammer';
+      } else if (dx > SLIDE_THRESHOLD_PX) {
+        slideChoice.value = 'pivot';
+      } else {
+        slideChoice.value = 'blocker';
+      }
     }
   };
 
   const onSkaterUp = (skaterId) => {
     clearTimeout(holdTimer.current);
     const g = gesture.current;
-    gesture.current = { id: null, startX: 0, held: false, moved: false };
+    gesture.current = { id: null, align: 'center', startX: 0, held: false, moved: false };
     if (g.id !== skaterId) return;
     if (g.held && slideChoice.value) {
       setRole(skaterId, slideChoice.value);
       return;
     }
-    // Quick tap toggles the 3-way picker open/closed for this skater.
-    openSkater.value = openSkater.value === skaterId ? null : skaterId;
+    // Quick tap toggles the 3-way picker open/closed directly over this skater.
+    openSkater.value = openSkater.value?.id === skaterId ? null : { id: skaterId, align: g.align };
     slideChoice.value = null;
   };
 
@@ -182,16 +198,18 @@ export function Plt({ ctx, role }) {
       <div class="nso-grid skaters plt-grid">
         {roster.map((sk) => {
           const assigned = teamPick[sk.id];
-          const isOpen = openSkater.value === sk.id;
+          const isOpen = openSkater.value?.id === sk.id;
+          const align = isOpen ? openSkater.value.align : 'center';
           return (
             <div key={sk.id} class={`plt-tile ${isOpen ? 'is-open' : ''}`}>
               {isOpen && (
-                <div class="plt-popover" role="group" aria-label={`position for #${sk.number}`}>
+                <div class="plt-popover" data-align={align} role="group" aria-label={`position for #${sk.number}`}>
                   {roleChoices.map(([pos, label]) => (
                     <button
                       key={pos}
                       type="button"
                       class="btn-compact plt-pos-btn"
+                      data-pos={pos}
                       data-active={slideChoice.value === pos || (!slideChoice.value && assigned === pos)}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -228,7 +246,7 @@ export function Plt({ ctx, role }) {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    openSkater.value = isOpen ? null : sk.id;
+                    openSkater.value = isOpen ? null : { id: sk.id, align: computeAlign(e.currentTarget) };
                   }
                 }}
               >
