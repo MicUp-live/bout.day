@@ -67,27 +67,33 @@ test('bench coach multi-device join, live box timer, J/P/B rest tracker, synced 
   await expect(coach1A.page.getByTestId('rest-45')).toHaveText('—');
   await expect(coach1A.page.getByTestId('pen-12')).toHaveText('1');
 
-  // 3. Coach 1A plans Next Jam (P1 · J2) — including #12 who is in the box to verify soft inline warning.
+  // 3. Coach 1A taps skaters directly in the Roster Tracker to highlight Next Jam (P1 · J2) —
+  // Jammer #45 -> auto-advances to Pivot #58 -> auto-advances to Blockers #12 (in box, soft warning) and #90.
   const plannerA = coach1A.page.getByTestId('coach-next-jam');
   await expect(plannerA).toContainText('P1 · J2');
-  await plannerA.getByLabel('Jammer').selectOption({ label: '#45 Rocket 45' });
-  await plannerA.getByLabel('Pivot').selectOption({ label: '#58 Rocket 58' });
-  await plannerA.getByLabel('Blocker 1').selectOption({ label: '#12 Rocket 12 [Box]' });
-  await plannerA.getByLabel('Blocker 2').selectOption({ label: '#90 Rocket 90' });
-  await expect(plannerA.getByRole('status')).toContainText('#12 Rocket 12 is currently in the penalty box');
+  const tapCoachSkater = (page, num) => page.locator(`tr[data-skater-num="${num}"] .coach-skater-btn`).click();
+  await tapCoachSkater(coach1A.page, '45');
+  await expect(coach1A.page.locator('tr[data-skater-num="45"]')).toHaveAttribute('data-plan-pos', 'jammer');
+  await tapCoachSkater(coach1A.page, '58');
+  await expect(coach1A.page.locator('tr[data-skater-num="58"]')).toHaveAttribute('data-plan-pos', 'pivot');
+  await tapCoachSkater(coach1A.page, '12');
+  await expect(coach1A.page.locator('tr[data-skater-num="12"]')).toHaveAttribute('data-plan-pos', 'blocker');
+  await tapCoachSkater(coach1A.page, '90');
+  await expect(coach1A.page.locator('tr[data-skater-num="90"]')).toHaveAttribute('data-plan-pos', 'blocker');
+  await expect(plannerA.getByRole('status').first()).toContainText('#12 Rocket 12 is currently in the penalty box');
 
-  // Coach 1B automatically receives the synced Next Jam plan via the 2.5s poll.
+  // Coach 1B automatically receives the synced Next Jam highlights via the 2.5s poll.
   const plannerB = coach1B.page.getByTestId('coach-next-jam');
-  await expect(plannerB.getByLabel('Jammer')).toHaveValue(/.+/, { timeout: 8000 });
-  const jammerValA = await plannerA.getByLabel('Jammer').inputValue();
-  await expect(plannerB.getByLabel('Jammer')).toHaveValue(jammerValA);
-  await expect(plannerB.getByRole('status')).toContainText('#12 Rocket 12 is currently in the penalty box');
+  await expect(coach1B.page.locator('tr[data-skater-num="45"]')).toHaveAttribute('data-plan-pos', 'jammer', { timeout: 8000 });
+  await expect(coach1B.page.locator('tr[data-skater-num="58"]')).toHaveAttribute('data-plan-pos', 'pivot');
+  await expect(coach1B.page.locator('tr[data-skater-num="12"]')).toHaveAttribute('data-plan-pos', 'blocker');
+  await expect(plannerB.getByRole('status').first()).toContainText('#12 Rocket 12 is currently in the penalty box');
 
   await wt.step(
-    'Live Bench Coach view with Active Penalty Box countdown, synced Next Jam plan, and Roster Tracker',
+    'Live Bench Coach view with Active Penalty Box countdown and 1-tap Next Jam highlights in Roster Tracker',
     { 'coach-bench': coach1A.page, hnso },
     {
-      summary: 'Multiple approved coaches on the same team stay synced on live 30-second penalty box countdowns, skater J/P/B & rest metrics, soft box/penalty warnings, and the private Next Jam planner.',
+      summary: 'Multiple approved coaches on the same team stay synced on live 30-second penalty box countdowns, skater J/P/B & rest metrics, soft box/penalty warnings, and 1-tap Jammer/Pivot/Blocker highlights directly on the roster.',
       roles: ['bench-coach', 'hnso'],
     },
   );
@@ -98,13 +104,13 @@ test('bench coach multi-device join, live box timer, J/P/B rest tracker, synced 
   await coach1A.page.getByRole('button', { name: 'Penalties', exact: true }).click();
   await expect(coach1A.page.locator('tbody tr').first()).toHaveAttribute('data-skater-num', '12');
 
-  // 4. SBO ends Jam 1 and starts Jam 2 -> Next Jam plan auto-clears and advances to P1 · J3.
+  // 4. SBO ends Jam 1 and starts Jam 2 -> Next Jam highlights auto-clear and advance to P1 · J3.
   await sbo.page.getByRole('button', { name: 'End jam' }).click();
   await sbo.page.getByRole('button', { name: 'Start jam' }).click();
   await expect(plannerA).toContainText('P1 · J3', { timeout: 8000 });
-  await expect(plannerA.getByLabel('Jammer')).toHaveValue('');
+  await expect(coach1A.page.locator('tr[data-plan-pos]')).toHaveCount(0);
   await expect(plannerB).toContainText('P1 · J3', { timeout: 8000 });
-  await expect(plannerB.getByLabel('Jammer')).toHaveValue('');
+  await expect(coach1B.page.locator('tr[data-plan-pos]')).toHaveCount(0);
 
   // After Jam 2 starts without Jam 2 lineup, Jam 1 skaters (#3) show 1 jam since last.
   await expect(coach1A.page.getByTestId('rest-3')).toHaveText('1');

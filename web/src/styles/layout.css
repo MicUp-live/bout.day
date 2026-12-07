@@ -2515,21 +2515,28 @@
       }
     }
 
-    /* Next Jam Planner */
-    .coach-plan-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(100%, 11.5rem), 1fr));
-      gap: 0.65rem;
-
-      & label {
-        font-size: 0.85rem;
-        color: var(--muted);
-        min-inline-size: 0;
+    /* Next Jam inline roster highlights */
+    .coach-roster-title,
+    .coach-roster-controls {
+      align-items: center;
+      gap: 0.45rem;
+      flex-wrap: wrap;
+    }
+    .coach-plan-modes .plt-mode-btn {
+      &[data-pos='jammer'][aria-checked='true'] {
+        border-color: var(--action);
+        outline-color: var(--action);
+        background: color-mix(in oklch, var(--action) 18%, var(--surface-2));
       }
-      & select {
-        inline-size: 100%;
-        max-inline-size: 100%;
-        color: var(--text);
+      &[data-pos='pivot'][aria-checked='true'] {
+        border-color: var(--accent-bright);
+        outline-color: var(--accent-bright);
+        background: color-mix(in oklch, var(--accent) 20%, var(--surface-2));
+      }
+      &[data-pos='blocker'][aria-checked='true'] {
+        border-color: var(--ok);
+        outline-color: var(--ok);
+        background: color-mix(in oklch, var(--ok) 20%, var(--surface-2));
       }
     }
     .coach-plan-warnings {
@@ -2575,7 +2582,7 @@
       }
       & tbody th,
       & tbody td {
-        padding: 0.55rem 0.65rem;
+        padding: 0.5rem 0.65rem;
         border-block-end: 1px solid var(--line);
         vertical-align: middle;
         white-space: nowrap;
@@ -2591,12 +2598,80 @@
         background: var(--surface);
         text-align: start;
         font-weight: 600;
+        padding-inline-start: 0.5rem;
       }
     }
-    .coach-skater-cell {
-      display: flex;
+    .coach-roster-row {
+      cursor: pointer;
+
+      &:hover td,
+      &:hover th {
+        background: color-mix(in oklch, var(--accent) 8%, var(--surface));
+      }
+      &[data-plan-pos='jammer'] td,
+      &[data-plan-pos='jammer'] th {
+        background: color-mix(in oklch, var(--action) 20%, var(--surface));
+      }
+      &[data-plan-pos='jammer'] th {
+        box-shadow: inset 5px 0 0 var(--action);
+      }
+      &[data-plan-pos='pivot'] td,
+      &[data-plan-pos='pivot'] th {
+        background: color-mix(in oklch, var(--accent) 20%, var(--surface));
+      }
+      &[data-plan-pos='pivot'] th {
+        box-shadow: inset 5px 0 0 var(--accent-bright);
+      }
+      &[data-plan-pos='blocker'] td,
+      &[data-plan-pos='blocker'] th {
+        background: color-mix(in oklch, var(--ok) 20%, var(--surface));
+      }
+      &[data-plan-pos='blocker'] th {
+        box-shadow: inset 5px 0 0 var(--ok);
+      }
+    }
+    .coach-skater-btn {
+      display: inline-flex;
       align-items: center;
       gap: 0.45rem;
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      padding: 0.15rem 0.25rem;
+      font-weight: inherit;
+      text-align: start;
+      color: var(--text);
+
+      &:hover:not(:disabled) {
+        filter: none;
+      }
+      &[aria-pressed='true'] {
+        background: transparent;
+        color: var(--text);
+        border: none;
+      }
+    }
+    .coach-plan-pill {
+      font-weight: 800;
+      min-inline-size: 1.45rem;
+      text-align: center;
+      padding-inline: 0.35rem;
+
+      &[data-plan-pos='jammer'] {
+        background: var(--action);
+        color: var(--action-ink);
+        border-color: var(--action);
+      }
+      &[data-plan-pos='pivot'] {
+        background: var(--accent);
+        color: var(--accent-ink);
+        border-color: var(--accent-bright);
+      }
+      &[data-plan-pos='blocker'] {
+        background: var(--ok);
+        color: var(--ok-ink);
+        border-color: var(--ok);
+      }
     }
     .coach-skater-num {
       font-weight: 800;

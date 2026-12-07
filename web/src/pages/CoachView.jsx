@@ -26,6 +26,18 @@ const phaseLabel = {
   regulation_ended: 'Final',
 };
 
+const planModeChoices = [
+  ['jammer', 'Jammer'],
+  ['pivot', 'Pivot'],
+  ['blocker', 'Blocker'],
+];
+
+const planPosBadge = {
+  jammer: 'J',
+  pivot: 'P',
+  blocker: 'B',
+};
+
 function compareSkaterNum(a, b) {
   return a.number.localeCompare(b.number, undefined, { numeric: true, sensitivity: 'base' });
 }
@@ -164,10 +176,11 @@ export function CoachView({ code, role }) {
   const savingPlan = useSignal(false);
   const planError = useSignal('');
 
-  // Controlled Next Jam draft synced to server plan; resets automatically when (next_period, next_jam) advances.
+  // Controlled Next Jam plan synced to server; highlights skaters directly in the Roster Tracker.
   const planJammer = useSignal('');
   const planPivot = useSignal('');
-  const planBlockers = useSignal(['', '', '']);
+  const planBlockers = useSignal([]);
+  const planMode = useSignal('jammer');
   const lastPlanSig = useRef('');
   const boutIdRef = useRef('');
   const tokenRef = useRef('');
@@ -180,13 +193,13 @@ export function CoachView({ code, role }) {
     if (!p) {
       planJammer.value = '';
       planPivot.value = '';
-      planBlockers.value = ['', '', ''];
+      planBlockers.value = [];
+      planMode.value = 'jammer';
       return;
     }
     planJammer.value = p.jammer_id ?? '';
     planPivot.value = p.pivot_id ?? '';
-    const bs = p.blocker_ids ?? [];
-    planBlockers.value = [bs[0] ?? '', bs[1] ?? '', bs[2] ?? ''];
+    planBlockers.value = (p.blocker_ids ?? []).filter(Boolean).slice(0, 3);
   };
 
   useEffect(() => {
@@ -354,13 +367,13 @@ export function CoachView({ code, role }) {
   };
 
   const savePlan = async (nextJammer, nextPivot, nextBlockers) => {
+    const cleanBlockers = nextBlockers.filter(Boolean).slice(0, 3);
     planJammer.value = nextJammer;
     planPivot.value = nextPivot;
-    planBlockers.value = nextBlockers;
+    planBlockers.value = cleanBlockers;
     planError.value = '';
     savingPlan.value = true;
     try {
-      const cleanBlockers = nextBlockers.filter(Boolean);
       const saved = await put(
         `/api/bouts/${data.bout_id}/coach-plan`,
         { jammer_id: nextJammer, pivot_id: nextPivot, blocker_ids: cleanBlockers },
@@ -381,8 +394,45 @@ export function CoachView({ code, role }) {
     }
   };
 
+  const assignedPosOf = (id) => {
+    if (planJammer.value === id) return 'jammer';
+    if (planPivot.value === id) return 'pivot';
+    if (planBlockers.value.includes(id)) return 'blocker';
+    return '';
+  };
+
+  const tapSkater = (id) => {
+    const pos = planMode.value;
+    let nextJ = planJammer.value;
+    let nextP = planPivot.value;
+    let nextB = [...planBlockers.value];
+    const current = assignedPosOf(id);
+
+    if (current === pos) {
+      if (pos === 'jammer') nextJ = '';
+      else if (pos === 'pivot') nextP = '';
+      else nextB = nextB.filter((b) => b !== id);
+    } else {
+      if (pos === 'blocker' && current !== 'blocker' && nextB.length >= 3) {
+        return;
+      }
+      if (nextJ === id) nextJ = '';
+      if (nextP === id) nextP = '';
+      nextB = nextB.filter((b) => b !== id);
+      if (pos === 'jammer') {
+        nextJ = id;
+        planMode.value = nextP ? 'blocker' : 'pivot';
+      } else if (pos === 'pivot') {
+        nextP = id;
+        planMode.value = 'blocker';
+      } else {
+        nextB.push(id);
+      }
+    }
+    void savePlan(nextJ, nextP, nextB);
+  };
+
   const pickedIds = [planJammer.value, planPivot.value, ...planBlockers.value].filter(Boolean);
-  const pickedSet = new Set(pickedIds);
   const planWarnings = [];
   for (const id of pickedIds) {
     const sk = byId.get(id);
@@ -402,22 +452,12 @@ export function CoachView({ code, role }) {
   const inJam = liveState.phase === 'jam';
   const inLineup = liveState.phase === 'lineup' || liveState.phase === 'after_timeout';
   const inTimeout = liveState.phase === 'official_timeout';
-  const rosterByNum = rosterMetrics.toSorted(compareSkaterNum);
-
-  const renderSelectOptions = (currentVal) => (
-    <>
-      <option value="">— Select skater —</option>
-      {rosterByNum.map((sk) => {
-        const usedElsewhere = sk.id !== currentVal && pickedSet.has(sk.id);
-        const tag = sk.ineligible ? ` [${sk.ineligibleReason}]` : inBoxIds.has(sk.id) ? ' [Box]' : sk.penalties >= 5 ? ` [${sk.penalties}P]` : '';
-        return (
-          <option key={sk.id} value={sk.id} disabled={usedElsewhere}>
-            #{sk.number} {sk.name}{tag}
-          </option>
-        );
-      })}
-    </>
-  );
+  const numOf = (id) => (id ? `#${byId.get(id)?.number ?? '?'}` : '');
+  const modeMeta = (pos) => {
+    if (pos === 'jammer') return planJammer.value ? numOf(planJammer.value) : '—';
+    if (pos === 'pivot') return planPivot.value ? numOf(planPivot.value) : 'optional';
+    return `${planBlockers.value.length}/3`;
+  };
 
   return (
     <main class="page coach-view stack" data-role={role} style={{ '--team': ownMeta.color_hex }}>
@@ -505,56 +545,70 @@ export function CoachView({ code, role }) {
         </section>
       )}
 
-      <section class="card coach-planner stack" aria-label="next jam planner" data-testid="coach-next-jam">
+      <section class="card coach-roster stack" aria-labelledby="coach-roster-heading" data-testid="coach-next-jam">
         <div class="row coach-section-head">
-          <h2>Next Jam Plan — P{data.next_period} · J{data.next_jam}</h2>
-          <button
-            type="button"
-            class="btn-compact"
-            disabled={savingPlan.value || pickedIds.length === 0}
-            onClick={() => savePlan('', '', ['', '', ''])}
-          >
-            Clear
-          </button>
-        </div>
-        <div class="coach-plan-grid">
-          <label class="stack">
-            <span>Jammer</span>
-            <select
-              name="jammer_id"
-              value={planJammer.value}
-              onChange={(e) => savePlan(e.currentTarget.value, planPivot.value, planBlockers.value)}
-            >
-              {renderSelectOptions(planJammer.value)}
-            </select>
-          </label>
-          <label class="stack">
-            <span>Pivot</span>
-            <select
-              name="pivot_id"
-              value={planPivot.value}
-              onChange={(e) => savePlan(planJammer.value, e.currentTarget.value, planBlockers.value)}
-            >
-              {renderSelectOptions(planPivot.value)}
-            </select>
-          </label>
-          {[0, 1, 2].map((idx) => (
-            <label key={idx} class="stack">
-              <span>Blocker {idx + 1}</span>
-              <select
-                name={`blocker_${idx + 1}`}
-                value={planBlockers.value[idx] ?? ''}
-                onChange={(e) => {
-                  const next = [...planBlockers.value];
-                  next[idx] = e.currentTarget.value;
-                  savePlan(planJammer.value, planPivot.value, next);
-                }}
+          <div class="row coach-roster-title">
+            <h2 id="coach-roster-heading">Roster &amp; Next Jam — P{data.next_period} · J{data.next_jam}</h2>
+            <span class="badge">{pickedIds.length}/5</span>
+          </div>
+          <div class="row coach-roster-controls">
+            <div class="row coach-sort-group" role="group" aria-label="Sort roster">
+              <button
+                type="button"
+                class="btn-compact"
+                aria-pressed={sortBy.value === 'number'}
+                onClick={() => setSort('number')}
               >
-                {renderSelectOptions(planBlockers.value[idx] ?? '')}
-              </select>
-            </label>
+                #
+              </button>
+              <button
+                type="button"
+                class="btn-compact"
+                aria-pressed={sortBy.value === 'rest'}
+                onClick={() => setSort('rest')}
+              >
+                Rest
+              </button>
+              <button
+                type="button"
+                class="btn-compact"
+                aria-pressed={sortBy.value === 'penalties'}
+                onClick={() => setSort('penalties')}
+              >
+                Penalties
+              </button>
+            </div>
+            <button
+              type="button"
+              class="btn-compact"
+              disabled={savingPlan.value || pickedIds.length === 0}
+              onClick={() => {
+                planMode.value = 'jammer';
+                void savePlan('', '', []);
+              }}
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+
+        <div class="plt-modes coach-plan-modes" role="radiogroup" aria-label="Next jam position">
+          {planModeChoices.map(([pos, label]) => (
+            <button
+              key={pos}
+              type="button"
+              role="radio"
+              aria-checked={planMode.value === pos}
+              class="plt-mode-btn"
+              data-pos={pos}
+              onClick={() => (planMode.value = pos)}
+            >
+              <strong>{label}</strong>
+              <small>{modeMeta(pos)}</small>
+            </button>
           ))}
         </div>
+
         {planWarnings.length > 0 && (
           <ul class="coach-plan-warnings stack list-reset" role="status">
             {planWarnings.map((w) => (
@@ -563,38 +617,7 @@ export function CoachView({ code, role }) {
           </ul>
         )}
         {planError.value && <p class="error" role="alert">{planError.value}</p>}
-      </section>
 
-      <section class="card coach-roster stack" aria-labelledby="coach-roster-heading">
-        <div class="row coach-section-head">
-          <h2 id="coach-roster-heading">Roster Tracker ({sortedRoster.length})</h2>
-          <div class="row coach-sort-group" role="group" aria-label="Sort roster">
-            <button
-              type="button"
-              class="btn-compact"
-              aria-pressed={sortBy.value === 'number'}
-              onClick={() => setSort('number')}
-            >
-              #
-            </button>
-            <button
-              type="button"
-              class="btn-compact"
-              aria-pressed={sortBy.value === 'rest'}
-              onClick={() => setSort('rest')}
-            >
-              Rest
-            </button>
-            <button
-              type="button"
-              class="btn-compact"
-              aria-pressed={sortBy.value === 'penalties'}
-              onClick={() => setSort('penalties')}
-            >
-              Penalties
-            </button>
-          </div>
-        </div>
         <p role="status" class="visually-hidden">{sortAnnouncement.value}</p>
         <div tabindex={0} role="region" aria-labelledby="coach-roster-heading" class="coach-table-wrap">
           <table class="coach-table" data-testid="coach-roster-table">
@@ -611,6 +634,7 @@ export function CoachView({ code, role }) {
             </thead>
             <tbody>
               {sortedRoster.map((sk) => {
+                const assignedPos = assignedPosOf(sk.id);
                 const penClass = sk.ineligible || sk.penalties >= 6
                   ? 'coach-pen-danger'
                   : sk.penalties === 5
@@ -619,14 +643,32 @@ export function CoachView({ code, role }) {
                 return (
                   <tr
                     key={sk.id}
-                    class={sk.ineligible ? 'coach-row-ineligible' : ''}
+                    class={`coach-roster-row ${sk.ineligible ? 'coach-row-ineligible' : ''}`}
                     data-skater-num={sk.number}
+                    data-plan-pos={assignedPos || undefined}
+                    onClick={(e) => {
+                      if (e.target.closest('button')) return;
+                      tapSkater(sk.id);
+                    }}
                   >
                     <th scope="row" class="coach-skater-cell">
-                      <span class="mono coach-skater-num">#{sk.number}</span>
-                      <span class="coach-skater-name">{sk.name}</span>
-                      {sk.captain && <span class="badge">C</span>}
-                      {sk.alternate && <span class="badge">A</span>}
+                      <button
+                        type="button"
+                        class="coach-skater-btn"
+                        aria-pressed={!!assignedPos}
+                        data-plan-pos={assignedPos || undefined}
+                        onClick={() => tapSkater(sk.id)}
+                      >
+                        {assignedPos && (
+                          <span class="badge coach-plan-pill" data-plan-pos={assignedPos}>
+                            {planPosBadge[assignedPos]}
+                          </span>
+                        )}
+                        <span class="mono coach-skater-num">#{sk.number}</span>
+                        <span class="coach-skater-name">{sk.name}</span>
+                        {sk.captain && <span class="badge">C</span>}
+                        {sk.alternate && <span class="badge">A</span>}
+                      </button>
                     </th>
                     <td class="mono">{sk.j}</td>
                     <td class="mono">{sk.p}</td>
