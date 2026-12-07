@@ -247,6 +247,10 @@ code { font-family: var(--mono); font-size: 0.88em; background: var(--surface-2)
 }
 .brand { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; text-decoration: none; color: var(--text); }
 .brand strong { font-family: var(--font-display); font-size: 1.65rem; letter-spacing: 0.04em; text-transform: uppercase; }
+.sidebar-nav { display: grid; }
+.sidebar-nav[open] { gap: 1.1rem; }
+.sidebar-nav-body { display: grid; gap: 1.1rem; }
+.sidebar-toggle { display: none; }
 .nav-group { display: grid; gap: 0.2rem; }
 .nav-label { font-family: var(--font-display); font-size: 0.82rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); padding-inline: 0.5rem; margin-block-end: 0.15rem; }
 .nav-link {
@@ -322,8 +326,12 @@ figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; ali
 dialog.lightbox {
   background: rgba(8, 10, 16, 0.96); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 1rem; max-inline-size: 95vw; max-block-size: 95dvh; color: var(--text);
+  overscroll-behavior: contain;
 }
-dialog.lightbox::backdrop { background: rgba(0, 0, 0, 0.82); backdrop-filter: blur(4px); }
+dialog.lightbox::backdrop {
+  background: rgba(0, 0, 0, 0.82); backdrop-filter: blur(4px);
+  overflow: hidden; overscroll-behavior: contain;
+}
 dialog.lightbox img { display: block; max-inline-size: 90vw; max-block-size: 80dvh; margin-inline: auto; border-radius: 8px; }
 dialog.lightbox .lb-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; margin-block-start: 0.75rem; font-size: 0.9rem; color: var(--muted); }
 dialog.lightbox .lb-actions { display: flex; align-items: center; gap: 0.45rem; }
@@ -331,7 +339,20 @@ dialog.lightbox button { background: var(--surface-2); color: var(--text); borde
 dialog.lightbox button:hover { border-color: var(--accent); }
 @media (width <= 820px) {
   .layout { grid-template-columns: 1fr; }
-  .sidebar { position: static; block-size: auto; border-inline-end: none; border-block-end: 1px solid var(--line); }
+  .sidebar { position: static; block-size: auto; border-inline-end: none; border-block-end: 1px solid var(--line); padding: 0.85rem 1rem; gap: 0.65rem; }
+  .sidebar-nav[open] { gap: 0.75rem; }
+  .sidebar-toggle {
+    display: flex; align-items: center; justify-content: space-between;
+    min-block-size: 44px; padding: 0.45rem 0.75rem; border-radius: 8px;
+    background: var(--surface-2); border: 1px solid var(--line);
+    cursor: pointer; font-weight: 600; list-style: none;
+  }
+  .sidebar-toggle::-webkit-details-marker { display: none; }
+  .sidebar-toggle::after { content: '▾'; font-size: 0.9rem; color: var(--muted); rotate: -90deg; }
+  .sidebar-nav[open] > .sidebar-toggle::after { rotate: 0deg; }
+  @media (prefers-reduced-motion: no-preference) {
+    .sidebar-toggle::after { transition: rotate 150ms ease; }
+  }
   .main { padding: 1.25rem 1rem 3rem; }
   .pager { grid-template-columns: 1fr; }
   .pager-link.next { grid-column: auto; text-align: start; }
@@ -340,8 +361,13 @@ dialog.lightbox button:hover { border-color: var(--accent); }
 }
 
 export function getHelpJs() {
-  return `const dlg = document.createElement('dialog');
+  return `if (window.matchMedia('(width <= 820px)').matches) {
+  document.querySelector('.sidebar-nav')?.removeAttribute('open');
+}
+
+const dlg = document.createElement('dialog');
 dlg.className = 'lightbox';
+dlg.setAttribute('closedby', 'any');
 dlg.innerHTML = '<img alt=""><div class="lb-bar"><span class="lb-cap"></span><div class="lb-actions"><button type="button" data-lb="prev" aria-label="Previous screenshot">← Prev</button><span class="lb-count"></span><button type="button" data-lb="next" aria-label="Next screenshot">Next →</button><button type="button" data-lb="close">Close (Esc)</button></div></div>';
 document.body.appendChild(dlg);
 const lbImg = dlg.querySelector('img');
@@ -440,20 +466,25 @@ function renderShell({ activeSlug, title, chapters, roleGuides, content }) {
   <div class="layout">
     <aside class="sidebar">
       <a class="brand" href="index.html"><strong>bout.day Help</strong></a>
-      <a class="nav-link" href="/">← Back to bout.day</a>
-      <a class="nav-link ${activeSlug === 'index' ? 'active' : ''}" href="index.html">Help Center Hub</a>
-      <nav class="nav-group" aria-label="Bout-Night Walkthrough">
-        <span class="nav-label">Bout-Night Walkthrough</span>
-        ${walkLinks}
-      </nav>
-      <nav class="nav-group" aria-label="Station Guides by Role">
-        <span class="nav-label">By Officiating Role</span>
-        ${roleLinks}
-      </nav>
-      <nav class="nav-group" aria-label="Reference Guides">
-        <span class="nav-label">Reference Guides</span>
-        ${guideLinks}
-      </nav>
+      <details class="sidebar-nav" open>
+        <summary class="sidebar-toggle">Browse chapters &amp; roles</summary>
+        <div class="sidebar-nav-body">
+          <a class="nav-link" href="/">← Back to bout.day</a>
+          <a class="nav-link ${activeSlug === 'index' ? 'active' : ''}" href="index.html">Help Center Hub</a>
+          <nav class="nav-group" aria-label="Bout-Night Walkthrough">
+            <span class="nav-label">Bout-Night Walkthrough</span>
+            ${walkLinks}
+          </nav>
+          <nav class="nav-group" aria-label="Station Guides by Role">
+            <span class="nav-label">By Officiating Role</span>
+            ${roleLinks}
+          </nav>
+          <nav class="nav-group" aria-label="Reference Guides">
+            <span class="nav-label">Reference Guides</span>
+            ${guideLinks}
+          </nav>
+        </div>
+      </details>
     </aside>
     <main class="main">${content}</main>
   </div>

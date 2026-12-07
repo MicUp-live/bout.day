@@ -153,8 +153,13 @@ export function StationFrame({ ctx, role, children }) {
     <main class="page nso" data-role={role}>
       <header class="row">
         <h1>{roleNames[role] ?? role}</h1>
-        {nso.value && <span class="muted">{nso.value.official_name}</span>}
-        <span class={`badge conn-${!online.value ? 'offline' : store.connection.value}`}>{!online.value ? 'offline' : store.connection.value}</span>
+        {nso.value && nso.value.official_name && nso.value.official_name !== (roleNames[role] ?? role) && (
+          <span class="muted">{nso.value.official_name}</span>
+        )}
+        <span class={`badge status-pill conn-${!online.value ? 'offline' : store.connection.value}`}>
+          <span class="status-dot" aria-hidden="true" />
+          {!online.value ? 'Offline' : store.connection.value === 'offline' ? 'Reconnecting' : store.connection.value === 'connecting' ? 'Connecting' : 'Live'}
+        </span>
       </header>
       {status.value === 'standby' && (
         <div class="standby" role="alert">

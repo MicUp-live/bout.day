@@ -1,3 +1,4 @@
+import { useSignal } from '@preact/signals';
 import { pinnedTeam } from './roles.js';
 
 function TeamScorer({ ctx, s, team, info, compact }) {
@@ -52,7 +53,7 @@ function TeamScorer({ ctx, s, team, info, compact }) {
       </div>
       <div class="nso-grid scorer-actions">
         <button class="primary" type="button" onClick={() => send('advance_trip', { trip })}>Next trip</button>
-        <button type="button" onClick={() => send('remove_scoring_trip', { trip })}>Remove trip</button>
+        <button class="btn-remove-trip" type="button" onClick={() => send('remove_scoring_trip', { trip })}>Remove trip</button>
         {jam.star_pass_trip > 0
           ? <button type="button" onClick={() => send('clear_star_pass')}>Clear star pass</button>
           : <button type="button" onClick={() => send('record_star_pass', { trip })}>Star pass</button>}
@@ -64,6 +65,7 @@ function TeamScorer({ ctx, s, team, info, compact }) {
 
 // Sk handles either a single-team scoresheet (sk1/sk2) or a dual-team quick-score console (sk) for solo scorekeepers.
 export function Sk({ ctx, role }) {
+  const activeTeam = useSignal('home');
   const s = ctx.store.state.value;
   if (!s) return null;
   const team = pinnedTeam[role];
@@ -77,8 +79,40 @@ export function Sk({ ctx, role }) {
     );
   }
   const teams = ctx.nso.value?.teams;
+  const sideOrder = ['home', 'away'];
+  const onTabKeyDown = (e) => {
+    const idx = sideOrder.indexOf(activeTeam.value);
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % sideOrder.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + sideOrder.length) % sideOrder.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = sideOrder.length - 1;
+    if (nextIdx < 0) return;
+    e.preventDefault();
+    activeTeam.value = sideOrder[nextIdx];
+    e.currentTarget.querySelectorAll('[role="tab"]')[nextIdx]?.focus();
+  };
   return (
-    <section class="dual-scorer" aria-label="scoring">
+    <section class="dual-scorer" aria-label="scoring" data-active-team={activeTeam.value}>
+      <div class="sk-team-tabs" role="tablist" aria-label="scorekeeper team" onKeyDown={onTabKeyDown}>
+        {sideOrder.map((t) => (
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            class="sk-team-tab"
+            style={{ '--team': teams?.[t]?.color_hex }}
+            aria-selected={activeTeam.value === t}
+            tabIndex={activeTeam.value === t ? 0 : -1}
+            onClick={() => {
+              activeTeam.value = t;
+            }}
+          >
+            <span>{teams?.[t]?.name ?? t}</span>
+            <span class="badge">{s.score?.[t] ?? 0}</span>
+          </button>
+        ))}
+      </div>
       <TeamScorer ctx={ctx} s={s} team="home" info={teams?.home} compact />
       <TeamScorer ctx={ctx} s={s} team="away" info={teams?.away} compact />
     </section>

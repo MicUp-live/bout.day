@@ -247,6 +247,10 @@
   }
 
   .join-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
     margin: 0;
     font-size: 0.82rem;
     padding: 0.38rem 0.65rem;
@@ -658,13 +662,21 @@
 
   /* NSO controls: no double-tap zoom or text selection mid-jam, and every target at least 64px. */
   .nso {
-    padding: 0.75rem 1rem;
+    padding: max(0.75rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(0.75rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
     gap: 0.65rem;
 
+    & > header {
+      flex-wrap: nowrap;
+      align-items: center;
+    }
     & > header h1 {
       margin: 0;
       font-size: 1.6rem;
       text-transform: uppercase;
+    }
+    & > header .status-pill {
+      margin-inline-start: auto;
+      flex-shrink: 0;
     }
     & button {
       min-block-size: var(--tap);
@@ -887,6 +899,44 @@
     }
   }
 
+  .btn-remove-trip {
+    background: color-mix(in oklch, var(--danger) 9%, var(--surface));
+    border-color: color-mix(in oklch, var(--danger) 42%, var(--line));
+    color: color-mix(in oklch, oklch(82% 0.12 24) 70%, var(--muted));
+    box-shadow: none;
+
+    &:hover:not(:disabled) {
+      background: color-mix(in oklch, var(--danger) 16%, var(--surface-2));
+      border-color: color-mix(in oklch, var(--danger) 70%, var(--line));
+      color: oklch(86% 0.14 24);
+    }
+  }
+
+  .sk-team-tabs {
+    display: none;
+  }
+
+  .sk-team-tab {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-inline-size: 0;
+    border-block-start: 6px solid var(--team, var(--line));
+    background: color-mix(in oklch, var(--team, var(--line)) 8%, var(--surface));
+    padding: 0.65rem 0.85rem;
+    font-family: var(--font-display);
+    font-size: 1.1rem;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+
+    &[aria-selected='true'] {
+      border-color: var(--action);
+      border-block-start-color: var(--team, var(--action));
+      background: color-mix(in oklch, var(--team, var(--action)) 18%, var(--surface-2));
+    }
+  }
+
   .box-pair {
     display: grid;
     grid-template-columns: 1fr;
@@ -936,6 +986,15 @@
       min-block-size: 54px;
       font-size: 1.55rem;
     }
+    .sk-team-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.5rem;
+    }
+    .dual-scorer[data-active-team='home'] .scorer-card.away,
+    .dual-scorer[data-active-team='away'] .scorer-card.home {
+      display: none;
+    }
     .crew-card {
       padding: 0.65rem;
       gap: 0.45rem;
@@ -980,6 +1039,14 @@
 
     &:hover {
       filter: none;
+    }
+  }
+
+  @media (pointer: coarse) {
+    .btn-compact,
+    .nso .btn-compact,
+    .station-jump {
+      min-block-size: 44px;
     }
   }
 
@@ -1861,6 +1928,18 @@
     flex-wrap: wrap;
     gap: 0.35rem;
   }
+  .pbt-seat-dock {
+    position: sticky;
+    inset-block-end: 0;
+    background: var(--bg);
+    padding-block: 0.6rem max(0.5rem, env(safe-area-inset-bottom));
+    border-block-start: 1px solid var(--line);
+    z-index: 10;
+  }
+  .pbt-beep-toggle {
+    min-block-size: 44px;
+    cursor: pointer;
+  }
 
 
   /* Lineup Tracker (Both Teams + tap/hold-slide position popover) */
@@ -1906,16 +1985,17 @@
     align-items: center;
     justify-content: center;
     gap: 0.15rem;
-    touch-action: none;
+    touch-action: pan-y;
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
   }
   .plt-popover {
     position: absolute;
-    inset-block-start: 50%;
+    inset-block-start: auto;
+    inset-block-end: calc(100% + 6px);
     inset-inline-start: 50%;
-    transform: translate(-50%, -50%);
+    transform: translateX(-50%);
     z-index: 30;
     display: flex;
     align-items: center;
@@ -1929,12 +2009,12 @@
   }
   .plt-popover[data-align='left'] {
     inset-inline-start: 0;
-    transform: translateY(-50%);
+    transform: none;
   }
   .plt-popover[data-align='right'] {
     inset-inline-start: auto;
     inset-inline-end: 0;
-    transform: translateY(-50%);
+    transform: none;
   }
   .nso .nso-grid .plt-pos-btn,
   .plt-pos-btn {

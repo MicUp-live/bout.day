@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
+import { onDialogLightDismiss } from '../../components/dialogLightDismiss.js';
 import { pinnedTeam } from './roles.js';
 
 export const penaltyCodes = [
@@ -169,14 +170,41 @@ export function Pt({ ctx, role }) {
     ? ['home', 'away'].filter((t) => (nso.teams[t].roster ?? []).some((sk) => sk.number === pickedNumber.value))
     : ['home', 'away'];
 
+  const tabDefs = lockedTeam
+    ? [['number', 'pt-tab-number', 'By Number'], ['penalty', 'pt-tab-penalty', 'By Penalty']]
+    : [['team', 'pt-tab-team', 'By Team'], ['number', 'pt-tab-number', 'By Number'], ['penalty', 'pt-tab-penalty', 'By Penalty']];
+
+  const onTabKeyDown = (e) => {
+    const ids = tabDefs.map(([id]) => id);
+    const idx = ids.indexOf(tab.value);
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % ids.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + ids.length) % ids.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = ids.length - 1;
+    if (nextIdx < 0) return;
+    e.preventDefault();
+    switchTab(ids[nextIdx]);
+    e.currentTarget.querySelectorAll('[role="tab"]')[nextIdx]?.focus();
+  };
+
   return (
     <section class="stack pt-console" aria-label="penalties">
-      <div class="pt-tabs" role="tablist" aria-label="penalty entry order">
-        {!lockedTeam && (
-          <button id="pt-tab-team" type="button" role="tab" aria-selected={tab.value === 'team'} aria-controls="pt-panel" onClick={() => switchTab('team')}>By Team</button>
-        )}
-        <button id="pt-tab-number" type="button" role="tab" aria-selected={tab.value === 'number'} aria-controls="pt-panel" onClick={() => switchTab('number')}>By Number</button>
-        <button id="pt-tab-penalty" type="button" role="tab" aria-selected={tab.value === 'penalty'} aria-controls="pt-panel" onClick={() => switchTab('penalty')}>By Penalty</button>
+      <div class="pt-tabs" role="tablist" aria-label="penalty entry order" onKeyDown={onTabKeyDown}>
+        {tabDefs.map(([id, domId, label]) => (
+          <button
+            key={id}
+            id={domId}
+            type="button"
+            role="tab"
+            aria-selected={tab.value === id}
+            aria-controls="pt-panel"
+            tabIndex={tab.value === id ? 0 : -1}
+            onClick={() => switchTab(id)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       <div class="pt-crumbs row">
@@ -263,7 +291,7 @@ export function Pt({ ctx, role }) {
         </div>
       )}
 
-      <dialog ref={editDialog} aria-label="edit recent penalty">
+      <dialog ref={editDialog} closedby="any" onClick={onDialogLightDismiss} aria-label="edit recent penalty">
         {recent && (
           <form class="stack" onSubmit={saveEdit}>
             <h2>Edit Penalty</h2>

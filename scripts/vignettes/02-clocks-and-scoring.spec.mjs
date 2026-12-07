@@ -70,7 +70,18 @@ test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeou
 
   // 3. Showcase split Home/Away Scorekeepers (sk1, sk2) and Solo SK on phone
   await sk.page.setViewportSize(VIEWPORTS.phone);
-  await expect(sk.page.getByRole('button', { name: 'Next trip' }).first()).toBeVisible();
+  const skTablist = sk.page.getByRole('tablist', { name: 'scorekeeper team' });
+  await expect(skTablist).toBeVisible();
+  const homeTab = skTablist.getByRole('tab').first();
+  const awayTab = skTablist.getByRole('tab').nth(1);
+  await homeTab.focus();
+  await sk.page.keyboard.press('ArrowRight');
+  await expect(awayTab).toHaveAttribute('aria-selected', 'true');
+  await expect(awayCard).toBeVisible();
+  await expect(homeCard).toBeHidden();
+  await sk.page.keyboard.press('ArrowLeft');
+  await expect(homeTab).toHaveAttribute('aria-selected', 'true');
+  await expect(homeCard).toBeVisible();
   await wt.step(
     'Split vs. Solo Scorekeeper layouts (sk1 Home, sk2 Away, sk Both Teams on phone)',
     { 'sk1-home': sk1.page, 'sk2-away': sk2.page, 'sk-both-phone': sk.page },

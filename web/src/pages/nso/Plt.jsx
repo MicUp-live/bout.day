@@ -1,5 +1,6 @@
 import { useRef } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
+import { onDialogLightDismiss } from '../../components/dialogLightDismiss.js';
 import { pinnedTeam } from './roles.js';
 
 export function lineupTarget(s) {
@@ -152,6 +153,21 @@ export function Plt({ ctx, role }) {
     injuryDialog.current?.close();
   };
 
+  const onTeamTabKeyDown = (e) => {
+    const teams = ['home', 'away'];
+    const idx = teams.indexOf(team);
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % teams.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + teams.length) % teams.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = teams.length - 1;
+    if (nextIdx < 0) return;
+    e.preventDefault();
+    activeTeam.value = teams[nextIdx];
+    openSkater.value = null;
+    e.currentTarget.querySelectorAll('[role="tab"]')[nextIdx]?.focus();
+  };
+
   return (
     <section class="stack plt-console" aria-label="lineup">
       <div class="row" style={{ justifyContent: 'space-between' }}>
@@ -162,13 +178,14 @@ export function Plt({ ctx, role }) {
       </div>
 
       {!lockedTeam && (
-        <div class="plt-team-tabs" role="tablist" aria-label="lineup team">
+        <div class="plt-team-tabs" role="tablist" aria-label="lineup team" onKeyDown={onTeamTabKeyDown}>
           {['home', 'away'].map((t) => (
             <button
               key={t}
               type="button"
               role="tab"
               aria-selected={team === t}
+              tabIndex={team === t ? 0 : -1}
               class="plt-team-tab"
               style={{ '--team': nso.teams[t].color_hex }}
               onClick={() => {
@@ -262,7 +279,7 @@ export function Plt({ ctx, role }) {
         Save {!lockedTeam ? `${teamInfo?.name ?? team} ` : ''}lineup ({countOf(team)}/5)
       </button>
 
-      <dialog ref={injuryDialog} aria-label="record skater injury">
+      <dialog ref={injuryDialog} closedby="any" onClick={onDialogLightDismiss} aria-label="record skater injury">
         <form class="stack" onSubmit={recordInjury}>
           <h2>Record Injury (3-Jam Sit-Out)</h2>
           <p class="muted">Marks the skater ineligible for the next 3 jams (and stops the jam if currently running).</p>

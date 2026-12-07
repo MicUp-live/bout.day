@@ -6,6 +6,7 @@ import { panels, StationFrame, useStation } from './nso/Station.jsx';
 import { penaltyCodes } from './nso/Pt.jsx';
 import { roleNames, stationGroups } from './nso/roles.js';
 import { QrCode } from '../components/QrCode.jsx';
+import { onDialogLightDismiss } from '../components/dialogLightDismiss.js';
 
 function PenaltyAudit({ ctx, onBack }) {
   const filter = useSignal('all');
@@ -84,7 +85,7 @@ function PenaltyAudit({ ctx, onBack }) {
         </ul>
       )}
 
-      <dialog ref={dialog} aria-label="edit penalty">
+      <dialog ref={dialog} aria-label="edit penalty" closedby="any" onClick={onDialogLightDismiss}>
         {editing.value && (
           <form class="stack" onSubmit={saveEdit}>
             <h2>Edit Penalty</h2>
@@ -147,6 +148,7 @@ function RolePeek({ ctx, role, holder, boutId, onBack, onRefresh }) {
   const locked = useSignal(false);
   const busy = useSignal(false);
   const confirmTake = useRef(null);
+  const confirmRevoke = useRef(null);
   const Panel = panels[role];
   const panelCtx = locked.value ? ctx : { ...ctx, send: () => Promise.resolve() };
 
@@ -158,6 +160,16 @@ function RolePeek({ ctx, role, holder, boutId, onBack, onRefresh }) {
         await onRefresh();
       }
       locked.value = true;
+    } finally {
+      busy.value = false;
+    }
+  };
+
+  const executeRevoke = async () => {
+    busy.value = true;
+    try {
+      await post(`/api/bouts/${boutId}/role-locks/revoke`, { role });
+      await onRefresh();
     } finally {
       busy.value = false;
     }
@@ -183,20 +195,44 @@ function RolePeek({ ctx, role, holder, boutId, onBack, onRefresh }) {
           <strong>{roleNames[role] ?? role}</strong>
           <span class="muted">{locked.value ? 'Control active (station locked out)' : holder ? `Read-only · held by ${holder}` : 'Read-only · station open'}</span>
         </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={locked.value}
-          class={locked.value ? 'btn-compact danger' : 'btn-compact primary'}
-          disabled={busy.value}
-          onClick={toggleLock}
-        >
-          {locked.value ? 'Release control' : 'Take control'}
-        </button>
+        <div class="row">
+          {holder && !locked.value && (
+            <button
+              type="button"
+              class="btn-compact danger"
+              disabled={busy.value}
+              onClick={() => confirmRevoke.current?.showModal()}
+            >
+              Revoke
+            </button>
+          )}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={locked.value}
+            class={locked.value ? 'btn-compact danger' : 'btn-compact primary'}
+            disabled={busy.value}
+            onClick={toggleLock}
+          >
+            {locked.value ? 'Release control' : 'Take control'}
+          </button>
+        </div>
       </div>
       <fieldset class="peek-fieldset" disabled={!locked.value}>
         <Panel ctx={panelCtx} role={role} readOnly={!locked.value} />
       </fieldset>
+      <dialog ref={confirmRevoke} aria-label="confirm revoke station">
+        {holder && (
+          <form method="dialog" class="stack">
+            <h2>Revoke {holder}?</h2>
+            <p class="muted">{holder} will lose control of {roleNames[role] ?? role}.</p>
+            <div class="row">
+              <button type="submit" value="cancel">Cancel</button>
+              <button class="danger" type="submit" value="confirm" onClick={() => void executeRevoke()}>Revoke</button>
+            </div>
+          </form>
+        )}
+      </dialog>
       <dialog ref={confirmTake} aria-label="confirm take control">
         <form method="dialog" class="stack">
           <h2>Take control from {holder}?</h2>
@@ -216,16 +252,18 @@ function CrewHub({ ctx, boutId, code }) {
   const statsbook = useSignal(null);
   const error = useSignal('');
   const view = useSignal('hub'); // 'hub' | 'penalties' | <role>
+  const copied = useSignal(false);
+  const copyTimer = useRef(null);
   const confirmFinal = useRef(null);
   const confirmPin = useRef(null);
-  const confirmRevoke = useRef(null);
-  const revoking = useSignal(null);
   const qrDialog = useRef(null);
   const removeDialog = useRef(null);
   const removeTeam = useSignal('home');
   const rosterDialog = useRef(null);
   const rosterTeam = useSignal('home');
   const rosterText = useSignal('');
+
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
 
   const load = async () => {
     try {
@@ -291,9 +329,28 @@ function CrewHub({ ctx, boutId, code }) {
           <button class="btn-compact" type="button" onClick={() => confirmPin.current?.showModal()}>New PIN</button>
         </div>
       </div>
-      <p class="join-strip">
-        <span class="muted">Join link</span> <a href={joinUrl}>{joinUrl}</a>
-      </p>
+      <div class="join-strip row">
+        <span class="muted">Crew join link</span>
+        <button
+          class="btn-compact"
+          type="button"
+          onClick={async () => {
+            if (!navigator.clipboard?.writeText) return;
+            try {
+              await navigator.clipboard.writeText(joinUrl);
+              copied.value = true;
+              clearTimeout(copyTimer.current);
+              copyTimer.current = setTimeout(() => {
+                copied.value = false;
+              }, 2000);
+            } catch {
+              // Clipboard access can be denied outside secure contexts.
+            }
+          }}
+        >
+          {copied.value ? 'Copied!' : 'Copy link'}
+        </button>
+      </div>
       <div class="display-chips row">
         <span class="muted">Displays</span>
         <a class="chip-link" href={`/b/${code}`} target="_blank" rel="noopener">Fans</a>
@@ -337,18 +394,6 @@ function CrewHub({ ctx, boutId, code }) {
                         <span class={st.official_name ? 'station-holder' : 'muted'}>{st.official_name || 'open'}</span>
                       </span>
                     </button>
-                    {st.official_name && (
-                      <button
-                        class="btn-compact danger"
-                        type="button"
-                        onClick={() => {
-                          revoking.value = st;
-                          confirmRevoke.current?.showModal();
-                        }}
-                      >
-                        Revoke
-                      </button>
-                    )}
                   </li>
                 ))}
               </ul>
@@ -387,7 +432,7 @@ function CrewHub({ ctx, boutId, code }) {
         {statsbook.value?.url && <a class="chip-link" href={statsbook.value.url}>Download StatsBook</a>}
       </div>
       {error.value && <p class="error" role="alert">{error.value}</p>}
-      <dialog ref={qrDialog} class="qr-dialog" aria-label="crew join qr">
+      <dialog ref={qrDialog} class="qr-dialog" aria-label="crew join qr" closedby="any" onClick={onDialogLightDismiss}>
         <div class="stack qr-dialog-body">
           <h2>Join NSO Crew</h2>
           <QrCode value={joinUrl} size={240} label="NSO crew join QR code" />
@@ -396,7 +441,7 @@ function CrewHub({ ctx, boutId, code }) {
           <button class="primary" type="button" onClick={() => qrDialog.current?.close()}>Done</button>
         </div>
       </dialog>
-      <dialog ref={rosterDialog} aria-label="edit bout rosters">
+      <dialog ref={rosterDialog} aria-label="edit bout rosters" closedby="any" onClick={onDialogLightDismiss}>
         {ctx.nso.value && (
           <form
             class="stack"
@@ -507,18 +552,6 @@ function CrewHub({ ctx, boutId, code }) {
             <button class="primary" type="submit" value="confirm" onClick={act(() => post(`/api/bouts/${boutId}/rotate-pin`))}>Generate new PIN</button>
           </div>
         </form>
-      </dialog>
-      <dialog ref={confirmRevoke} aria-label="confirm revoke station">
-        {revoking.value && (
-          <form method="dialog" class="stack">
-            <h2>Revoke {revoking.value.official_name}?</h2>
-            <p class="muted">{revoking.value.official_name} will lose control of {roleNames[revoking.value.role] ?? revoking.value.role}.</p>
-            <div class="row">
-              <button type="submit" value="cancel">Cancel</button>
-              <button class="danger" type="submit" value="confirm" onClick={act(() => post(`/api/bouts/${boutId}/role-locks/revoke`, { role: revoking.value.role }))}>Revoke</button>
-            </div>
-          </form>
-        )}
       </dialog>
       <dialog ref={confirmFinal} aria-label="finalize bout">
         <form method="dialog" class="stack">

@@ -26,6 +26,7 @@
     --radius: 14px;
     --radius-sm: 10px;
     --tap: 64px;
+    --target-size: 24px;
     --font-display: 'Barlow Condensed', 'Arial Narrow', 'DIN Condensed', system-ui, sans-serif;
     --font: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
     --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
@@ -42,6 +43,12 @@
   /* OBS overlays composite over video, so the canvas itself must be fully transparent. */
   :root:has([data-mode='overlay']) {
     background: rgb(0 0 0 / 0);
+  }
+
+  @media (pointer: coarse) {
+    :root {
+      --target-size: 44px;
+    }
   }
 }
 
@@ -68,6 +75,11 @@
     font-family: var(--font-display);
     letter-spacing: 0.02em;
     line-height: 1.1;
+    text-wrap: balance;
+  }
+
+  :where(p, li) {
+    text-wrap: pretty;
   }
 
   :where(a) {
@@ -140,6 +152,12 @@
     }
   }
 
+  :where(label:has(input[type='checkbox'], input[type='radio'])) {
+    min-block-size: var(--target-size);
+    display: inline-flex;
+    align-items: center;
+  }
+
   :where(dialog) {
     background: var(--surface);
     color: var(--text);
@@ -148,9 +166,15 @@
     box-shadow: 0 24px 64px rgb(0 0 0 / 0.65);
     max-inline-size: min(92vw, 36rem);
 
+    &:modal {
+      overscroll-behavior: contain;
+    }
+
     &::backdrop {
       background: rgb(4 6 10 / 0.72);
       backdrop-filter: blur(4px);
+      overflow: hidden;
+      overscroll-behavior: contain;
     }
   }
 

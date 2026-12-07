@@ -122,6 +122,7 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
   await boutRow.getByRole('link', { name: 'Head NSO console' }).click();
   const pin = (await hnso.getByTestId('join-pin').textContent()).trim();
 
+  await expect(hnso.getByRole('button', { name: 'Copy link' })).toBeVisible();
   await wt.step(
     'Head NSO Hub ready with bout PIN and display launchers',
     { 'hnso-tablet': hnso },
@@ -210,12 +211,14 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
   await hnsoPhone.close();
 
   // Start Jam 1 so HNSO safe peek + Take control lockout can be demonstrated live
+  await expect(hnso.locator('.station-tile').getByRole('button', { name: 'Revoke' })).toHaveCount(0);
   await sbo.page.getByRole('button', { name: 'Start jam' }).click();
   await expect(sbo.page.locator('.phase-line')).toContainText('Period 1 · Jam 1 · Jam');
 
   await hnso.getByRole('button', { name: /Scoreboard Operator/ }).click();
   const takeSwitch = hnso.getByRole('switch', { name: 'Take control' });
   await expect(takeSwitch).toHaveAttribute('aria-checked', 'false');
+  await expect(hnso.locator('.peek-bar').getByRole('button', { name: 'Revoke' })).toBeVisible();
   await wt.step(
     'HNSO safe read-only peek into an active station',
     { 'hnso-peek-sbo': hnso },

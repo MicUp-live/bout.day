@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { useComputed, useSignal } from '@preact/signals';
+import { onDialogLightDismiss } from '../../components/dialogLightDismiss.js';
 import { now } from '../../state/clockSync.js';
 import { formatClock } from '../../state/optimisticReducer.js';
 
@@ -72,7 +73,7 @@ export function Pbt({ ctx }) {
 
   return (
     <section class="stack" aria-label="penalty box">
-      <label class="row"><input type="checkbox" checked={sound.value} onChange={(e) => (sound.value = e.currentTarget.checked)} /> Beep at Stand and Done</label>
+      <label class="row pbt-beep-toggle"><input type="checkbox" checked={sound.value} onChange={(e) => (sound.value = e.currentTarget.checked)} /> Beep at Stand and Done</label>
       <div class="box-pair">
       {['home', 'away'].map((t) => (
         <div key={t} class="card box-card" style={{ '--team': nso.teams[t].color_hex }}>
@@ -103,20 +104,22 @@ export function Pbt({ ctx }) {
         </div>
       ))}
       </div>
-      <h2>Seat a skater</h2>
-      <div class="row" role="radiogroup" aria-label="team">
-        {['home', 'away'].map((t) => (
-          <button key={t} type="button" role="radio" aria-checked={team.value === t} onClick={() => (team.value = t)}>{nso.teams[t].name}</button>
-        ))}
+      <div class="pbt-seat-dock stack">
+        <h2>Seat a skater</h2>
+        <div class="row" role="radiogroup" aria-label="team">
+          {['home', 'away'].map((t) => (
+            <button key={t} type="button" role="radio" aria-checked={team.value === t} onClick={() => (team.value = t)}>{nso.teams[t].name}</button>
+          ))}
+        </div>
+        <div class="nso-grid skaters">
+          {roster(team.value).map((sk) => (
+            <button key={sk.id} type="button" disabled={seated.has(sk.id)} onClick={() => send('start_box_trip', { team: team.value, skater_id: sk.id, penalties: 1 })}>
+              <strong>{sk.number}</strong>
+            </button>
+          ))}
+        </div>
       </div>
-      <div class="nso-grid skaters">
-        {roster(team.value).map((sk) => (
-          <button key={sk.id} type="button" disabled={seated.has(sk.id)} onClick={() => send('start_box_trip', { team: team.value, skater_id: sk.id, penalties: 1 })}>
-            <strong>{sk.number}</strong>
-          </button>
-        ))}
-      </div>
-      <dialog ref={subDialog} aria-label="substitute box skater">
+      <dialog ref={subDialog} closedby="any" onClick={onDialogLightDismiss} aria-label="substitute box skater">
         {subTrip.value && (
           <form class="stack" onSubmit={confirmSub}>
             <h2>Substitute #{number(subTrip.value.team, subTrip.value.trip.skater_id)}</h2>

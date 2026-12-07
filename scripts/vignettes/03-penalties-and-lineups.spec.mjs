@@ -79,7 +79,9 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
   await pt.page.getByRole('button', { name: /^B Back block$/ }).click();
   await expect(pt.page.getByText(/Track Titans #7 B/)).toBeVisible();
 
-  await pt.page.getByRole('tab', { name: 'By Number' }).click();
+  await pt.page.getByRole('tab', { name: 'By Team' }).focus();
+  await pt.page.keyboard.press('ArrowRight');
+  await expect(pt.page.getByRole('tab', { name: 'By Number' })).toHaveAttribute('aria-selected', 'true');
   const ptByNumber = pt.page;
   await wt.step(
     'Penalty Tracker alternate entry: By Number tab',
@@ -89,7 +91,8 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
       roles: ['penalty-tracker'],
     },
   );
-  await pt.page.getByRole('tab', { name: 'By Penalty' }).click();
+  await pt.page.keyboard.press('ArrowRight');
+  await expect(pt.page.getByRole('tab', { name: 'By Penalty' })).toHaveAttribute('aria-selected', 'true');
   await wt.step(
     'Penalty Tracker alternate entry: By Penalty tab',
     { 'pt-by-penalty': pt.page },
