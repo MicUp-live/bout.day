@@ -60,9 +60,10 @@ test('bench coach multi-device join, live box timer, J/P/B rest tracker, synced 
   await pt.page.getByRole('button', { name: /^B Back block$/ }).click();
   await pbt.page.locator('.box-card.home .nso-grid.skaters').getByRole('button', { name: /^12\b/ }).click();
 
-  // Verify live Active Penalty Box strip + J/P/B + On/— rest tracker on Coach 1A.
-  await expect(coach1A.page.getByTestId('coach-active-box')).toBeVisible();
-  await expect(coach1A.page.getByTestId('coach-active-box')).toContainText('#12');
+  // Verify live inline Penalty Box timer + highlight + J/P/B + On/— rest tracker on Coach 1A.
+  await expect(coach1A.page.locator('tr[data-skater-num="12"]')).toHaveAttribute('data-in-box', 'true');
+  await expect(coach1A.page.getByTestId('box-12')).toContainText('Seated');
+  await expect(coach1A.page.getByTestId('box-12')).toContainText(/0:\d\d/);
   await expect(coach1A.page.getByTestId('rest-3')).toHaveText('On');
   await expect(coach1A.page.getByTestId('rest-45')).toHaveText('—');
   await expect(coach1A.page.getByTestId('pen-12')).toHaveText('1');

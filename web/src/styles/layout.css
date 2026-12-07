@@ -2470,40 +2470,21 @@
       font-size: 0.88rem;
     }
 
-    /* Pinned Active Box strip */
-    .coach-box-strip {
-      position: sticky;
-      inset-block-start: 0.5rem;
-      z-index: 5;
-      border: 1.5px solid var(--warn);
-      background: color-mix(in oklch, var(--warn) 10%, var(--surface));
-      gap: 0.5rem;
-    }
-    .coach-box-list {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
-      gap: 0.5rem;
-    }
-    .coach-box-card {
-      justify-content: space-between;
+    /* Inline Penalty Box countdown inside roster rows */
+    .coach-box-inline-wrap {
       align-items: center;
-      padding: 0.55rem 0.75rem;
-      border-radius: var(--radius-sm);
-      background: var(--surface-2);
-      border: 1px solid var(--line-strong);
-      gap: 0.5rem;
-    }
-    .coach-box-num {
-      font-size: 1.25rem;
-      font-weight: 800;
+      gap: 0.35rem;
+      flex-wrap: nowrap;
     }
     .coach-box-timer {
-      font-size: clamp(1.5rem, 4vw, 2.1rem);
+      font-size: 1rem;
       font-weight: 800;
       line-height: 1;
-      padding: 0.2rem 0.45rem;
+      padding: 0.18rem 0.45rem;
       border-radius: 6px;
-      color: var(--accent-bright);
+      background: color-mix(in oklch, var(--warn) 18%, var(--surface-2));
+      border: 1px solid var(--warn);
+      color: var(--warn);
 
       &[data-cue='stand'] {
         background: var(--warn);
@@ -2512,6 +2493,7 @@
       &[data-cue='done'] {
         background: var(--ok);
         color: var(--ok-ink);
+        border-color: var(--ok);
       }
     }
 
@@ -2607,6 +2589,13 @@
       &:hover td,
       &:hover th {
         background: color-mix(in oklch, var(--accent) 8%, var(--surface));
+      }
+      &[data-in-box='true']:not([data-plan-pos]) td,
+      &[data-in-box='true']:not([data-plan-pos]) th {
+        background: color-mix(in oklch, var(--warn) 14%, var(--surface));
+      }
+      &[data-in-box='true']:not([data-plan-pos]) th {
+        box-shadow: inset 5px 0 0 var(--warn);
       }
       &[data-plan-pos='jammer'] td,
       &[data-plan-pos='jammer'] th {

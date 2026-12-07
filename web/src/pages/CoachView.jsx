@@ -339,7 +339,12 @@ export function CoachView({ code, role }) {
   const activeBox = data.box ?? [];
   const rosterMetrics = computeRosterMetrics(data, liveState);
   const byId = new Map(rosterMetrics.map((sk) => [sk.id, sk]));
-  const inBoxIds = new Set(activeBox.flatMap((b) => [b.skater_id, b.substituted_by].filter(Boolean)));
+  const boxBySkater = new Map();
+  for (const trip of activeBox) {
+    if (trip.skater_id) boxBySkater.set(trip.skater_id, trip);
+    if (trip.substituted_by) boxBySkater.set(trip.substituted_by, trip);
+  }
+  const inBoxIds = new Set(boxBySkater.keys());
 
   const sortedRoster = rosterMetrics.toSorted((a, b) => {
     if (sortBy.value === 'rest') {
@@ -518,33 +523,6 @@ export function CoachView({ code, role }) {
         </div>
       </section>
 
-      {activeBox.length > 0 && (
-        <section class="card coach-box-strip stack" aria-label="active penalty box" data-testid="coach-active-box">
-          <div class="row coach-section-head">
-            <h2>Active Penalty Box ({activeBox.length})</h2>
-          </div>
-          <div class="coach-box-list">
-            {activeBox.map((trip) => {
-              const sk = byId.get(trip.skater_id);
-              const sub = trip.substituted_by ? byId.get(trip.substituted_by) : null;
-              return (
-                <div key={trip.box_trip_id} class="coach-box-card row">
-                  <div class="row">
-                    <strong class="coach-box-num mono">
-                      #{sk?.number ?? '?'}
-                      {sub ? ` (sub #${sub.number})` : ''}
-                    </strong>
-                    <span class="badge">{trip.role || 'blocker'}</span>
-                    <span class="badge coach-box-state">{boxTripStatus(trip)}</span>
-                  </div>
-                  {trip.in_queue ? <span class="badge">Queued</span> : <BoxCountdown trip={trip} />}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
       <section class="card coach-roster stack" aria-labelledby="coach-roster-heading" data-testid="coach-next-jam">
         <div class="row coach-section-head">
           <div class="row coach-roster-title">
@@ -629,12 +607,13 @@ export function CoachView({ code, role }) {
                 <th scope="col">B</th>
                 <th scope="col">Total</th>
                 <th scope="col">Rest</th>
-                <th scope="col">Penalties</th>
+                <th scope="col">Penalties / Box</th>
               </tr>
             </thead>
             <tbody>
               {sortedRoster.map((sk) => {
                 const assignedPos = assignedPosOf(sk.id);
+                const boxTrip = boxBySkater.get(sk.id);
                 const penClass = sk.ineligible || sk.penalties >= 6
                   ? 'coach-pen-danger'
                   : sk.penalties === 5
@@ -646,6 +625,7 @@ export function CoachView({ code, role }) {
                     class={`coach-roster-row ${sk.ineligible ? 'coach-row-ineligible' : ''}`}
                     data-skater-num={sk.number}
                     data-plan-pos={assignedPos || undefined}
+                    data-in-box={boxTrip ? 'true' : undefined}
                     onClick={(e) => {
                       if (e.target.closest('button')) return;
                       tapSkater(sk.id);
@@ -681,7 +661,12 @@ export function CoachView({ code, role }) {
                       <div class="row coach-pen-cell">
                         <span class={`badge mono ${penClass}`} data-testid={`pen-${sk.number}`}>{sk.penalties}</span>
                         {sk.ineligibleReason && <span class="badge coach-pen-danger">{sk.ineligibleReason}</span>}
-                        {inBoxIds.has(sk.id) && <span class="badge coach-box-inline">Box</span>}
+                        {boxTrip && (
+                          <span class="coach-box-inline-wrap row" data-testid={`box-${sk.number}`}>
+                            <span class="badge coach-box-inline">{boxTripStatus(boxTrip)}</span>
+                            {!boxTrip.in_queue && <BoxCountdown trip={boxTrip} />}
+                          </span>
+                        )}
                       </div>
                     </td>
                   </tr>
