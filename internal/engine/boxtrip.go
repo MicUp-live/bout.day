@@ -73,6 +73,10 @@ func (b BoxTrip) expiryMs() (int64, bool) {
 }
 
 func (g *Game) StartBoxTrip(serverNowMs int64, team TeamSide, skaterID string, penalties int) (BoxTripID, error) {
+	return g.StartBoxTripWithRole(serverNowMs, team, skaterID, penalties, "")
+}
+
+func (g *Game) StartBoxTripWithRole(serverNowMs int64, team TeamSide, skaterID string, penalties int, roleOverride SkaterRole) (BoxTripID, error) {
 	if err := g.validateStartBoxTrip(serverNowMs, team, penalties); err != nil {
 		return 0, err
 	}
@@ -84,6 +88,9 @@ func (g *Game) StartBoxTrip(serverNowMs int64, team TeamSide, skaterID string, p
 	}
 
 	role := g.boxRoleForSkater(team, skaterID)
+	if roleOverride == RoleJammer || roleOverride == RoleBlocker {
+		role = roleOverride
+	}
 	codes, linkedIdx, forceBlocker := g.linkPendingPenalties(team, skaterID, penalties, jamActive)
 	if forceBlocker {
 		role = RoleBlocker

@@ -1614,3 +1614,34 @@ func verifyRemovePenaltySyncsBoxAndFoulOut(t *testing.T) {
 		t.Fatalf("SafetyRemoved must keep RemovedFromPlay=true after FouledOut clears, sk=%+v tr=%+v", sk, tr)
 	}
 }
+
+// Story: when PLT is unstaffed (no lineup recorded), PBT can seat both jammers with an explicit Jammer role override
+// and trigger a standard opposing-jammer box exchange.
+func TestPBTCanSeatJammersIndependentlyWithoutLineup(t *testing.T) {
+	game := newGame(t, engine.StandardFlatTrackRules())
+	must(t, game.SetTeamRoster(engine.Home, []engine.Skater{{ID: "h1", Number: "1"}}))
+	must(t, game.SetTeamRoster(engine.Away, []engine.Skater{{ID: "a1", Number: "2"}}))
+	must(t, game.StartJam(1_000))
+	idHome, err := game.StartBoxTripWithRole(5_000, engine.Home, "h1", 1, engine.RoleJammer)
+	must(t, err)
+	idAway, err := game.StartBoxTripWithRole(15_000, engine.Away, "a1", 1, engine.RoleJammer)
+	must(t, err)
+	var homeTrip, awayTrip engine.BoxTrip
+	for _, bt := range game.BoxTrips(15_000) {
+		switch bt.ID {
+		case idHome:
+			homeTrip = bt
+		case idAway:
+			awayTrip = bt
+		}
+	}
+	if homeTrip.Role != engine.RoleJammer || awayTrip.Role != engine.RoleJammer {
+		t.Fatalf("expected both trips to record RoleJammer, got home=%q away=%q", homeTrip.Role, awayTrip.Role)
+	}
+	if !homeTrip.Ended {
+		t.Fatalf("first jammer should be immediately releasable on opposing jammer arrival, got %+v", homeTrip)
+	}
+	if rem := awayTrip.RemainingMs(15_000); rem != 10_000 {
+		t.Fatalf("second jammer should owe the 10s served by the first jammer, got %dms", rem)
+	}
+}

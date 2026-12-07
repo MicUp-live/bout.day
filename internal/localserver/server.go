@@ -248,7 +248,21 @@ func (o *LocalObjects) RegisterRoutes(mux *http.ServeMux) {
 	files := noDirFS{http.Dir(o.dir)}
 	mux.Handle("POST /_local/objects", o)
 	mux.Handle("GET /sponsors/", http.StripPrefix("/", http.FileServer(files)))
-	mux.Handle("GET /_local/statsbooks/", http.StripPrefix("/_local/", http.FileServer(files)))
+	statsbooks := http.StripPrefix("/_local/", http.FileServer(files))
+	mux.Handle("GET /_local/statsbooks/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if o.verifySession != nil {
+			c, err := r.Cookie(service.SessionCookie)
+			if err != nil {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			if _, err := o.verifySession(c.Value); err != nil {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+		}
+		statsbooks.ServeHTTP(w, r)
+	}))
 }
 
 type noDirFS struct{ fs http.FileSystem }

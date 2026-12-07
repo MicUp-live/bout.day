@@ -59,6 +59,7 @@ function RosterSkaterMeta({ calledUnseated, jamCodes, total }) {
 // releases skaters, and surfaces a read-only feed of PT-recorded penalties as a soft cue.
 export function Pbt({ ctx }) {
   const sound = useSignal(false);
+  const seatAsJammer = useSignal('');
   const subTrip = useSignal(null);
   const subDialog = useRef(null);
   const { s, nso } = usePenaltyCountSync(ctx);
@@ -145,7 +146,17 @@ export function Pbt({ ctx }) {
                 );
               })}
               <div class="pbt-seat-inline stack">
-                <span class="pbt-seat-label">Seat {nso.teams[t].name} skater</span>
+                <div class="row crew-head">
+                  <span class="pbt-seat-label">Seat {nso.teams[t].name} skater</span>
+                  <button
+                    type="button"
+                    class="btn-compact"
+                    aria-pressed={seatAsJammer.value === t}
+                    onClick={() => (seatAsJammer.value = seatAsJammer.value === t ? '' : t)}
+                  >
+                    {seatAsJammer.value === t ? 'Jammer ✓' : 'Seat as Jammer'}
+                  </button>
+                </div>
                 <div class="nso-grid skaters pbt-roster">
                   {roster(t).map((sk) => {
                     const isSeated = seated.has(sk.id);
@@ -158,7 +169,11 @@ export function Pbt({ ctx }) {
                         type="button"
                         disabled={isSeated}
                         data-called={calledUnseated ? 'true' : undefined}
-                        onClick={() => send('start_box_trip', { team: t, skater_id: sk.id, penalties: 1 })}
+                        onClick={() => {
+                          const roleOverride = seatAsJammer.value === t ? 'jammer' : undefined;
+                          if (roleOverride) seatAsJammer.value = '';
+                          send('start_box_trip', { team: t, skater_id: sk.id, penalties: 1, ...(roleOverride ? { role: roleOverride } : {}) });
+                        }}
                       >
                         <strong>{sk.number}</strong>
                         <RosterSkaterMeta calledUnseated={calledUnseated} jamCodes={jamCodes} total={total} />

@@ -27,8 +27,15 @@ jobs:
           path: web/dist
           retention-days: 1
 
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+      - run: JAMLINE_SKIP_DB_TESTS=1 mise run check
+
   build-binaries:
-    needs: build-web
+    needs: [build-web, verify]
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false

@@ -71,6 +71,7 @@ type Command struct {
 	PenaltyID         string         `json:"penalty_id,omitempty"`
 	RequesterSkaterID string         `json:"requester_skater_id,omitempty"`
 	Code              string         `json:"code,omitempty"`
+	Role              string         `json:"role,omitempty"`
 	CaptainServed     bool           `json:"captain_served,omitempty"`
 	Reason            string         `json:"reason,omitempty"`
 	Roster            []RosterSkater `json:"roster,omitempty"`
@@ -726,7 +727,10 @@ func applyBoxCommand(g *engine.Game, cmd Command, team engine.TeamSide) (created
 	var err error
 	switch cmd.Type {
 	case "start_box_trip":
-		ids.boxTrip, err = g.StartBoxTrip(at, team, cmd.SkaterID, cmd.Penalties)
+		if cmd.Role != "" && cmd.Role != string(engine.RoleJammer) && cmd.Role != string(engine.RoleBlocker) {
+			return ids, ErrInvalidCommand
+		}
+		ids.boxTrip, err = g.StartBoxTripWithRole(at, team, cmd.SkaterID, cmd.Penalties, engine.SkaterRole(cmd.Role))
 	case "add_box_trip_penalty":
 		ids.boxTrip, err = bt, g.AddBoxTripPenalty(at, bt)
 	case "remove_box_trip_penalty":

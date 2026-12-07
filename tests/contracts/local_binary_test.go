@@ -330,13 +330,25 @@ func assertLocalObjectSecurity(t *testing.T, baseURL string, authed *http.Client
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("GET uploaded sponsor %q: got %d, want 200", validKey, res.StatusCode)
 	}
-	for _, dirPath := range []string{"/sponsors/", "/sponsors/" + userID + "/", "/_local/statsbooks/"} {
+	for _, dirPath := range []string{"/sponsors/", "/sponsors/" + userID + "/"} {
 		dres, err := http.Get(baseURL + dirPath)
 		must(t, err)
 		_ = dres.Body.Close()
 		if dres.StatusCode != http.StatusNotFound {
 			t.Fatalf("directory listing %s must return 404, got %d", dirPath, dres.StatusCode)
 		}
+	}
+	unauthedStats, err := http.Get(baseURL + "/_local/statsbooks/")
+	must(t, err)
+	_ = unauthedStats.Body.Close()
+	if unauthedStats.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated /_local/statsbooks/ must return 401, got %d", unauthedStats.StatusCode)
+	}
+	authedStats, err := authed.Get(baseURL + "/_local/statsbooks/")
+	must(t, err)
+	_ = authedStats.Body.Close()
+	if authedStats.StatusCode != http.StatusNotFound {
+		t.Fatalf("authenticated directory listing /_local/statsbooks/ must return 404, got %d", authedStats.StatusCode)
 	}
 }
 
