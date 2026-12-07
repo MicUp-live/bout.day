@@ -17,4 +17,5 @@ eval "$(aws configure export-credentials --format env)"
 DSQL_ENDPOINT="$endpoint" AWS_REGION="${region%.on.aws}" go run ./cmd/migrate
 # Sponsor uploads and separately published Help Center share the site bucket, so the SPA sync must never delete them.
 aws s3 sync web/dist "s3://$bucket" --delete --exclude "sponsors/*" --exclude "docs/help/*"
+mise run docs:publish
 aws cloudfront create-invalidation --distribution-id "$distribution" --paths "/*"
