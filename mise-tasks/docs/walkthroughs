@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Regenerate committed multi-story Help Center and UI screenshots in web/public/docs/help"
+#MISE description="Generate multi-story Help Center and UI screenshots in web/public/docs/help for local review or publishing"
 #MISE depends=["db:migrate"]
 set -euo pipefail
 

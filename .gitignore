@@ -11,6 +11,7 @@ web/dist/
 coverage.out
 web/playwright-report/
 web/test-results/
+web/public/docs/help/
 
 # Secrets and OS noise
 .env

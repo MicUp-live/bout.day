@@ -43,10 +43,11 @@ Run the fast local check suite (Go lint, shellcheck, OpenTofu validation, Chrome
 mise run check
 ```
 
-Regenerate the multi-chapter Help Center and UI screenshots (`web/public/docs/help/`):
+Generate the multi-chapter Help Center and UI screenshots (`web/public/docs/help/`, gitignored) for local review or publishing:
 
 ```bash
 mise run docs:walkthroughs
+mise run docs:publish
 ```
 
 ### StatsBook Export Template
