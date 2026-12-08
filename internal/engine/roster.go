@@ -74,12 +74,6 @@ func (g *Game) SetTeamRoster(team TeamSide, skaters []Skater) error {
 	if team != Home && team != Away {
 		return ErrUnknownTeam
 	}
-	if g.state.Phase == PhaseRegulationEnded {
-		return ErrInvalidTransition
-	}
-	if g.rules.MaxRosterSize > 0 && len(skaters) > g.rules.MaxRosterSize {
-		return ErrRosterLimitExceeded
-	}
 	if err := validateRosterEntries(skaters); err != nil {
 		return err
 	}
@@ -107,25 +101,12 @@ func (g *Game) SetTeamRoster(team TeamSide, skaters []Skater) error {
 func validateRosterEntries(skaters []Skater) error {
 	seenIDs := make(map[string]bool, len(skaters))
 	seenNumbers := make(map[string]bool, len(skaters))
-	captains, alternates := 0, 0
 	for _, s := range skaters {
 		if s.ID == "" || s.Number == "" || seenIDs[s.ID] || seenNumbers[s.Number] {
 			return ErrInvalidRoster
 		}
-		if s.Captain && s.Alternate {
-			return ErrInvalidRoster
-		}
 		seenIDs[s.ID] = true
 		seenNumbers[s.Number] = true
-		if s.Captain {
-			captains++
-		}
-		if s.Alternate {
-			alternates++
-		}
-		if captains > 1 || alternates > 1 {
-			return ErrInvalidRoster
-		}
 	}
 	return nil
 }
@@ -174,26 +155,14 @@ func (g *Game) ForfeitWarning(team TeamSide) bool {
 }
 
 func (g *Game) SetJamLineup(jam JamID, team TeamSide, jammerID, pivotID string, blockerIDs []string) error {
-	if err := g.validateLineupTarget(jam, team, jammerID, pivotID, blockerIDs); err != nil {
+	if team != Home && team != Away {
+		return ErrUnknownTeam
+	}
+	if jam.Period <= 0 || jam.Number <= 0 {
+		return ErrInvalidLineup
+	}
+	if _, err := collectUniqueLineupIDs(jammerID, pivotID, blockerIDs); err != nil {
 		return err
-	}
-	ids, err := collectUniqueLineupIDs(jammerID, pivotID, blockerIDs)
-	if err != nil {
-		return err
-	}
-	if err := g.validateLineupEligibility(jam, team, ids); err != nil {
-		return err
-	}
-	// WFTDA 2.2: at least one fielded blocker must not be serving a penalty.
-	if !g.hasUnpenalizedBlocker(team, pivotID, blockerIDs) {
-		return ErrNoUnpenalizedBlocker
-	}
-	// WFTDA 2.2.1 & C5.4.A: a jammer still serving an open box trip remains jammer for the next jam unless substituted or removed,
-	// and a skater with an open box trip cannot switch between Jammer and Blocker/Pivot roles across jams.
-	if jam == g.nextJamID() {
-		if err := g.validateNextJamBoxRoleContinuity(team, jammerID, pivotID, blockerIDs); err != nil {
-			return err
-		}
 	}
 	if g.lineups == nil {
 		g.lineups = make(map[JamID][2]jamLineup)
@@ -208,33 +177,13 @@ func (g *Game) SetJamLineup(jam JamID, team TeamSide, jammerID, pivotID string, 
 	return nil
 }
 
-func (g *Game) validateLineupTarget(jam JamID, team TeamSide, jammerID, pivotID string, blockerIDs []string) error {
-	if team != Home && team != Away {
-		return ErrUnknownTeam
-	}
-	if jam.Period <= 0 || jam.Number <= 0 {
-		return ErrInvalidLineup
-	}
-	if !g.validLineupTarget(jam) {
-		return ErrInvalidTransition
-	}
-	if jammerID == "" {
-		return ErrInvalidLineup
-	}
-	totalBlockers := len(blockerIDs)
-	if pivotID != "" {
-		totalBlockers++
-	}
-	if totalBlockers < 1 || totalBlockers > 4 {
-		return ErrInvalidLineup
-	}
-	return nil
-}
-
 func collectUniqueLineupIDs(jammerID, pivotID string, blockerIDs []string) ([]string, error) {
-	seen := map[string]bool{jammerID: true}
-	ids := make([]string, 0, 1+1+len(blockerIDs))
-	ids = append(ids, jammerID)
+	seen := make(map[string]bool, 2+len(blockerIDs))
+	ids := make([]string, 0, 2+len(blockerIDs))
+	if jammerID != "" {
+		seen[jammerID] = true
+		ids = append(ids, jammerID)
+	}
 	if pivotID != "" {
 		if seen[pivotID] {
 			return nil, ErrInvalidLineup
@@ -252,69 +201,12 @@ func collectUniqueLineupIDs(jammerID, pivotID string, blockerIDs []string) ([]st
 	return ids, nil
 }
 
-func (g *Game) validateLineupEligibility(jam JamID, team TeamSide, ids []string) error {
-	hasRoster := len(g.rosters[team-Home]) > 0
-	for _, id := range ids {
-		if !hasRoster {
-			if g.isIneligibleInJam(team, id, jam.Period) {
-				return ErrInvalidLineup
-			}
-			continue
-		}
-		skater, ok := g.findSkater(team, id)
-		if !ok {
-			return ErrUnknownSkater
-		}
-		if !skater.Eligible(jam.Period) {
-			return ErrInvalidLineup
-		}
-	}
-	return nil
-}
-
-func (g *Game) hasUnpenalizedBlocker(team TeamSide, pivotID string, blockerIDs []string) bool {
-	if pivotID != "" && !g.skaterHasOpenTrip(team, pivotID, 0) {
-		return true
-	}
-	for _, id := range blockerIDs {
-		if !g.skaterHasOpenTrip(team, id, 0) {
-			return true
-		}
-	}
-	return false
-}
-
-func (g *Game) validateNextJamBoxRoleContinuity(team TeamSide, jammerID, pivotID string, blockerIDs []string) error {
-	for _, trip := range g.boxTrips {
-		if trip.Ended || trip.Team != team {
-			continue
-		}
-		activeID := activeBoxSkater(trip)
-		if activeID == "" {
-			continue
-		}
-		if trip.Role != RoleJammer {
-			if activeID == jammerID {
-				return ErrInvalidLineup
-			}
-			continue
-		}
-		if (!trip.RemovedFromPlay && activeID != jammerID) || activeID == pivotID || slices.Contains(blockerIDs, activeID) {
-			return ErrInvalidLineup
-		}
-	}
-	return nil
-}
-
 func (g *Game) RemoveSkaterFromPlay(serverNowMs int64, team TeamSide, skaterID, reason string) error {
 	if serverNowMs < g.lastCommandMs {
 		return ErrStaleTransition
 	}
 	if team != Home && team != Away {
 		return ErrUnknownTeam
-	}
-	if g.state.Phase == PhaseScheduled || g.state.Phase == PhaseRegulationEnded {
-		return ErrInvalidTransition
 	}
 	if skaterID == "" {
 		return ErrUnknownSkater
@@ -323,11 +215,6 @@ func (g *Game) RemoveSkaterFromPlay(serverNowMs int64, team TeamSide, skaterID, 
 	case "foul_out", "expulsion", "safety":
 	default:
 		return ErrInvalidRemovalReason
-	}
-	if len(g.rosters[team-Home]) > 0 {
-		if _, ok := g.findSkater(team, skaterID); !ok {
-			return ErrUnknownSkater
-		}
 	}
 	g.markRemoved(team, skaterID, reason)
 	g.markOpenTripsRemoved(serverNowMs, team, skaterID)
@@ -342,22 +229,11 @@ func (g *Game) RecordSkaterInjury(serverNowMs int64, jam JamID, team TeamSide, s
 	if team != Home && team != Away {
 		return ErrUnknownTeam
 	}
-	if g.state.Phase == PhaseScheduled || g.state.Phase == PhaseRegulationEnded {
-		return ErrInvalidTransition
-	}
 	if _, ok := g.jamScores[jam]; !ok {
 		return ErrUnknownJam
 	}
-	if jam != g.currentJamID() {
-		return ErrNotCurrentJam
-	}
 	if skaterID == "" {
 		return ErrUnknownSkater
-	}
-	if len(g.rosters[team-Home]) > 0 {
-		if _, ok := g.findSkater(team, skaterID); !ok {
-			return ErrUnknownSkater
-		}
 	}
 	if !jamStopping {
 		g.lastCommandMs = serverNowMs
@@ -379,16 +255,6 @@ func (g *Game) RecordSkaterInjury(serverNowMs int64, jam JamID, team TeamSide, s
 	g.lastCommandMs = serverNowMs
 	g.undo.push(snapshot)
 	return nil
-}
-
-func (g *Game) validLineupTarget(jam JamID) bool {
-	if g.state.Phase != PhaseScheduled && jam == g.currentJamID() {
-		return g.state.Phase != PhaseRegulationEnded
-	}
-	if g.state.Phase == PhaseRegulationEnded {
-		return false
-	}
-	return jam == g.nextJamID()
 }
 
 func (g *Game) NextJamID() JamID {
@@ -601,24 +467,6 @@ func (g *Game) boxRoleForSkater(team TeamSide, skaterID string) SkaterRole {
 	return RoleBlocker
 }
 
-func (g *Game) validateTimeoutRequester(team TeamSide, requesterSkaterID string) error {
-	if requesterSkaterID == "" {
-		return nil
-	}
-	if len(g.rosters[team-Home]) > 0 {
-		s, ok := g.findSkater(team, requesterSkaterID)
-		if !ok || (!s.Captain && !s.Alternate) || s.Expelled {
-			return ErrUnauthorizedRequester
-		}
-	} else if st, ok := g.unrostered[team-Home][requesterSkaterID]; ok && st.Expelled {
-		return ErrUnauthorizedRequester
-	}
-	if g.skaterHasOpenTrip(team, requesterSkaterID, 0) {
-		return ErrRequesterPenalized
-	}
-	return nil
-}
-
 func (g *Game) hasActiveOpposingJammer(jam JamID, team TeamSide) bool {
 	other := TeamSide(otherTeamIndex(team)) + Home
 	if g.lineups == nil {
@@ -701,7 +549,7 @@ func (g *Game) JamLineup(jam JamID, team TeamSide) (jammerID, pivotID string, bl
 		return "", "", nil, false
 	}
 	l := pair[team-Home]
-	if l.JammerID == "" {
+	if l.JammerID == "" && l.PivotID == "" && len(l.BlockerIDs) == 0 {
 		return "", "", nil, false
 	}
 	return l.JammerID, l.PivotID, slices.Clone(l.BlockerIDs), true

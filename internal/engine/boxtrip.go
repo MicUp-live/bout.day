@@ -128,9 +128,6 @@ func (g *Game) validateStartBoxTrip(serverNowMs int64, team TeamSide, penalties 
 	if team != Home && team != Away {
 		return ErrUnknownTeam
 	}
-	if g.state.Phase == PhaseScheduled || g.state.Phase == PhaseRegulationEnded {
-		return ErrInvalidTransition
-	}
 	if penalties < 1 || int64(penalties) > math.MaxInt64/g.rules.PenaltyDurationMs {
 		return ErrInvalidPenaltyCount
 	}
@@ -311,22 +308,20 @@ func (g *Game) SetBoxTripStanding(serverNowMs int64, id BoxTripID, standing bool
 		return err
 	}
 	if trip.InQueue {
-		return ErrInvalidTransition
-	}
-	if !standing && trip.Standing && trip.Role != RoleJammer && g.occupiedBlockerSeatsExcluding(g.boxTrips, trip.Team, limitMs, trip.ID) >= 2 {
-		return ErrInvalidTransition
+		g.lastCommandMs = serverNowMs
+		return nil
 	}
 	rem := trip.RemainingMs(limitMs)
 	trip.Standing = standing
-	trip.standingViolation = (standing && rem > standingCueWindowMs) || (!standing && rem <= standingCueWindowMs)
+	trip.standingViolation = !trip.InQueue && ((standing && rem > standingCueWindowMs) || (!standing && rem <= standingCueWindowMs))
 	trip.TimingStopped = trip.manualStop || trip.standingViolation
 	jamActive := g.jamActiveAt(serverNowMs)
 	if trip.TimingStopped {
 		trip.Served = trip.Served.StopAt(limitMs)
-	} else if jamActive {
+	} else if jamActive && !trip.InQueue {
 		trip.Served = trip.Served.StartAt(limitMs)
 	}
-	if standing && !trip.standingViolation && trip.Role != RoleJammer {
+	if standing && !trip.standingViolation && !trip.InQueue && trip.Role != RoleJammer {
 		// WFTDA 4.4.1: a Blocker standing for the final 10s opens their seat for a queued Blocker.
 		g.promoteQueuedBlockers(trip.Team, limitMs, jamActive)
 	}
@@ -345,52 +340,17 @@ func (g *Game) SubstituteBoxTrip(serverNowMs int64, id BoxTripID, subSkaterID st
 	if err != nil {
 		return err
 	}
-	if err := g.validateBoxSubstitute(trip, id, subSkaterID); err != nil {
-		return err
-	}
-	trip.SubstitutedBy = subSkaterID
-	trip.RemovedFromPlay = false
-	trip.StandingBesideBox = false
-	g.lastCommandMs = serverNowMs
-	return nil
-}
-
-func (g *Game) validateBoxSubstitute(trip *BoxTrip, id BoxTripID, subSkaterID string) error {
-	if g.state.Phase == PhaseScheduled || g.state.Phase == PhaseJam || g.state.Phase == PhaseRegulationEnded {
-		return ErrInvalidTransition
-	}
-	if subSkaterID == trip.SkaterID || subSkaterID == trip.SubstitutedBy {
-		return ErrInvalidLineup
-	}
 	if g.skaterHasOpenTrip(trip.Team, subSkaterID, id) {
 		return ErrSkaterAlreadyInBox
 	}
-	if err := g.validateSubstituteEligibility(trip.Team, subSkaterID, g.nextJamID().Period); err != nil {
-		return err
+	if subSkaterID != trip.SkaterID {
+		trip.SubstitutedBy = subSkaterID
+	} else {
+		trip.SubstitutedBy = ""
 	}
-	// WFTDA 4.4.3 / C4.4.3.A: substitute must fill the same Role when a next-jam lineup is already declared.
-	if role := g.skaterRoleForJam(g.nextJamID(), trip.Team, subSkaterID); role != "" {
-		if (trip.Role == RoleJammer) != (role == RoleJammer) {
-			return ErrInvalidLineup
-		}
-	}
-	return nil
-}
-
-func (g *Game) validateSubstituteEligibility(team TeamSide, subSkaterID string, period int) error {
-	if len(g.rosters[team-Home]) == 0 {
-		if g.isIneligibleInJam(team, subSkaterID, period) {
-			return ErrInvalidLineup
-		}
-		return nil
-	}
-	s, ok := g.findSkater(team, subSkaterID)
-	if !ok {
-		return ErrUnknownSkater
-	}
-	if !s.Eligible(period) {
-		return ErrInvalidLineup
-	}
+	trip.RemovedFromPlay = false
+	trip.StandingBesideBox = false
+	g.lastCommandMs = serverNowMs
 	return nil
 }
 
@@ -570,6 +530,7 @@ func (g *Game) promoteQueuedBlockersOnSlice(trips []BoxTrip, team TeamSide, atMs
 			continue
 		}
 		trip.InQueue = false
+		trip.Standing = false
 		trip.StandingBesideBox = false
 		if jamActive && !trip.TimingStopped {
 			trip.Served = trip.Served.StartAt(atMs)

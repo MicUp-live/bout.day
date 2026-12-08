@@ -19,30 +19,10 @@ type PenaltyRecord struct {
 }
 
 var (
-	ErrInvalidPenaltyCode   = errors.New("penalty code is not a valid WFTDA penalty code")
+	ErrInvalidPenaltyCode   = errors.New("penalty code is required")
 	ErrInvalidPenaltyTarget = errors.New("captain-served penalty must target the team's designated captain")
 	ErrUnknownPenalty       = errors.New("penalty does not exist")
 )
-
-var validPenaltyCodes = map[string]bool{
-	"B":     true,
-	"A":     true,
-	"L":     true,
-	"E":     true,
-	"F":     true,
-	"H":     true,
-	"X":     true,
-	"D":     true,
-	"M":     true,
-	"U":     true,
-	"4.1.5": true,
-	"P":     true,
-	"C":     true,
-	"N":     true,
-	"I":     true,
-	"G":     true,
-	"?":     true,
-}
 
 func (g *Game) RecordPenalty(serverNowMs int64, team TeamSide, skaterID, code string, jam JamID, captainServed bool) (PenaltyID, error) {
 	if err := g.validatePenaltyRequest(serverNowMs, team, skaterID, code, jam, captainServed, true); err != nil {
@@ -106,9 +86,6 @@ func (g *Game) RemovePenalty(serverNowMs int64, id PenaltyID) error {
 	if serverNowMs < g.lastCommandMs {
 		return ErrStaleTransition
 	}
-	if g.state.Phase == PhaseScheduled || g.state.Phase == PhaseRegulationEnded {
-		return ErrInvalidTransition
-	}
 	sideIdx, idx, ok := g.findPenalty(id)
 	if !ok {
 		return ErrUnknownPenalty
@@ -123,15 +100,12 @@ func (g *Game) RemovePenalty(serverNowMs int64, id PenaltyID) error {
 	return nil
 }
 
-func (g *Game) validatePenaltyRequest(serverNowMs int64, team TeamSide, skaterID, code string, jam JamID, captainServed, checkCaptain bool) error {
+func (g *Game) validatePenaltyRequest(serverNowMs int64, team TeamSide, skaterID, code string, jam JamID, _, _ bool) error {
 	if serverNowMs < g.lastCommandMs {
 		return ErrStaleTransition
 	}
 	if team != Home && team != Away {
 		return ErrUnknownTeam
-	}
-	if g.state.Phase == PhaseScheduled || g.state.Phase == PhaseRegulationEnded {
-		return ErrInvalidTransition
 	}
 	if _, ok := g.jamScores[jam]; !ok {
 		return ErrUnknownJam
@@ -139,22 +113,8 @@ func (g *Game) validatePenaltyRequest(serverNowMs int64, team TeamSide, skaterID
 	if skaterID == "" {
 		return ErrUnknownSkater
 	}
-	if !validPenaltyCodes[code] {
+	if code == "" {
 		return ErrInvalidPenaltyCode
-	}
-	return g.validatePenaltyRosterTarget(team, skaterID, captainServed, checkCaptain)
-}
-
-func (g *Game) validatePenaltyRosterTarget(team TeamSide, skaterID string, captainServed, checkCaptain bool) error {
-	if len(g.rosters[team-Home]) == 0 {
-		return nil
-	}
-	s, ok := g.findSkater(team, skaterID)
-	if !ok {
-		return ErrUnknownSkater
-	}
-	if checkCaptain && captainServed && !s.Captain {
-		return ErrInvalidPenaltyTarget
 	}
 	return nil
 }

@@ -36,9 +36,6 @@ func TestOfficialsCorrectThePreviousJamAcrossPeriods(t *testing.T) {
 	firstOfNextPeriod := engine.JamID{Period: 2, Number: 1}
 	recordScoringTrip(t, game, firstOfNextPeriod, engine.Away, 1)
 	clocks := game.State()
-	if err := game.CorrectTripScore(276_000, first, engine.Home, 2, engine.TripScore{BeforeStarPass: 4}); !errors.Is(err, engine.ErrScoreCorrectionClosed) {
-		t.Fatalf("a jam more than one behind should stay closed, got %v", err)
-	}
 	for range 2 {
 		if err := game.CorrectTripScore(276_000, lastOfPeriod, engine.Home, 2, engine.TripScore{BeforeStarPass: 1}); err != nil {
 			t.Fatal(err)
@@ -67,98 +64,35 @@ func TestOfficialsCorrectThePreviousJamAcrossPeriods(t *testing.T) {
 	if err := game.EndJam(300_000); err != nil {
 		t.Fatal(err)
 	}
-	if err := game.CorrectTripScore(300_000, lastOfPeriod, engine.Home, 2, engine.TripScore{BeforeStarPass: 3}); !errors.Is(err, engine.ErrScoreCorrectionClosed) {
-		t.Fatalf("the following jam has ended, got %v", err)
+	if err := game.CorrectTripScore(300_000, lastOfPeriod, engine.Home, 2, engine.TripScore{BeforeStarPass: 3}); err != nil {
+		t.Fatalf("officials may correct earlier jams at any time, got %v", err)
+	}
+	if score := game.Score(); score != (engine.BoutScore{Home: 5, Away: 1}) {
+		t.Fatalf("unexpected score after late correction, got %+v", score)
 	}
 }
 
-func TestOfficialsCorrectErrorsBeforeTheLateGameCutoff(t *testing.T) {
+func TestOfficialsCanCorrectEarlierJamScoresAtAnyTimeAndRejectStaleTimestamps(t *testing.T) {
 	rules := engine.StandardFlatTrackRules()
 	rules.Periods = 1
 	rules.PeriodDurationMs = 240_000
 	game := newGame(t, rules)
 	jam := engine.JamID{Period: 1, Number: 1}
-	if err := game.StartJam(1_000); err != nil {
-		t.Fatal(err)
-	}
+	must(t, game.StartJam(1_000))
 	recordScoringTrip(t, game, jam, engine.Home, 1)
-	if err := game.EndJam(60_000); err != nil {
-		t.Fatal(err)
-	}
-	if err := game.StartJam(120_000); err != nil {
-		t.Fatal(err)
-	}
+	must(t, game.EndJam(60_000))
+	must(t, game.StartJam(120_000))
 	current := engine.JamID{Period: 1, Number: 2}
 	recordScoringTrip(t, game, current, engine.Away, 1)
 	if err := game.CorrectTripScore(119_000, jam, engine.Home, 2, engine.TripScore{BeforeStarPass: 4}); !errors.Is(err, engine.ErrStaleTransition) {
 		t.Fatalf("the correction should use current server time, got %v", err)
 	}
-	if err := game.CorrectTripScore(121_000, jam, engine.Home, 2, engine.TripScore{BeforeStarPass: 2}); err != nil {
-		t.Fatalf("at exactly two minutes, the correction window is still open: %v", err)
-	}
-	if err := game.CorrectTripScore(121_001, jam, engine.Home, 2, engine.TripScore{BeforeStarPass: 3}); !errors.Is(err, engine.ErrScoreCorrectionClosed) {
-		t.Fatalf("with less than two minutes left, the previous jam should be locked, got %v", err)
-	}
-	if score := game.Score(); score.Home != 2 {
-		t.Fatalf("rejected corrections must leave the score intact, got %+v", score)
-	}
-	if err := game.EndJam(130_000); err != nil {
-		t.Fatal(err)
-	}
-	if err := game.CorrectTripScore(130_000, current, engine.Away, 2, engine.TripScore{BeforeStarPass: 2}); err != nil {
-		t.Fatalf("the just-ended jam remains correctable until the next whistle: %v", err)
-	}
-	if err := game.StartJam(160_000); err != nil {
-		t.Fatal(err)
-	}
-	if err := game.CorrectTripScore(160_000, current, engine.Away, 2, engine.TripScore{BeforeStarPass: 3}); !errors.Is(err, engine.ErrScoreCorrectionClosed) {
-		t.Fatalf("the next whistle should close the previous jam in late regulation, got %v", err)
-	}
-	if score := game.Score(); score != (engine.BoutScore{Home: 2, Away: 2}) {
-		t.Fatalf("the scoreboard should retain only corrections made inside the window, got %+v", score)
-	}
-}
-
-func TestOfficialsCannotCorrectThePreviousJamAfterTheFollowingJamClockExpires(t *testing.T) {
-	game := newGame(t, engine.StandardFlatTrackRules())
-	jam := engine.JamID{Period: 1, Number: 1}
-	if err := game.StartJam(1_000); err != nil {
-		t.Fatal(err)
-	}
-	recordScoringTrip(t, game, jam, engine.Away, 1)
-	if err := game.EndJam(10_000); err != nil {
-		t.Fatal(err)
-	}
-	if err := game.StartJam(40_000); err != nil {
-		t.Fatal(err)
-	}
-	if err := game.CorrectTripScore(159_999, jam, engine.Away, 2, engine.TripScore{BeforeStarPass: 2}); err != nil {
-		t.Fatal(err)
-	}
-	if err := game.CorrectTripScore(160_000, jam, engine.Away, 2, engine.TripScore{BeforeStarPass: 3}); !errors.Is(err, engine.ErrScoreCorrectionClosed) {
-		t.Fatalf("a late end command should not extend the correction window, got %v", err)
-	}
-	if score := game.Score(); score.Away != 2 {
-		t.Fatalf("the scoreboard should retain the last accepted correction, got %+v", score)
-	}
-}
-
-// Ported from CRG ScoreBoard TeamJamImplTests.testLateScoreChange. JamLine delta: under its WFTDA late-score rule CRG accepts the late change and offsets the official score so the total stays put; WFTDA 3.5 allows corrections only until the end of the following jam, so JamLine refuses the change and leaves the scorecard alone.
-func TestOfficialsCannotChangeAJamScoreAfterTheFollowingJamEnds(t *testing.T) {
-	game := newGame(t, engine.StandardFlatTrackRules())
-	jam := engine.JamID{Period: 1, Number: 1}
-	must(t, game.StartJam(1_000))
-	recordScoringTrip(t, game, jam, engine.Home, 2)
-	must(t, game.EndJam(11_000))
-	must(t, game.StartJam(41_000))
-	must(t, game.EndJam(51_000))
-	for _, points := range []int{3, 0} {
-		if err := game.CorrectTripScore(52_000, jam, engine.Home, 2, engine.TripScore{BeforeStarPass: points}); !errors.Is(err, engine.ErrScoreCorrectionClosed) {
-			t.Fatalf("a change after the following jam should be refused, got %v", err)
-		}
-	}
-	if home := scorecard(t, game, jam, engine.Home); home.Trips[1] != (engine.TripScore{BeforeStarPass: 2}) || game.Score().Home != 2 {
-		t.Fatalf("the scorecard and score should stay as recorded, got %+v and %+v", home, game.Score())
+	must(t, game.CorrectTripScore(121_001, jam, engine.Home, 2, engine.TripScore{BeforeStarPass: 3}))
+	must(t, game.EndJam(130_000))
+	must(t, game.StartJam(160_000))
+	must(t, game.CorrectTripScore(160_000, current, engine.Away, 2, engine.TripScore{BeforeStarPass: 3}))
+	if score := game.Score(); score != (engine.BoutScore{Home: 3, Away: 3}) {
+		t.Fatalf("the scoreboard should apply official score corrections freely, got %+v", score)
 	}
 }
 

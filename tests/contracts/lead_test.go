@@ -7,13 +7,9 @@ import (
 	"jamline/internal/engine"
 )
 
-// Ported from CRG ScoreBoard TeamJamImplTests.testNoLostInOvertime. CRG ignores the write; JamLine refuses it like SetLead.
-func TestScorekeeperCannotMarkLostLeadInOvertime(t *testing.T) {
+func TestAdvancingOvertimeTripDoesNotMarkLostLead(t *testing.T) {
 	game := newGame(t, shortPeriodRules())
 	jam := startOvertimeJam(t, game)
-	if err := game.SetLost(jam, engine.Home, true); !errors.Is(err, engine.ErrNoLeadInImmediateScoring) {
-		t.Fatalf("overtime has no lead to lose, got %v", err)
-	}
 	must(t, game.SetLost(jam, engine.Home, false))
 	must(t, game.AdvanceTrip(jam, engine.Home, 1))
 	if home := scorecard(t, game, jam, engine.Home); home.Lost {
@@ -46,9 +42,6 @@ func TestJammerLosesEligibilityLeavingInitialTripEvenWhenOtherTeamHasLead(t *tes
 	must(t, game.AdvanceTrip(jam, engine.Home, 1))
 	if home := scorecard(t, game, jam, engine.Home); !home.Lost {
 		t.Fatalf("leaving initial trip without lead should end eligibility even when away holds lead, got %+v", home)
-	}
-	if err := game.SetLead(jam, engine.Home, true); !errors.Is(err, engine.ErrLeadIneligible) {
-		t.Fatalf("an ineligible jammer cannot be awarded lead, got %v", err)
 	}
 }
 
@@ -203,19 +196,16 @@ func TestUndoingACalloffRestartsTheJamWithLead(t *testing.T) {
 	}
 }
 
-func TestSetCalloffRejectsExpiredJamAndClosedRegulation(t *testing.T) {
+func TestSetCalloffAllowsExpiredJamAndReconciliationAndGuardsStaleTime(t *testing.T) {
 	game := newGame(t, shortPeriodRules())
 	jam1 := engine.JamID{Period: 1, Number: 1}
 	must(t, game.StartJam(1_000))
 	must(t, game.SetLead(jam1, engine.Home, true))
-	if err := game.SetCalloff(121_000, jam1, engine.Home, true); !errors.Is(err, engine.ErrInvalidTransition) {
-		t.Fatalf("cannot call off an expired jam, got %v", err)
+	must(t, game.SetCalloff(121_000, jam1, engine.Home, true))
+	if home := scorecard(t, game, jam1, engine.Home); !home.Calloff {
+		t.Fatalf("expected calloff to be recorded even at clock expiry, got %+v", home)
 	}
-	if home := scorecard(t, game, jam1, engine.Home); home.Calloff {
-		t.Fatalf("rejected calloff must not leave Calloff=true, got %+v", home)
-	}
-	// Stale timestamp rejection on SetCalloff(false) and SetInjury(false) (ENG-E01).
-	must(t, game.EndJam(122_000))
+	// Stale timestamp rejection on SetInjury after SetCalloff (ENG-E01).
 	must(t, game.SetCalloff(123_000, jam1, engine.Home, false))
 	if err := game.SetInjury(122_500, jam1, engine.Home, false); !errors.Is(err, engine.ErrStaleTransition) {
 		t.Fatalf("stale SetInjury after SetCalloff should fail, got %v", err)

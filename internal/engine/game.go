@@ -171,11 +171,10 @@ func (g *Game) startJam(serverNowMs int64) error {
 	jamDurationMs := g.nextJamDurationMs(&state)
 	var endedJam *jamScore
 	if continuation {
-		endedJam, err = g.applyContinuationJam(&state, endedJamID)
-		if err != nil {
-			return err
+		endedJam = g.applyContinuationJam(&state, endedJamID)
+		if endedJam != nil && state.JamClock.BaseMs > 0 {
+			jamDurationMs = state.JamClock.BaseMs
 		}
-		jamDurationMs = state.JamClock.BaseMs
 	}
 	g.commitJam(serverNowMs, state, jamDurationMs, lateStart, endedJam, snapshot)
 	return nil
@@ -200,31 +199,46 @@ func (g *Game) advancePhaseForJamStart(serverNowMs int64, state *GameState, cont
 		state.LineupClock = state.LineupClock.StopAt(serverNowMs)
 		return lateStart, nil
 	case state.Phase == PhaseLineup:
-		if state.PeriodClock.ComputeDisplayMs(serverNowMs) == 0 {
-			return false, ErrInvalidTransition
-		}
 		lateStart := serverNowMs-g.lastJamEndedAtMs > g.rules.LineupDurationMs
 		state.LineupClock = state.LineupClock.StopAt(serverNowMs)
+		if state.PeriodClock.ComputeDisplayMs(serverNowMs) == 0 {
+			state.PeriodClock = state.PeriodClock.StopAt(serverNowMs)
+		}
 		return lateStart, nil
+	case state.Phase == PhaseOfficialTimeout:
+		state.TimeoutClock = state.TimeoutClock.StopAt(serverNowMs)
+		state.TimeoutKind, state.TimeoutTeam = TimeoutNone, 0
+		if state.Period == 0 {
+			state.Period = 1
+			state.PeriodClock = countdown(g.rules.PeriodDurationMs).StartAt(serverNowMs)
+		} else if !state.InOvertime && state.PeriodClock.BaseMs > 0 {
+			state.PeriodClock = state.PeriodClock.StartAt(serverNowMs)
+		}
+		return false, nil
 	case state.Phase == PhaseAfterTimeout:
 		// The period clock stays at zero during overtime and is not restarted after the timeout.
-		if !state.InOvertime {
+		if !state.InOvertime && state.PeriodClock.BaseMs > 0 {
 			state.PeriodClock = state.PeriodClock.StartAt(serverNowMs)
 		}
 		return g.postTimeoutStartLate(serverNowMs), nil
+	case state.Phase == PhaseRegulationEnded:
+		if !state.InOvertime && state.PeriodClock.BaseMs > 0 {
+			state.PeriodClock = state.PeriodClock.StartAt(serverNowMs)
+		}
+		return false, nil
 	default:
 		return false, ErrInvalidTransition
 	}
 }
 
-func (g *Game) applyContinuationJam(state *GameState, endedJamID JamID) (*jamScore, error) {
+func (g *Game) applyContinuationJam(state *GameState, endedJamID JamID) *jamScore {
+	state.InjuryContinuationUpcoming = false
 	endedJam := g.jamScores[endedJamID]
-	if endedJam == nil || state.JamClock.BaseMs == 0 {
-		return nil, ErrInvalidTransition
+	if endedJam == nil {
+		return nil
 	}
 	state.InOvertime = state.InOvertime || endedJam.overtime
-	state.InjuryContinuationUpcoming = false
-	return endedJam, nil
+	return endedJam
 }
 
 func (g *Game) postTimeoutStartLate(serverNowMs int64) bool {
@@ -338,15 +352,16 @@ func (g *Game) EndPeriod(serverNowMs int64) error {
 	snapshot := g.captureUndo(TransitionEndPeriod)
 	switch g.state.Phase {
 	case PhaseLineup:
-		if g.state.InOvertime || g.state.PeriodClock.ComputeDisplayMs(serverNowMs) != 0 {
-			return ErrInvalidTransition
+		if !g.state.InOvertime && g.state.PeriodClock.ComputeDisplayMs(serverNowMs) == 0 {
+			g.closePeriodAtExpiry()
+		} else {
+			g.closePeriod(serverNowMs, periodEndedByOfficials)
 		}
-		g.closePeriodAtExpiry()
+	case PhaseOfficialTimeout:
+		g.state.TimeoutClock = g.state.TimeoutClock.StopAt(serverNowMs)
+		g.state.TimeoutKind, g.state.TimeoutTeam = TimeoutNone, 0
+		g.closePeriod(serverNowMs, periodEndedByOfficials)
 	case PhaseAfterTimeout:
-		// WFTDA 1.3.3 lets officials end the period only after an official timeout the teams declined; a team timeout or review means the next jam starts instead (WFTDA 1.3).
-		if g.state.InOvertime || !g.shortPeriodAtJamEnd || g.periodEndDeclined {
-			return ErrInvalidTransition
-		}
 		g.closePeriod(serverNowMs, periodEndedByOfficials)
 	default:
 		return ErrInvalidTransition

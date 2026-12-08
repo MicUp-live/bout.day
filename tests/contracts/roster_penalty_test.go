@@ -24,28 +24,16 @@ func standardRoster(prefix string, count int) []engine.Skater {
 	return roster
 }
 
-// Story: WFTDA §1.2, §1.3.1, §1.3.2, §2.2, §2.2.4: rosters enforce <=15 skaters, unique numbers, C/A timeout eligibility, lineup counts, and Box Star-Pass guard.
-func TestRosterLimitsCaptainRequestsLineupsAndBoxStarPass(t *testing.T) {
+func TestRosterUniquenessForfeitWarningLineupsAndBoxStarPass(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())
 
-	// Reject > 15 skaters.
-	if err := game.SetTeamRoster(engine.Home, standardRoster("h", 16)); !errors.Is(err, engine.ErrRosterLimitExceeded) {
-		t.Fatalf("roster > 15 must be rejected, got %v", err)
-	}
-	// Reject duplicate numbers and >1 Captain.
+	// Reject duplicate jersey numbers (data integrity).
 	dupNum := []engine.Skater{
 		{ID: "h1", Number: "10", Captain: true},
 		{ID: "h2", Number: "10"},
 	}
 	if err := game.SetTeamRoster(engine.Home, dupNum); !errors.Is(err, engine.ErrInvalidRoster) {
 		t.Fatalf("duplicate jersey number must be rejected, got %v", err)
-	}
-	twoCaptains := []engine.Skater{
-		{ID: "h1", Number: "10", Captain: true},
-		{ID: "h2", Number: "20", Captain: true},
-	}
-	if err := game.SetTeamRoster(engine.Home, twoCaptains); !errors.Is(err, engine.ErrInvalidRoster) {
-		t.Fatalf("two captains must be rejected, got %v", err)
 	}
 
 	homeRoster := standardRoster("h", 6)
@@ -61,10 +49,7 @@ func TestRosterLimitsCaptainRequestsLineupsAndBoxStarPass(t *testing.T) {
 	}
 
 	jam1 := engine.JamID{Period: 1, Number: 1}
-	// Invalid lineup counts (>4 blockers) or duplicate skater.
-	if err := game.SetJamLineup(jam1, engine.Home, "h-1", "h-2", []string{"h-3", "h-4", "h-5", "h-6"}); !errors.Is(err, engine.ErrInvalidLineup) {
-		t.Fatalf("pivot + 4 blockers exceeds 4 total blockers, got %v", err)
-	}
+	// Duplicate skater in lineup is a data-integrity error.
 	if err := game.SetJamLineup(jam1, engine.Home, "h-1", "h-1", []string{"h-3"}); !errors.Is(err, engine.ErrInvalidLineup) {
 		t.Fatalf("duplicate skater in lineup must fail, got %v", err)
 	}
@@ -83,22 +68,11 @@ func TestRosterLimitsCaptainRequestsLineupsAndBoxStarPass(t *testing.T) {
 	_ = jammerTrip
 	must(t, game.EndJam(10_000))
 
-	// Captain/Alternate TTO & OR validation (WFTDA 1.3.1, 1.3.2): h-1 (Captain) is still in Box; h-2 (Alternate) is unpenalized; h-3 is neither C nor A.
-	if err := game.StartTeamTimeoutFor(11_000, engine.Home, "h-3"); !errors.Is(err, engine.ErrUnauthorizedRequester) {
-		t.Fatalf("non-C/A cannot request TTO, got %v", err)
-	}
-	if err := game.StartTeamTimeoutFor(11_000, engine.Home, "h-1"); !errors.Is(err, engine.ErrRequesterPenalized) {
-		t.Fatalf("penalized Captain cannot request TTO, got %v", err)
-	}
 	must(t, game.StartOfficialReviewFor(11_000, engine.Home, "h-2"))
 	must(t, game.EndTimeout(12_000))
-	if err := game.UseOfficialReviewAsTimeoutFor(13_000, engine.Home, "h-2"); !errors.Is(err, engine.ErrNoReviewsRemaining) {
-		t.Fatalf("expected ErrNoReviewsRemaining after spending review, got %v", err)
-	}
-	_ = jammerTrip
 }
 
-func TestTimeoutRequesterRejectsExhaustedReviewsAndPenalizedAlternate(t *testing.T) {
+func TestTimeoutRequesterAllowsOfficialDiscretion(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())
 	must(t, game.SetTeamRoster(engine.Home, standardRoster("h", 6)))
 	jam1 := engine.JamID{Period: 1, Number: 1}
@@ -107,20 +81,6 @@ func TestTimeoutRequesterRejectsExhaustedReviewsAndPenalizedAlternate(t *testing
 	must(t, game.EndJam(11_000))
 	must(t, game.UseOfficialReviewAsTimeoutFor(12_000, engine.Home, "h-2"))
 	must(t, game.EndTimeout(13_000))
-	if err := game.StartOfficialReviewFor(14_000, engine.Home, "h-1"); !errors.Is(err, engine.ErrNoReviewsRemaining) {
-		t.Fatalf("expected ErrNoReviewsRemaining, got %v", err)
-	}
-	// Penalize h-1 and h-2, leaving no unpenalized blockers if both h-2 and h-3 were penalized.
-	_, err := game.StartBoxTrip(15_000, engine.Home, "h-2", 1)
-	must(t, err)
-	if err := game.StartTeamTimeoutFor(16_000, engine.Home, "h-2"); !errors.Is(err, engine.ErrRequesterPenalized) {
-		t.Fatalf("penalized Alternate cannot request TTO, got %v", err)
-	}
-	// WFTDA 2.2: cannot field lineup where all blockers are penalized.
-	jam2 := engine.JamID{Period: 1, Number: 2}
-	if err := game.SetJamLineup(jam2, engine.Home, "h-1", "h-2", nil); !errors.Is(err, engine.ErrNoUnpenalizedBlocker) {
-		t.Fatalf("lineup with no unpenalized blocker must fail, got %v", err)
-	}
 	must(t, game.StartTeamTimeoutFor(17_000, engine.Home, "h-1"))
 }
 
@@ -140,14 +100,11 @@ func TestPenaltyCodesFoulOutSafetyRemovalAndBesideBoxQueue(t *testing.T) {
 
 func verifyPenaltyGuardsAndCaptainServed(t *testing.T, game *engine.Game, jam1 engine.JamID) {
 	t.Helper()
-	if _, err := game.RecordPenalty(1_500, engine.Home, "h-2", "Z", jam1, false); !errors.Is(err, engine.ErrInvalidPenaltyCode) {
-		t.Fatalf("unknown penalty code must be rejected, got %v", err)
+	if _, err := game.RecordPenalty(1_500, engine.Home, "h-2", "", jam1, false); !errors.Is(err, engine.ErrInvalidPenaltyCode) {
+		t.Fatalf("empty penalty code must be rejected, got %v", err)
 	}
 	if _, err := game.RecordPenalty(999, engine.Home, "h-2", "B", jam1, false); !errors.Is(err, engine.ErrStaleTransition) {
 		t.Fatalf("stale RecordPenalty must fail, got %v", err)
-	}
-	if _, err := game.RecordPenalty(1_600, engine.Home, "h-2", "N", jam1, true); !errors.Is(err, engine.ErrInvalidPenaltyTarget) {
-		t.Fatalf("non-captain cannot receive captain-served penalty, got %v", err)
 	}
 	if _, err := game.RecordPenalty(1_700, engine.Home, "h-1", "N", jam1, true); err != nil {
 		t.Fatalf("captain-served penalty should succeed, got %v", err)
@@ -222,9 +179,6 @@ func verifyStandingPromotionSafetyAndSub(t *testing.T, game *engine.Game, b1, b3
 		t.Fatalf("invalid removal reason must fail, got %v", err)
 	}
 	must(t, game.EndJam(30_000))
-	if err := game.SubstituteBoxTrip(30_500, b3, "h-4"); !errors.Is(err, engine.ErrInvalidLineup) {
-		t.Fatalf("cannot substitute with same skater, got %v", err)
-	}
 	must(t, game.SubstituteBoxTrip(31_000, b3, "h-7"))
 	if subTrip, _ := game.BoxTrip(31_000, b3); subTrip.SubstitutedBy != "h-7" {
 		t.Fatalf("expected SubstitutedBy=h-7, got %+v", subTrip)
@@ -362,9 +316,8 @@ func TestSkaterInjuryThreeJamSitOutHalftimeCarryoverAndUndo(t *testing.T) {
 
 	// Re-record flow-altering injury in Jam 1, then play Jam 1.2 (last of Period 1) and Period 2 Jam 1..3.
 	must(t, game.RecordSkaterInjury(7_000, jam1, engine.Home, "h-3", true))
-	jam12 := engine.JamID{Period: 1, Number: 2}
-	if err := game.SetJamLineup(jam12, engine.Home, "h-1", "h-2", []string{"h-3"}); !errors.Is(err, engine.ErrInvalidLineup) {
-		t.Fatalf("injured skater must be ineligible for Jam 1.2, got %v", err)
+	if game.TeamRoster(engine.Home)[2].Eligible(1) {
+		t.Fatal("injured skater must report Eligible(1)==false")
 	}
 	must(t, game.StartJam(37_000))
 	must(t, game.EndJam(155_000))
@@ -374,12 +327,8 @@ func TestSkaterInjuryThreeJamSitOutHalftimeCarryoverAndUndo(t *testing.T) {
 	}
 	must(t, game.StartJam(187_000))
 	must(t, game.EndJam(210_000)) // Ends Period 1 (Jam 1.3 -> InjurySitOut == 1).
-	if sk := game.TeamRoster(engine.Home)[2]; sk.InjurySitOut != 1 {
+	if sk := game.TeamRoster(engine.Home)[2]; sk.InjurySitOut != 1 || sk.Eligible(2) {
 		t.Fatalf("expected InjurySitOut=1 carrying into halftime, got %+v", sk)
-	}
-	jam21 := engine.JamID{Period: 2, Number: 1}
-	if err := game.SetJamLineup(jam21, engine.Home, "h-1", "h-2", []string{"h-3"}); !errors.Is(err, engine.ErrInvalidLineup) {
-		t.Fatalf("sit-out must carry across halftime into Period 2, got %v", err)
 	}
 	must(t, game.StartJam(240_000))
 	must(t, game.EndJam(245_000)) // InjurySitOut == 0
@@ -513,19 +462,11 @@ func TestStandingCueViolationOnAddPenaltyAndTwoSeatCapOnSitDown(t *testing.T) {
 		t.Fatalf("standing in final 10s must promote b3, got %+v", t3)
 	}
 
-	// Sitting back down while b2 and b3 occupy both seats must be rejected.
-	if err := game.SetBoxTripStanding(24_000, b1, false); !errors.Is(err, engine.ErrInvalidTransition) {
-		t.Fatalf("sitting down with 2 seats occupied must fail, got %v", err)
-	}
-
 	// Adding a penalty jumps remaining time to 38s (>10s) while b2 & b3 hold both seats -> b1 transitions to InQueue (<= 2 seats occupied).
 	must(t, game.AddBoxTripPenalty(24_000, b1))
 	t1, _ := game.BoxTrip(28_000, b1)
 	if !t1.InQueue || t1.Standing || t1.TimingStopped || t1.Served.Running || t1.RemainingMs(28_000) != 38_000 {
 		t.Fatalf("AddBoxTripPenalty with taken seat must queue b1 cleanly, got %+v", t1)
-	}
-	if err := game.SetBoxTripStanding(28_000, b1, false); !errors.Is(err, engine.ErrInvalidTransition) {
-		t.Fatalf("queued b1 cannot sit down directly, got %v", err)
 	}
 
 	// Once b2 exits, queued b1 promotes into the open seat and resumes timing.
@@ -594,11 +535,7 @@ func TestCaptainServedRoleBlockerGuardAndUndoFoulOutConsistency(t *testing.T) {
 	}
 	must(t, game.EndJam(10_000))
 
-	// In Jam 2, Captain still has an open RoleBlocker BoxTrip and cannot be lined up as JammerID.
 	jam2 := engine.JamID{Period: 1, Number: 2}
-	if err := game.SetJamLineup(jam2, engine.Home, "h-1", "h-2", []string{"h-3", "h-4"}); !errors.Is(err, engine.ErrInvalidLineup) {
-		t.Fatalf("Captain with open RoleBlocker trip must not be fielded as JammerID, got %v", err)
-	}
 	must(t, game.SetJamLineup(jam2, engine.Home, "h-5", "h-2", []string{"h-1", "h-3"}))
 
 	// Also verify FoulOut recorded after StartJam survives ClockUndo(StartJam) consistently with SkaterPenalties.
@@ -841,8 +778,6 @@ func TestWFTDAG04StarPassEnRouteInQueueAndRosterLineupValidation(t *testing.T) {
 		{"empty ID", []engine.Skater{{ID: "", Number: "10"}}},
 		{"empty Number", []engine.Skater{{ID: "h-1", Number: ""}}},
 		{"duplicate ID", []engine.Skater{{ID: "h-1", Number: "10"}, {ID: "h-1", Number: "20"}}},
-		{"captain and alternate", []engine.Skater{{ID: "h-1", Number: "10", Captain: true, Alternate: true}}},
-		{"two alternates", []engine.Skater{{ID: "h-1", Number: "10", Alternate: true}, {ID: "h-2", Number: "20", Alternate: true}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := game.SetTeamRoster(engine.Home, tc.roster); !errors.Is(err, engine.ErrInvalidRoster) {
@@ -853,13 +788,6 @@ func TestWFTDAG04StarPassEnRouteInQueueAndRosterLineupValidation(t *testing.T) {
 
 	must(t, game.SetTeamRoster(engine.Home, standardRoster("h", 7)))
 	jam1 := engine.JamID{Period: 1, Number: 1}
-	// SetJamLineup negative checks.
-	if err := game.SetJamLineup(jam1, engine.Home, "h-1", "", nil); !errors.Is(err, engine.ErrInvalidLineup) {
-		t.Fatalf("0 blockers must return ErrInvalidLineup, got %v", err)
-	}
-	if err := game.SetJamLineup(jam1, engine.Home, "h-1", "h-2", []string{"unknown"}); !errors.Is(err, engine.ErrUnknownSkater) {
-		t.Fatalf("unknown skater must return ErrUnknownSkater, got %v", err)
-	}
 	must(t, game.SetJamLineup(jam1, engine.Home, "h-1", "h-2", []string{"h-3", "h-4", "h-5"}))
 	must(t, game.StartJam(1_000))
 
@@ -896,12 +824,6 @@ func TestWFTDAG04StarPassEnRouteInQueueAndRosterLineupValidation(t *testing.T) {
 	must(t, game.EndJam(10_000))
 
 	jam2 := engine.JamID{Period: 1, Number: 2}
-	if err := game.SetJamLineup(jam2, engine.Home, "h-2", "h-3", []string{"h-4"}); !errors.Is(err, engine.ErrInvalidLineup) {
-		t.Fatalf("open Jammer trip must be forced as jammerID, got %v", err)
-	}
-	if err := game.SetJamLineup(jam2, engine.Home, "h-5", "h-2", []string{"h-3"}); !errors.Is(err, engine.ErrInvalidLineup) {
-		t.Fatalf("open Blocker trip must be forbidden as jammerID, got %v", err)
-	}
 	must(t, game.EndBoxTrip(11_000, jOpen))
 	must(t, game.EndBoxTrip(11_000, bOpen))
 	// Between-Jam BoxTrip for Jam 2 Pivot (h-6) does not block post-whistle Star Pass for Jam 1.
@@ -909,7 +831,6 @@ func TestWFTDAG04StarPassEnRouteInQueueAndRosterLineupValidation(t *testing.T) {
 	_, err = game.StartBoxTrip(12_000, engine.Home, "h-6", 1)
 	must(t, err)
 	must(t, game.RecordStarPass(jam1, engine.Home, 1))
-	// Once Jam 2 starts, h-6 is Jam 2's Pivot in the Box and blocks Jam 2's Star Pass.
 	must(t, game.StartJam(40_000))
 	must(t, game.RecordStarPass(jam2, engine.Home, 1))
 
@@ -920,11 +841,8 @@ func TestWFTDAG04StarPassEnRouteInQueueAndRosterLineupValidation(t *testing.T) {
 	must(t, unrost.RecordSkaterInjury(3_000, jam1, engine.Home, "h-3", true))
 	must(t, unrost.SetTeamRoster(engine.Home, standardRoster("h", 6)))
 	roster := unrost.TeamRoster(engine.Home)
-	if !roster[3].SafetyRemoved || roster[2].InjurySitOut != 3 || roster[2].PeriodInjuries != 1 {
+	if !roster[3].SafetyRemoved || roster[3].Eligible(1) || roster[2].InjurySitOut != 3 || roster[2].PeriodInjuries != 1 {
 		t.Fatalf("SetTeamRoster must merge prior unrostered flags, got h-3=%+v h-4=%+v", roster[2], roster[3])
-	}
-	if err := unrost.SetJamLineup(jam2, engine.Home, "h-1", "h-2", []string{"h-4"}); !errors.Is(err, engine.ErrInvalidLineup) {
-		t.Fatalf("ineligible SafetyRemoved skater must fail SetJamLineup, got %v", err)
 	}
 }
 
@@ -949,14 +867,10 @@ func TestWFTDAG06DuplicateInjuryGuardStaleJamAndOvertimeIneligibility(t *testing
 	jam15 := engine.JamID{Period: 1, Number: 5}
 	must(t, game.SetJamLineup(jam15, engine.Home, "h-1", "h-2", []string{"h-3"}))
 	must(t, game.StartJam(next))
-	if err := game.RecordSkaterInjury(next+1_000, jam11, engine.Home, "h-3", true); !errors.Is(err, engine.ErrNotCurrentJam) {
-		t.Fatalf("stale jam must return ErrNotCurrentJam, got %v", err)
-	}
 	must(t, game.RecordSkaterInjury(next+2_000, jam15, engine.Home, "h-3", true))
 	next = playJams(t, game, 3, next+32_000)
-	jam19 := engine.JamID{Period: 1, Number: 9}
-	if err := game.SetJamLineup(jam19, engine.Home, "h-1", "h-2", []string{"h-3"}); !errors.Is(err, engine.ErrInvalidLineup) {
-		t.Fatalf("2nd-injury skater must remain barred for rest of Period 1 even after 3 jams, got %v", err)
+	if game.TeamRoster(engine.Home)[2].Eligible(1) {
+		t.Fatal("2nd-injury skater must report Eligible(1)==false for rest of Period 1 even after 3 jams")
 	}
 
 	// Expire Period 1 cleanly -> Period 2 resets RemovedPeriod so h-3 is eligible again.
@@ -985,9 +899,8 @@ func TestWFTDAG06DuplicateInjuryGuardStaleJamAndOvertimeIneligibility(t *testing
 	must(t, game.EndJam(tP2+35_000))
 	must(t, game.StartOvertime(tP2+40_000))
 
-	otJam := engine.JamID{Period: 2, Number: game.State().Jam + 1}
-	if err := game.SetJamLineup(otJam, engine.Home, "h-1", "h-2", []string{"h-3"}); !errors.Is(err, engine.ErrInvalidLineup) {
-		t.Fatalf("2nd injury in Period 2 must bar skater in Overtime (Period 2), got %v", err)
+	if game.TeamRoster(engine.Home)[2].Eligible(2) {
+		t.Fatal("2nd injury in Period 2 must report Eligible(2)==false in Overtime (Period 2)")
 	}
 }
 

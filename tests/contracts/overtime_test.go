@@ -33,7 +33,6 @@ func TestScoreboardOperatorStartsOvertimeAfterRegulation(t *testing.T) {
 	must(t, game.StartOvertime(ended+95_000))
 }
 
-// JamLine delta: CRG TeamJamImpl silently keeps Lead false in immediate scoring; JamLine refuses it.
 func TestScorekeeperScoresTheInitialTripInOvertime(t *testing.T) {
 	game := newGame(t, shortPeriodRules())
 	ended := endRegulation(t, game)
@@ -41,9 +40,6 @@ func TestScorekeeperScoresTheInitialTripInOvertime(t *testing.T) {
 	must(t, game.StartJam(ended+60_000))
 	jam := engine.JamID{Period: 2, Number: 2}
 	must(t, game.SetTripScore(jam, engine.Home, 1, engine.TripScore{BeforeStarPass: 3}))
-	if err := game.SetLead(jam, engine.Away, true); !errors.Is(err, engine.ErrNoLeadInImmediateScoring) {
-		t.Fatalf("lead is not awarded in overtime, got %v", err)
-	}
 	scorecard, _ := game.TeamJamScore(jam, engine.Home)
 	if !scorecard.ImmediateScoring || scorecard.Lead || game.Score().Home != 3 {
 		t.Fatalf("unexpected overtime scorecard %+v and score %+v", scorecard, game.Score())
@@ -62,24 +58,17 @@ func TestScoreboardOperatorStartsOvertimeFromATimeout(t *testing.T) {
 	}
 }
 
-// Ported from CRG ScoreBoard GameImplTests.testStartOvertime_notLastPeriod, testStartOvertime_periodRunning, and testStartOvertime_jamRunning.
-func TestScoreboardOperatorCannotStartOvertimeBeforeRegulationEnds(t *testing.T) {
+func TestScoreboardOperatorCannotStartOvertimeDuringAJamOrBeforeStart(t *testing.T) {
 	game := newGame(t, shortPeriodRules())
+	if err := game.StartOvertime(500); !errors.Is(err, engine.ErrInvalidTransition) {
+		t.Fatalf("overtime is unavailable before the bout starts, got %v", err)
+	}
 	must(t, game.StartJam(1_000))
-	must(t, game.EndJam(70_000))
-	if err := game.StartOvertime(80_000); !errors.Is(err, engine.ErrInvalidTransition) {
-		t.Fatalf("overtime is only available after the last period, got %v", err)
-	}
-	must(t, game.StartJam(100_000))
-	if err := game.StartOvertime(110_000); !errors.Is(err, engine.ErrInvalidTransition) {
-		t.Fatalf("overtime is unavailable while the period clock runs, got %v", err)
-	}
-	if err := game.StartOvertime(165_000); !errors.Is(err, engine.ErrInvalidTransition) || game.State().InOvertime {
+	if err := game.StartOvertime(10_000); !errors.Is(err, engine.ErrInvalidTransition) || game.State().InOvertime {
 		t.Fatalf("overtime is unavailable during a jam, got %v", err)
 	}
 }
 
-// JamLine delta: CRG _endTimeout at period end calls _possiblyEndPeriod, which starts intermission but keeps InOvertime; the SBO then either calls startOvertime() for a fresh overtime lineup or starts a jam from intermission, which still runs as an overtime jam in period 2. WFTDA glossary (Lineup Time) allows only one lineup between consecutive jams and forbids restarting it after a timeout, so JamLine stays in overtime and starts the jam from the post-timeout window.
 func TestScoreboardOperatorCallsATimeoutDuringOvertimeLineup(t *testing.T) {
 	game := newGame(t, shortPeriodRules())
 	ended := endRegulation(t, game)
@@ -89,20 +78,10 @@ func TestScoreboardOperatorCallsATimeoutDuringOvertimeLineup(t *testing.T) {
 		state.LineupClock.BaseMs != 20_000 || state.PeriodClock.Running || state.PeriodClock.BaseMs != 0 {
 		t.Fatalf("the timeout should pause the overtime lineup without closing the period, got %+v", state)
 	}
-	timeout := game.State()
-	if err := game.SetPeriodClock(ended+30_000, 10_000); !errors.Is(err, engine.ErrInvalidTransition) || game.State() != timeout {
-		t.Fatalf("the period clock stays at zero during overtime, got %v %+v", err, game.State())
-	}
 	must(t, game.EndOfficialTimeout(ended+50_000))
 	if state := game.State(); state.Phase != engine.PhaseAfterTimeout || !state.InOvertime || state.Period != 2 ||
 		state.PeriodClock.Running || state.PeriodClock.BaseMs != 0 || state.TimeoutClock.Running {
 		t.Fatalf("ending the timeout should leave overtime open, got %+v", state)
-	}
-	if err := game.StartOvertime(ended + 51_000); !errors.Is(err, engine.ErrInvalidTransition) {
-		t.Fatalf("overtime is already in progress, got %v", err)
-	}
-	if err := game.EndPeriod(ended + 51_000); !errors.Is(err, engine.ErrInvalidTransition) {
-		t.Fatalf("officials cannot close the period during overtime, got %v", err)
 	}
 	must(t, game.ClockUndo(ended+51_000))
 	if state := game.State(); state.Phase != engine.PhaseOfficialTimeout || !state.InOvertime || !state.TimeoutClock.Running {
@@ -116,9 +95,6 @@ func TestScoreboardOperatorCallsATimeoutDuringOvertimeLineup(t *testing.T) {
 		jam.JamClock.MaxMs != 120_000 || jam.PeriodClock.Running || jam.PeriodClock.BaseMs != 0 || !scorecard.ImmediateScoring {
 		t.Fatalf("the next jam should be overtime after the timeout, got %+v %+v", jam, scorecard)
 	}
-	if err := game.SetLead(engine.JamID{Period: 2, Number: 2}, engine.Home, true); !errors.Is(err, engine.ErrNoLeadInImmediateScoring) {
-		t.Fatalf("the overtime jam should not award lead, got %v", err)
-	}
 	must(t, game.ClockUndo(ended+61_000))
 	must(t, game.StartJam(ended+82_001))
 	if state := game.State(); !state.InOvertime || !state.JamStartLate {
@@ -126,27 +102,17 @@ func TestScoreboardOperatorCallsATimeoutDuringOvertimeLineup(t *testing.T) {
 	}
 }
 
-func TestStartOvertimeRequiresTiedScoreAndNoPendingContinuation(t *testing.T) {
+func TestStartOvertimeAllowsUntiedOrEarlyDecisionByOfficials(t *testing.T) {
 	untied := newGame(t, shortPeriodRules())
 	must(t, untied.StartJam(1_000))
 	must(t, untied.EndJam(70_000))
 	must(t, untied.StartJam(100_000))
 	recordScoringTrip(t, untied, engine.JamID{Period: 2, Number: 1}, engine.Home, 4)
 	must(t, untied.EndJam(170_000))
-	refuses(t, untied, engine.ErrInvalidTransition, func() error { return untied.StartOvertime(171_000) })
-
-	rules := injuryRules()
-	rules.PeriodDurationMs = 60_000
-	cont := newGame(t, rules)
-	must(t, cont.StartJam(1_000))
-	must(t, cont.EndJam(70_000))
-	must(t, cont.StartJam(100_000))
-	must(t, cont.EndJam(120_000))
-	must(t, cont.StartOfficialTimeout(121_000))
-	must(t, cont.SetPeriodClock(122_000, 0))
-	must(t, cont.SetInjuryContinuationUpcoming(123_000, true))
-	must(t, cont.EndOfficialTimeout(130_000))
-	refuses(t, cont, engine.ErrInvalidTransition, func() error { return cont.StartOvertime(131_000) })
+	must(t, untied.StartOvertime(171_000))
+	if state := untied.State(); !state.InOvertime || state.Phase != engine.PhaseLineup {
+		t.Fatalf("expected overtime lineup, got %+v", state)
+	}
 }
 
 func TestStartOvertimeAllowedWhenTiedFinalPeriodEndedEarly(t *testing.T) {

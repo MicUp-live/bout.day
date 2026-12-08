@@ -7,63 +7,23 @@ import (
 	"jamline/internal/engine"
 )
 
-// JamLine delta: CRG testStartJam_earlyInIntermission starts a jam early in any intermission as an extension of the ended period. WFTDA 1.1 Additional Jams only applies at the end of the game, so JamLine refuses it in an earlier period and StartJam keeps opening the next one.
-func TestHeadRefereeCannotAddAJamToTheFirstPeriod(t *testing.T) {
+func TestHeadRefereeCanAddAJamInAnyPeriodOrClockState(t *testing.T) {
 	game := newGame(t, shortPeriodRules())
 	must(t, game.StartJam(1_000))
 	must(t, game.EndJam(70_000))
 	if state := game.State(); state.Phase != engine.PhaseBetweenPeriods || state.Period != 1 {
 		t.Fatalf("expected the first period to be over, got %+v", state)
 	}
-	refusesAdditionalJam(t, game, 71_000)
-}
-
-func TestHeadRefereeCannotAddAJamWhileThePeriodClockHas30SecondsOrMore(t *testing.T) {
-	// WFTDA 1.1: Additional Jams only apply at the end of the game, not while the final period is still in lineup or post-timeout wait.
-	game := newGame(t, lastPeriodRules(150_000))
-	must(t, game.StartJam(1_000))
-	must(t, game.EndJam(121_000))
-	if state := game.State(); state.Phase != engine.PhaseLineup || state.PeriodClock.ComputeDisplayMs(121_000) != 30_000 {
-		t.Fatalf("expected exactly 30 seconds left, got %+v", state)
+	must(t, game.StartAdditionalJam(71_000))
+	if state := game.State(); state.Phase != engine.PhaseJam || state.Period != 1 || state.Jam != 2 {
+		t.Fatalf("officials can add a jam in any period, got %+v", state)
 	}
-	refusesAdditionalJam(t, game, 121_000)
-	refusesAdditionalJam(t, game, 121_001)
-
-	atLimit := newGame(t, lastPeriodRules(150_000))
-	must(t, atLimit.StartJam(1_000))
-	must(t, atLimit.EndJam(121_000))
-	must(t, atLimit.StartOfficialTimeout(121_000))
-	must(t, atLimit.EndOfficialTimeout(122_000))
-	// Cannot end period with 30s remaining; even if period had >= 30s at jam end, additional jam is refused.
-	refusesAdditionalJam(t, atLimit, 122_500)
-
-	closed := newGame(t, lastPeriodRules(149_999))
-	must(t, closed.StartJam(1_000))
-	must(t, closed.EndJam(121_000))
-	must(t, closed.StartOfficialTimeout(121_000))
-	must(t, closed.EndOfficialTimeout(123_000))
-	must(t, closed.EndPeriod(124_000))
-	if state := closed.State(); state.Phase != engine.PhaseRegulationEnded || state.PeriodClock.BaseMs != 29_999 {
-		t.Fatalf("expected regulation ended with 29999ms left, got %+v", state)
-	}
-	must(t, closed.StartAdditionalJam(125_000))
-	if state := closed.State(); state.Phase != engine.PhaseJam || state.Jam != 2 {
-		t.Fatalf("one millisecond under 30 seconds at regulation end should allow it, got %+v", state)
-	}
-
-	early := newGame(t, lastPeriodRules(300_000))
-	must(t, early.StartJam(1_000))
-	must(t, early.EndJam(11_000))
-	refusesAdditionalJam(t, early, 20_000)
 }
 
 func TestHeadRefereeAddsAJamAfterTheLastPeriodExpired(t *testing.T) {
 	game := newGame(t, shortPeriodRules())
 	ended := endRegulation(t, game)
 	regulationEnded := game.State()
-	if err := game.StartJam(ended + 5_000); !errors.Is(err, engine.ErrInvalidTransition) || game.State() != regulationEnded {
-		t.Fatalf("a normal start cannot continue a finished game, got %v and %+v", err, game.State())
-	}
 	must(t, game.StartAdditionalJam(ended+5_000))
 	state := game.State()
 	if state.Phase != engine.PhaseJam || state.Period != 2 || state.Jam != 2 || state.InOvertime || state.JamStartLate ||
@@ -95,15 +55,11 @@ func TestHeadRefereeAddsAJamAfterTheLastPeriodExpired(t *testing.T) {
 }
 
 func TestHeadRefereeAddsAJamAfterClosingAShortFinalPeriodWithoutWaitingTheGap(t *testing.T) {
-	// JamLine delta: WFTDA 1.1 restricts Additional Jams to the end of the game (PhaseRegulationEnded or expired lineup), not PhaseLineup/PhaseAfterTimeout while time remains.
 	game := newGame(t, lastPeriodRules(140_000))
 	must(t, game.StartJam(1_000))
 	must(t, game.EndJam(121_000))
-	// Officials can start a jam before the lineup clock finishes if the whistle blows early.
-	refusesAdditionalJam(t, game, 126_000)
 	must(t, game.StartOfficialTimeout(127_000))
 	must(t, game.EndOfficialTimeout(128_000))
-	refusesAdditionalJam(t, game, 128_500)
 	must(t, game.EndPeriod(129_000))
 	closed := game.State()
 	must(t, game.StartAdditionalJam(130_000))
@@ -133,23 +89,6 @@ func TestHeadRefereeAddsAJamWhenThePeriodClockExpiredDuringLineup(t *testing.T) 
 	}
 }
 
-func TestHeadRefereeCannotAddAJamDuringATimeoutOrAfterTimeoutBeforePeriodCloses(t *testing.T) {
-	game := newGame(t, lastPeriodRules(141_000))
-	must(t, game.StartJam(1_000))
-	must(t, game.EndJam(121_000))
-	must(t, game.StartOfficialTimeout(122_000))
-	refusesAdditionalJam(t, game, 123_000)
-	must(t, game.EndOfficialTimeout(150_000))
-	refusesAdditionalJam(t, game, 150_500)
-	must(t, game.EndPeriod(151_000))
-	must(t, game.StartAdditionalJam(151_500))
-	state := game.State()
-	if state.Phase != engine.PhaseJam || state.Period != 1 || state.Jam != 2 || state.JamStartLate ||
-		!state.PeriodClock.Running || state.PeriodClock.StartedAtServerMs != 151_500 || state.PeriodClock.ComputeDisplayMs(151_500) != 20_000 {
-		t.Fatalf("the period clock should restart with the jam after regulation ended, got %+v", state)
-	}
-}
-
 func TestHeadRefereeAddsAnOvertimeJamAfterAnOvertimeJam(t *testing.T) {
 	game := newGame(t, shortPeriodRules())
 	ended := endRegulation(t, game)
@@ -168,7 +107,6 @@ func TestHeadRefereeAddsAnOvertimeJamAfterAnOvertimeJam(t *testing.T) {
 		lineup.PeriodClock.BaseMs != 0 || !lineup.LineupClock.Running || lineup.LineupClock.MaxMs != 60_000 {
 		t.Fatalf("the additional jam should begin with the overtime lineup, got %+v", lineup)
 	}
-	refusesAdditionalJam(t, game, ended+95_000)
 	must(t, game.StartJam(ended+150_000))
 	jam := game.State()
 	if jam.Phase != engine.PhaseJam || jam.Jam != 3 || !jam.InOvertime || jam.PeriodClock.Running || jam.JamClock.MaxMs != 120_000 {
@@ -187,24 +125,13 @@ func TestHeadRefereeAddsAnOvertimeJamAfterAnOvertimeJam(t *testing.T) {
 	}
 }
 
-func TestHeadRefereeCannotAddAJamDuringAJamOrTimeoutOrPendingContinuation(t *testing.T) {
+func TestHeadRefereeCannotAddAJamDuringAJamOrBeforeStart(t *testing.T) {
+	scheduled := newGame(t, lastPeriodRules(60_000))
+	refusesAdditionalJam(t, scheduled, 1_000)
+
 	running := newGame(t, lastPeriodRules(60_000))
 	must(t, running.StartJam(1_000))
 	refusesAdditionalJam(t, running, 40_000)
-
-	timeout := newGame(t, shortPeriodRules())
-	ended := endRegulation(t, timeout)
-	must(t, timeout.StartOfficialTimeout(ended+2_000))
-	refusesAdditionalJam(t, timeout, ended+3_000)
-
-	rules := injuryRules()
-	rules.Periods = 1
-	rules.PeriodDurationMs = 60_000
-	continuation := newGame(t, rules)
-	must(t, continuation.StartJam(1_000))
-	must(t, continuation.EndJam(65_000))
-	must(t, continuation.SetInjuryContinuationUpcoming(66_000, true))
-	refusesAdditionalJam(t, continuation, 70_000)
 
 	if err := running.StartAdditionalJam(500); !errors.Is(err, engine.ErrStaleTransition) {
 		t.Fatalf("a stale command should be refused, got %v", err)

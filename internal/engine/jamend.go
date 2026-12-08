@@ -11,12 +11,9 @@ func (g *Game) SetCalloff(serverNowMs int64, jam JamID, team TeamSide, calloff b
 		g.lastCommandMs = serverNowMs
 		return nil
 	}
-	if g.state.JamClock.ComputeDisplayMs(serverNowMs) == 0 {
-		return ErrInvalidTransition
-	}
 	g.setInjury(jam, false)
 	score.Calloff = true
-	if g.state.Phase == PhaseJam {
+	if jam == g.currentJamID() && g.state.Phase == PhaseJam {
 		g.endJam(serverNowMs)
 	}
 	g.lastCommandMs = serverNowMs
@@ -46,7 +43,7 @@ func (g *Game) SetScoresheetInjury(serverNowMs int64, jam JamID, team TeamSide, 
 func (g *Game) recordInjury(serverNowMs int64, jam JamID, injury bool) error {
 	g.setInjury(jam, injury)
 	// Officials stop the jam for the injury; the period clock keeps running and no official timeout is implied.
-	if injury && g.state.Phase == PhaseJam {
+	if injury && jam == g.currentJamID() && g.state.Phase == PhaseJam {
 		g.endJam(serverNowMs)
 	}
 	g.lastCommandMs = serverNowMs
@@ -63,5 +60,5 @@ func (g *Game) jamEndScore(serverNowMs int64, jam JamID, team TeamSide) (*TeamJa
 	if serverNowMs < g.lastCommandMs {
 		return nil, ErrStaleTransition
 	}
-	return g.currentScoringTeam(jam, team)
+	return g.scoringTeam(jam, team)
 }

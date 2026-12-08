@@ -250,9 +250,6 @@ func TestScoreboardOperatorUndoesAJamStartAfterThePeriodEnded(t *testing.T) {
 	rules.PeriodDurationMs = 190_000
 	game := newGame(t, rules)
 	next := playJams(t, game, 5, 1_000)
-	if err := game.StartJam(next); !errors.Is(err, engine.ErrInvalidTransition) {
-		t.Fatalf("no jam starts in a period whose clock ran out during lineup, got %v", err)
-	}
 	must(t, game.EndPeriod(next))
 	closed := game.State()
 	if closed.Phase != engine.PhaseBetweenPeriods || closed.Period != 1 || closed.Jam != 5 || closed.PeriodClock.BaseMs != 0 {

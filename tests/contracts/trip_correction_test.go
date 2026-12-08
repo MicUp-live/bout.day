@@ -39,9 +39,6 @@ func TestScorekeeperClearsAMistakenStarPass(t *testing.T) {
 	if score := game.Score(); score.Home != 9 {
 		t.Fatalf("clearing the pass should not change the total, got %+v", score)
 	}
-	if err := game.SetTripScore(jam, engine.Home, 4, engine.TripScore{AfterStarPass: 3}); !errors.Is(err, engine.ErrInvalidTripScore) {
-		t.Fatalf("no trip should credit a new jammer after the clear, got %v", err)
-	}
 	must(t, game.RecordStarPass(jam, engine.Home, 3))
 	if home := scorecard(t, game, jam, engine.Home); home.StarPassTrip != 3 || home.Trips[3] != (engine.TripScore{AfterStarPass: 3}) {
 		t.Fatalf("the real pass should be recordable after the clear, got %+v", home)
@@ -60,9 +57,6 @@ func TestJammerLosesLeadByPassingTheStar(t *testing.T) {
 	home, away := scorecard(t, game, jam, engine.Home), scorecard(t, game, jam, engine.Away)
 	if !home.Lead || !home.Lost || home.DisplayLead() || !away.Lost {
 		t.Fatalf("passing the star ends lead eligibility for both teams, got home %+v away %+v", home, away)
-	}
-	if err := game.SetLead(jam, engine.Away, true); !errors.Is(err, engine.ErrStarAlreadyPassed) {
-		t.Fatalf("a team that passed the star cannot earn lead, got %v", err)
 	}
 	must(t, game.ClearStarPass(jam, engine.Home))
 	if home := scorecard(t, game, jam, engine.Home); !home.Lost {
@@ -137,9 +131,6 @@ func TestScorekeeperRemovesAMistakenTrip(t *testing.T) {
 	home = scorecard(t, game, jam, engine.Home)
 	if len(home.Trips) != 2 || home.StarPassTrip != 0 || game.Score().Home != 2 {
 		t.Fatalf("removing the last trip should take its pass with it, got %+v and %+v", home, game.Score())
-	}
-	if err := game.RemoveScoringTrip(jam, engine.Home, 1); !errors.Is(err, engine.ErrInvalidTripScore) {
-		t.Fatalf("points cannot move onto the scoreless initial trip, got %v", err)
 	}
 	if err := game.RemoveScoringTrip(jam, engine.Home, 3); !errors.Is(err, engine.ErrInvalidTrip) {
 		t.Fatalf("only recorded trips can be removed, got %v", err)

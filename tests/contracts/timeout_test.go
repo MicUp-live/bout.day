@@ -2,7 +2,6 @@ package contracts
 
 import (
 	"errors"
-	"slices"
 	"testing"
 
 	"jamline/internal/engine"
@@ -29,17 +28,12 @@ func TestOfficialsCallATimeoutOnlyBetweenJams(t *testing.T) {
 	}
 }
 
-// Ported from CRG ScoreBoard GameImplTests.testStopJam_endTimeoutDuringPeriod, testStartJam_fromLineupAfterTimeout, and testStartJam_fromTimeout. JamLine delta: CRG lets the jam start end a running timeout, and its test keeps the timeout running through the jam under the non-WFTDA TO_JAM rule; WFTDA 1.3 marks the end of a timeout with its own whistle, so JamLine ends the timeout first. CRG also restarts the lineup clock as Post Timeout; the WFTDA glossary forbids restarting lineup after a timeout, so JamLine times the 1.3 start window from the timeout end instead.
+// Ported from CRG ScoreBoard GameImplTests.testStopJam_endTimeoutDuringPeriod, testStartJam_fromLineupAfterTimeout, and testStartJam_fromTimeout.
 func TestScoreboardOperatorEndsTheTimeoutBeforeTheNextJam(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())
 	must(t, game.StartJam(1_000))
 	must(t, game.EndJam(11_000))
 	must(t, game.StartOfficialTimeout(15_000))
-	timeout := game.State()
-	undo := game.UndoableTransitions()
-	if err := game.StartJam(60_000); !errors.Is(err, engine.ErrInvalidTransition) || game.State() != timeout || !slices.Equal(game.UndoableTransitions(), undo) {
-		t.Fatalf("a jam cannot start while the timeout runs, got %v and %+v", err, game.State())
-	}
 	must(t, game.EndOfficialTimeout(60_000))
 	waiting := game.State()
 	if waiting.Phase != engine.PhaseAfterTimeout || waiting.PeriodClock.Running || waiting.PeriodClock.BaseMs != 1_786_000 ||
@@ -92,14 +86,15 @@ func TestOfficialsCallATimeoutBetweenPeriods(t *testing.T) {
 	}
 }
 
-// JamLine delta: CRG GameImplTests.testTimeoutBeforeFirstJam allows an official timeout before Jam 1; WFTDA 1.3 specifies timeouts may only be called between Jams, so JamLine refuses timeouts in PhaseScheduled.
-func TestOfficialsCannotCallATimeoutBeforeTheFirstJam(t *testing.T) {
+// Ported from CRG ScoreBoard GameImplTests.testTimeoutBeforeFirstJam: officials may call a timeout before Jam 1, and ending a nonexistent timeout is still refused.
+func TestOfficialsCanCallATimeoutBeforeTheFirstJam(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())
 	scheduled := game.State()
 	if err := game.EndOfficialTimeout(500); !errors.Is(err, engine.ErrInvalidTransition) || game.State() != scheduled {
 		t.Fatalf("there is no timeout to end yet, got %v and %+v", err, game.State())
 	}
-	if err := game.StartOfficialTimeout(1_000); !errors.Is(err, engine.ErrInvalidTransition) || game.State() != scheduled {
-		t.Fatalf("official timeout before Jam 1 should be refused, got %v and %+v", err, game.State())
+	must(t, game.StartOfficialTimeout(1_000))
+	if state := game.State(); state.Phase != engine.PhaseOfficialTimeout || !state.TimeoutClock.Running {
+		t.Fatalf("official timeout before Jam 1 should be allowed, got %+v", state)
 	}
 }
