@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
 import { pinnedTeam } from './roles.js';
 
@@ -15,12 +16,20 @@ function formatTripCell(t, tripNum, tripsLen, starPassTrip, immediate) {
 }
 
 function TripTable({ s, teams }) {
+  const wrapRef = useRef(null);
   const homeJam = s.teams?.home?.jam;
   const awayJam = s.teams?.away?.jam;
-  if (!s.jam || (!homeJam && !awayJam)) return null;
   const homeTrips = homeJam?.trips ?? [];
   const awayTrips = awayJam?.trips ?? [];
   const maxTrips = Math.max(homeTrips.length, awayTrips.length, 1);
+  const scrollKey = `${s.period}:${s.jam}:${homeTrips.length}:${awayTrips.length}:${homeJam?.points ?? 0}:${awayJam?.points ?? 0}`;
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, [scrollKey]);
+
+  if (!s.jam || (!homeJam && !awayJam)) return null;
   const immediate = Boolean(s.in_overtime || s.in_sudden_scoring);
   const rows = [
     { side: 'home', info: teams?.home, jam: homeJam, trips: homeTrips },
@@ -28,7 +37,7 @@ function TripTable({ s, teams }) {
   ];
 
   return (
-    <div tabindex="0" role="region" aria-label="Jam scoring trips" class="trip-table-wrap">
+    <div ref={wrapRef} tabindex="0" role="region" aria-label="Jam scoring trips" class="trip-table-wrap">
       <table class="trip-table">
         <thead>
           <tr>
@@ -36,7 +45,6 @@ function TripTable({ s, teams }) {
             {Array.from({ length: maxTrips }, (_, i) => (
               <th key={i} scope="col">{i === 0 && !immediate ? 'Init' : `T${i + 1}`}</th>
             ))}
-            <th scope="col" class="trip-total-col">Jam</th>
           </tr>
         </thead>
         <tbody>
@@ -58,7 +66,6 @@ function TripTable({ s, teams }) {
                   </td>
                 );
               })}
-              <td class="trip-total-col">{jam?.points ?? 0}</td>
             </tr>
           ))}
         </tbody>

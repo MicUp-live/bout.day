@@ -693,13 +693,6 @@
     font-weight: 800;
   }
 
-  .trip-table .trip-total-col {
-    font-family: var(--mono);
-    font-weight: 800;
-    border-inline-start: 1px solid var(--line);
-    min-inline-size: 3rem;
-  }
-
   .board-head {
     display: flex;
     flex-wrap: wrap;
