@@ -237,14 +237,8 @@ func TestSavedTeamRosterAllowsAboveStandardLimitUpTo64(t *testing.T) {
 	if r := o.post("/api/teams", service.TeamInput{Name: "Too Many", ColorHex: "#123456", Skaters: tooMany}); r.status != http.StatusBadRequest {
 		t.Fatalf("saved team above 64 skaters must be rejected, got %d", r.status)
 	}
-	if r := o.post("/api/bouts", map[string]any{"home_team_id": bigTeam.ID, "away_team_id": o.away.ID}); r.status != http.StatusUnprocessableEntity {
-		t.Fatalf("default 15-skater ruleset must reject 21-skater roster at bout creation, got %d %s", r.status, r.raw)
-	}
-	if r := o.post("/api/bouts", map[string]any{
-		"home_team_id": bigTeam.ID, "away_team_id": o.away.ID,
-		"ruleset_overrides": map[string]any{"MaxRosterSize": 25},
-	}); r.status != http.StatusCreated {
-		t.Fatalf("custom 25-skater ruleset must accept 21-skater saved team, got %d %s", r.status, r.raw)
+	if r := o.post("/api/bouts", map[string]any{"home_team_id": bigTeam.ID, "away_team_id": o.away.ID}); r.status != http.StatusCreated {
+		t.Fatalf("bout creation should accept 21-skater roster without hard MaxRosterSize lockout, got %d %s", r.status, r.raw)
 	}
 }
 
