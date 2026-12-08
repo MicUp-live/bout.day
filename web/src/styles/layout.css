@@ -2790,6 +2790,12 @@
 
   .field {
     gap: 0.35rem;
+    min-inline-size: 0;
+
+    & input {
+      min-inline-size: 0;
+      inline-size: 100%;
+    }
   }
 
   .field-hint {
@@ -2814,9 +2820,10 @@
 
   .pw-row {
     display: grid;
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: 0.5rem;
     align-items: center;
+    min-inline-size: 0;
   }
 
   .recovery-grid {
