@@ -56,9 +56,47 @@ export function deviceId() {
   return id;
 }
 
-// Role tokens live per tab so two stations on one laptop (or a spare) never share a lease.
+const TOKEN_PREFIX = 'jamline.token.';
+
+function isTokenExpired(token) {
+  try {
+    const payload = token.split('.')[1];
+    if (!payload) return false;
+    const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/'));
+    const { exp } = JSON.parse(json);
+    return typeof exp === 'number' && exp * 1000 <= Date.now();
+  } catch {
+    return false;
+  }
+}
+
+function pruneExpiredRoleTokens() {
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const k = localStorage.key(i);
+    if (!k || !k.startsWith(TOKEN_PREFIX)) continue;
+    const v = localStorage.getItem(k);
+    if (v && isTokenExpired(v)) {
+      localStorage.removeItem(k);
+    }
+  }
+}
+
+// Role tokens persist in localStorage keyed by (boutId, role) so mobile tab eviction or accidental tab closes do not
+// drop an NSO or coach mid-bout, while still keeping multiple stations on one device independent.
 export const roleToken = {
-  get: (boutId, role) => sessionStorage.getItem(`jamline.token.${boutId}.${role}`),
-  set: (boutId, role, token) => sessionStorage.setItem(`jamline.token.${boutId}.${role}`, token),
-  clear: (boutId, role) => sessionStorage.removeItem(`jamline.token.${boutId}.${role}`),
+  get: (boutId, role) => {
+    const key = `${TOKEN_PREFIX}${boutId}.${role}`;
+    const token = localStorage.getItem(key);
+    if (!token) return null;
+    if (isTokenExpired(token)) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    return token;
+  },
+  set: (boutId, role, token) => {
+    pruneExpiredRoleTokens();
+    localStorage.setItem(`${TOKEN_PREFIX}${boutId}.${role}`, token);
+  },
+  clear: (boutId, role) => localStorage.removeItem(`${TOKEN_PREFIX}${boutId}.${role}`),
 };
