@@ -15,26 +15,23 @@ function formatTripCell(t, tripNum, tripsLen, starPassTrip, immediate) {
   return isSP ? `${pts}★` : String(pts);
 }
 
-function TripTable({ s, teams }) {
+function TripTable({ s, teams, team }) {
   const wrapRef = useRef(null);
-  const homeJam = s.teams?.home?.jam;
-  const awayJam = s.teams?.away?.jam;
-  const homeTrips = homeJam?.trips ?? [];
-  const awayTrips = awayJam?.trips ?? [];
-  const maxTrips = Math.max(homeTrips.length, awayTrips.length, 1);
-  const scrollKey = `${s.period}:${s.jam}:${homeTrips.length}:${awayTrips.length}:${homeJam?.points ?? 0}:${awayJam?.points ?? 0}`;
+  const sides = team ? [team] : ['home', 'away'];
+  const rows = sides.map((side) => {
+    const jam = s.teams?.[side]?.jam;
+    return { side, info: teams?.[side], jam, trips: jam?.trips ?? [] };
+  });
+  const maxTrips = Math.max(...rows.map((r) => r.trips.length), 1);
+  const scrollKey = `${s.period}:${s.jam}:${rows.map((r) => `${r.trips.length}:${r.jam?.points ?? 0}`).join('|')}`;
 
   useEffect(() => {
     const el = wrapRef.current;
     if (el) el.scrollLeft = el.scrollWidth;
   }, [scrollKey]);
 
-  if (!s.jam || (!homeJam && !awayJam)) return null;
+  if (!s.jam || rows.every((r) => !r.jam)) return null;
   const immediate = Boolean(s.in_overtime || s.in_sudden_scoring);
-  const rows = [
-    { side: 'home', info: teams?.home, jam: homeJam, trips: homeTrips },
-    { side: 'away', info: teams?.away, jam: awayJam, trips: awayTrips },
-  ];
 
   return (
     <div ref={wrapRef} tabindex="0" role="region" aria-label="Jam scoring trips" class="trip-table-wrap">
@@ -153,7 +150,7 @@ export function Sk({ ctx, role }) {
     if (!jam || s.jam === 0) return <p class="muted">Waiting for the first jam.</p>;
     return (
       <section class="stack" aria-label="scoring">
-        <TripTable s={s} teams={teams} />
+        <TripTable s={s} teams={teams} team={team} />
         <TeamScorer ctx={ctx} s={s} team={team} info={teams?.[team]} compact={false} />
       </section>
     );
