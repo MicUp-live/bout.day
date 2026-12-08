@@ -2762,4 +2762,77 @@
     }
   }
 
+  .visually-hidden:where(:not(:focus-within, :active)) {
+    position: absolute !important;
+    clip-path: inset(50%) !important;
+    overflow: hidden !important;
+    width: 1px !important;
+    height: 1px !important;
+    margin: -1px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    white-space: nowrap !important;
+  }
+
+  .auth-page {
+    max-inline-size: 32rem;
+  }
+
+  .profile-page {
+    max-inline-size: 52rem;
+  }
+
+  .notice {
+    color: var(--ok);
+    font-weight: 600;
+    margin: 0;
+  }
+
+  .field {
+    gap: 0.35rem;
+  }
+
+  .field-hint {
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+
+  .field-error {
+    display: none;
+    color: oklch(78% 0.16 24);
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+
+  .field :is(input, select, textarea):is(:user-invalid, .user-invalid-fallback) {
+    border-color: oklch(68% 0.18 24);
+  }
+
+  .field:has(:is(:user-invalid, .user-invalid-fallback)) .field-error {
+    display: block;
+  }
+
+  .pw-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0.5rem;
+    align-items: center;
+  }
+
+  .recovery-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+    gap: 0.5rem;
+  }
+
+  .recovery-code {
+    padding: 0.5rem 0.75rem;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    text-align: center;
+    font-size: 0.95rem;
+    letter-spacing: 0.06em;
+  }
+
 }

@@ -1,41 +1,270 @@
+import { useEffect, useRef } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
 import { post } from '../state/api.js';
 import { navigate } from '../main.jsx';
+import { attachFormValidationAria, syncFieldAria } from '../state/formAria.js';
+import { authenticateWithPasskey, getPasskeyCapabilities } from '../state/passkeys.js';
 
 export function Login() {
-  const mode = useSignal('login');
+  const initialMode = new URLSearchParams(window.location.search).get('mode');
+  const mode = useSignal(initialMode === 'register' || initialMode === 'recover' ? initialMode : 'login');
   const error = useSignal('');
-  const submit = async (e) => {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    error.value = '';
+  const showPassword = useSignal(false);
+  const passkeyCaps = useSignal({ supported: false, platformAuthenticator: false, conditionalGet: false });
+  const passkeyBusy = useSignal(false);
+  const formRef = useRef(null);
+  const passwordRef = useRef(null);
+  const confirmRef = useRef(null);
+  const abortRef = useRef(null);
+
+  const syncConfirmValidity = () => {
+    const pw = passwordRef.current;
+    const confirm = confirmRef.current;
+    if (!pw || !confirm) return;
+    if (confirm.value && confirm.value !== pw.value) {
+      confirm.setCustomValidity('Passwords do not match.');
+    } else {
+      confirm.setCustomValidity('');
+    }
+    syncFieldAria(confirm);
+  };
+
+  useEffect(() => attachFormValidationAria(formRef.current), [mode.value]);
+
+  const mountedRef = useRef(true);
+  const retryTimerRef = useRef(null);
+
+  const startConditionalAutofill = async () => {
+    clearTimeout(retryTimerRef.current);
+    const caps = await getPasskeyCapabilities();
+    if (!mountedRef.current) return;
+    passkeyCaps.value = caps;
+    if (mode.value !== 'login' || !caps.conditionalGet) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
-      await post(`/api/auth/${mode.value}`, { email: f.get('email'), password: f.get('password') });
-      navigate('/dashboard');
+      const user = await authenticateWithPasskey({ mediation: 'conditional', signal: controller.signal });
+      if (user && mountedRef.current) navigate('/dashboard');
     } catch (err) {
-      error.value = err.status === 401 ? 'Wrong email or password.' : err.message;
+      if (controller.signal.aborted || !mountedRef.current) return;
+      error.value = err?.status === 404 ? 'That passkey is no longer registered for this account.' : err?.message || 'Passkey sign-in failed.';
+      retryTimerRef.current = setTimeout(() => {
+        if (mountedRef.current && mode.value === 'login') void startConditionalAutofill();
+      }, 1500);
     }
   };
-  const register = mode.value === 'register';
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void startConditionalAutofill();
+    return () => {
+      mountedRef.current = false;
+      clearTimeout(retryTimerRef.current);
+      abortRef.current?.abort();
+    };
+  }, [mode.value]);
+
+  const signInWithPasskey = async () => {
+    error.value = '';
+    passkeyBusy.value = true;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    try {
+      const user = await authenticateWithPasskey({ signal: controller.signal });
+      if (user) {
+        navigate('/dashboard');
+        return;
+      }
+      void startConditionalAutofill();
+    } catch (err) {
+      error.value = err?.status === 404 ? 'That passkey is no longer registered for this account.' : err?.message || 'Passkey sign-in failed.';
+      void startConditionalAutofill();
+    } finally {
+      passkeyBusy.value = false;
+    }
+  };
+
+  const switchMode = (next) => {
+    error.value = '';
+    showPassword.value = false;
+    mode.value = next;
+  };
+
+  const submit = async (e) => {
+    e.preventDefault();
+    syncConfirmValidity();
+    const form = e.currentTarget;
+    if (!form.reportValidity()) return;
+    const f = new FormData(form);
+    error.value = '';
+    try {
+      if (mode.value === 'register') {
+        await post('/api/auth/register', {
+          email: f.get('email'),
+          password: f.get('password'),
+          password_confirm: f.get('password_confirm'),
+        });
+      } else if (mode.value === 'recover') {
+        await post('/api/auth/recover', {
+          email: f.get('email'),
+          recovery_code: f.get('recovery_code'),
+          new_password: f.get('password'),
+          new_password_confirm: f.get('password_confirm'),
+        });
+      } else {
+        await post('/api/auth/login', {
+          email: f.get('email'),
+          password: f.get('password'),
+        });
+      }
+      navigate('/dashboard');
+    } catch (err) {
+      if (err.status === 401) {
+        error.value = mode.value === 'recover' ? 'Wrong email or recovery code.' : 'Wrong email or password.';
+      } else {
+        error.value = err.message;
+      }
+    }
+  };
+
+  const isLogin = mode.value === 'login';
+  const isRegister = mode.value === 'register';
+  const isRecover = mode.value === 'recover';
+  const heading = isRegister ? 'Create a Head NSO account' : isRecover ? 'Recover your account' : 'Head NSO sign-in';
+  const pwType = showPassword.value ? 'text' : 'password';
+
   return (
-    <main class="page">
+    <main class="page auth-page">
       <p class="muted"><a href="/">← Back to bout.day</a></p>
-      <h1>{register ? 'Create a Head NSO account' : 'Head NSO sign-in'}</h1>
-      <form class="card" onSubmit={submit}>
-        <label class="stack">
-          <span>Email</span>
-          <input name="email" type="email" required autocomplete="username" />
-        </label>
-        <label class="stack">
-          <span>Password</span>
-          <input name="password" type="password" required minLength={register ? 12 : 1} autocomplete={register ? 'new-password' : 'current-password'} />
-        </label>
+      <h1 id="auth-heading">{heading}</h1>
+
+      <form key={mode.value} ref={formRef} class="card stack" onSubmit={submit}>
+        <div class="field stack">
+          <label for="auth-email">Email</label>
+          <input
+            id="auth-email"
+            name="email"
+            type="email"
+            required
+            spellcheck="false"
+            enterKeyHint="next"
+            autocomplete={isLogin ? 'username webauthn' : 'username'}
+            autofocus={isLogin}
+            aria-describedby={isLogin ? 'auth-heading' : undefined}
+            data-error="auth-email-error"
+          />
+          <div id="auth-email-error" class="field-error">
+            <span role="img" aria-label="Error">⚠</span> Enter an email address in the format you@example.com.
+          </div>
+        </div>
+
+        {isRecover && (
+          <div class="field stack">
+            <label for="recover-code">One-time recovery code</label>
+            <span id="recover-code-hint" class="field-hint">Format: XXXX-XXXX-XXXX (saved from your profile)</span>
+            <input
+              id="recover-code"
+              name="recovery_code"
+              type="text"
+              required
+              spellcheck="false"
+              autocomplete="one-time-code"
+              placeholder="XXXX-XXXX-XXXX"
+              class="mono"
+              aria-describedby="recover-code-hint"
+              data-error="recover-code-error"
+            />
+            <div id="recover-code-error" class="field-error">
+              <span role="img" aria-label="Error">⚠</span> Enter one of your saved recovery codes.
+            </div>
+          </div>
+        )}
+
+        <div class="field stack">
+          <label for="auth-password">{isRecover ? 'New password' : 'Password'}</label>
+          {!isLogin && (
+            <span id="auth-password-hint" class="field-hint">At least 12 characters.</span>
+          )}
+          <div class="pw-row">
+            <input
+              ref={passwordRef}
+              id="auth-password"
+              name="password"
+              type={pwType}
+              required
+              minLength={isLogin ? 1 : 12}
+              maxLength={256}
+              enterKeyHint={isLogin ? 'done' : 'next'}
+              autocomplete={isLogin ? 'current-password' : 'new-password'}
+              aria-describedby={!isLogin ? 'auth-password-hint' : undefined}
+              data-error="auth-password-error"
+              onInput={syncConfirmValidity}
+            />
+            <button
+              type="button"
+              class="btn-compact"
+              aria-pressed={showPassword.value}
+              onClick={() => (showPassword.value = !showPassword.value)}
+            >
+              {showPassword.value ? 'Hide' : 'Show'}
+            </button>
+          </div>
+          <div id="auth-password-error" class="field-error">
+            <span role="img" aria-label="Error">⚠</span> {isLogin ? 'Enter your password.' : 'Password must be at least 12 characters.'}
+          </div>
+        </div>
+
+        {!isLogin && (
+          <div class="field stack">
+            <label for="auth-password-confirm">{isRecover ? 'Confirm new password' : 'Confirm password'}</label>
+            <input
+              ref={confirmRef}
+              id="auth-password-confirm"
+              name="password_confirm"
+              type={pwType}
+              required
+              minLength={12}
+              maxLength={256}
+              enterKeyHint="done"
+              autocomplete="new-password"
+              data-error="auth-confirm-error"
+              onInput={syncConfirmValidity}
+            />
+            <div id="auth-confirm-error" class="field-error">
+              <span role="img" aria-label="Error">⚠</span> Passwords must match.
+            </div>
+          </div>
+        )}
+
         {error.value && <p class="error" role="alert">{error.value}</p>}
-        <button class="primary" type="submit">{register ? 'Create account' : 'Sign in'}</button>
+
+        <button class="primary" type="submit">
+          {isRegister ? 'Create account' : isRecover ? 'Reset password and sign in' : 'Sign in'}
+        </button>
+
+        {isLogin && passkeyCaps.value.supported && (
+          <button type="button" disabled={passkeyBusy.value} onClick={signInWithPasskey}>
+            {passkeyBusy.value ? 'Waiting for passkey…' : 'Sign in with passkey'}
+          </button>
+        )}
       </form>
-      <button type="button" onClick={() => (mode.value = register ? 'login' : 'register')}>
-        {register ? 'I already have an account' : 'Create an account'}
-      </button>
+
+      <div class="row auth-links">
+        {isLogin && (
+          <>
+            <button type="button" onClick={() => switchMode('register')}>Create an account</button>
+            <button type="button" onClick={() => switchMode('recover')}>Forgot password?</button>
+          </>
+        )}
+        {isRegister && (
+          <button type="button" onClick={() => switchMode('login')}>I already have an account</button>
+        )}
+        {isRecover && (
+          <button type="button" onClick={() => switchMode('login')}>Back to sign in</button>
+        )}
+      </div>
     </main>
   );
 }

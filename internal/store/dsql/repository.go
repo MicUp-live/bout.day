@@ -590,3 +590,105 @@ func (t txn) BoutsByCoHNSO(ctx context.Context, userID string) ([]store.Bout, er
 		ORDER BY created_at DESC, bout_id LIMIT 200`, userID)
 	return collect(rows, err, scanBout)
 }
+
+func (t txn) UpdateUserPassword(ctx context.Context, userID, passwordHash string) error {
+	return t.exec(ctx, `UPDATE users SET password_hash = $2 WHERE user_id = $1`, userID, passwordHash)
+}
+
+func scanPasskey(row pgx.Row) (store.UserPasskey, error) {
+	var p store.UserPasskey
+	var signCount int64
+	err := row.Scan(&p.CredentialID, &p.UserID, &p.Name, &p.AAGUID, &p.CredentialJSON, &signCount, &p.CreatedAt, &p.LastUsedAt)
+	if err != nil {
+		return p, notFound(err)
+	}
+	if signCount > 0 {
+		p.SignCount = uint32(signCount)
+	}
+	return p, nil
+}
+
+func (t txn) InsertPasskey(ctx context.Context, p store.UserPasskey) error {
+	return t.exec(ctx, `INSERT INTO user_passkeys (credential_id, user_id, name, aaguid, credential_json, sign_count, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		p.CredentialID, p.UserID, p.Name, p.AAGUID, p.CredentialJSON, int64(p.SignCount), p.CreatedAt)
+}
+
+func (t txn) PasskeyByID(ctx context.Context, credentialID string) (store.UserPasskey, error) {
+	return scanPasskey(t.tx.QueryRow(ctx, `SELECT credential_id, user_id, name, aaguid, credential_json, sign_count, created_at, last_used_at
+		FROM user_passkeys WHERE credential_id = $1`, credentialID))
+}
+
+func (t txn) PasskeysByUser(ctx context.Context, userID string) ([]store.UserPasskey, error) {
+	rows, err := t.tx.Query(ctx, `SELECT credential_id, user_id, name, aaguid, credential_json, sign_count, created_at, last_used_at
+		FROM user_passkeys WHERE user_id = $1 ORDER BY created_at, credential_id`, userID)
+	return collect(rows, err, scanPasskey)
+}
+
+func (t txn) UpdatePasskeyUsage(ctx context.Context, credentialID, credentialJSON string, signCount uint32, lastUsedAt time.Time) error {
+	return t.exec(ctx, `UPDATE user_passkeys SET credential_json = $2, sign_count = $3, last_used_at = $4 WHERE credential_id = $1`,
+		credentialID, credentialJSON, int64(signCount), lastUsedAt)
+}
+
+func (t txn) RenamePasskey(ctx context.Context, userID, credentialID, name string) (bool, error) {
+	tag, err := t.tx.Exec(ctx, `UPDATE user_passkeys SET name = $3 WHERE user_id = $1 AND credential_id = $2`, userID, credentialID, name)
+	return tag.RowsAffected() > 0, err
+}
+
+func (t txn) DeletePasskey(ctx context.Context, userID, credentialID string) (bool, error) {
+	tag, err := t.tx.Exec(ctx, `DELETE FROM user_passkeys WHERE user_id = $1 AND credential_id = $2`, userID, credentialID)
+	return tag.RowsAffected() > 0, err
+}
+
+func (t txn) InsertWebAuthnChallenge(ctx context.Context, c store.WebAuthnChallenge, now time.Time) error {
+	if err := t.exec(ctx, `DELETE FROM webauthn_challenges WHERE challenge_id IN (
+		SELECT challenge_id FROM webauthn_challenges WHERE expires_at < $1 LIMIT 50
+	)`, now); err != nil {
+		return err
+	}
+	return t.exec(ctx, `INSERT INTO webauthn_challenges (challenge_id, purpose, user_id, session_json, expires_at)
+		VALUES ($1, $2, $3, $4, $5)`,
+		c.ChallengeID, c.Purpose, c.UserID, c.SessionJSON, c.ExpiresAt)
+}
+
+func (t txn) ConsumeWebAuthnChallenge(ctx context.Context, challengeID, purpose string) (store.WebAuthnChallenge, error) {
+	var c store.WebAuthnChallenge
+	err := t.tx.QueryRow(ctx, `SELECT challenge_id, purpose, user_id, session_json, expires_at
+		FROM webauthn_challenges WHERE challenge_id = $1 AND purpose = $2 FOR UPDATE`, challengeID, purpose).
+		Scan(&c.ChallengeID, &c.Purpose, &c.UserID, &c.SessionJSON, &c.ExpiresAt)
+	if err != nil {
+		return c, notFound(err)
+	}
+	tag, err := t.tx.Exec(ctx, `DELETE FROM webauthn_challenges WHERE challenge_id = $1`, challengeID)
+	if err != nil {
+		return c, err
+	}
+	if tag.RowsAffected() == 0 {
+		return store.WebAuthnChallenge{}, store.ErrNotFound
+	}
+	return c, nil
+}
+
+func (t txn) ReplaceRecoveryCodes(ctx context.Context, userID string, codeHashes []string, createdAt time.Time) error {
+	if err := t.exec(ctx, `DELETE FROM user_recovery_codes WHERE user_id = $1`, userID); err != nil {
+		return err
+	}
+	for _, h := range codeHashes {
+		if err := t.exec(ctx, `INSERT INTO user_recovery_codes (user_id, code_hash, created_at) VALUES ($1, $2, $3)`,
+			userID, h, createdAt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t txn) CountRecoveryCodes(ctx context.Context, userID string) (int, error) {
+	var n int
+	err := t.tx.QueryRow(ctx, `SELECT COUNT(*) FROM user_recovery_codes WHERE user_id = $1`, userID).Scan(&n)
+	return n, err
+}
+
+func (t txn) ConsumeRecoveryCode(ctx context.Context, userID, codeHash string) (bool, error) {
+	tag, err := t.tx.Exec(ctx, `DELETE FROM user_recovery_codes WHERE user_id = $1 AND code_hash = $2`, userID, codeHash)
+	return tag.RowsAffected() > 0, err
+}

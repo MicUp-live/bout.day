@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -116,14 +117,61 @@ func (a apiRouter) authed(w http.ResponseWriter, r *http.Request, u User, err er
 	writeJSON(w, r, http.StatusOK, u)
 }
 
+func (a apiRouter) webAuthnRP(r *http.Request) WebAuthnRP {
+	rawOrigin := a.cfg.SiteOrigin
+	if rawOrigin == "" {
+		if o := r.Header.Get("Origin"); o != "" {
+			if parsed, err := url.Parse(o); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host == r.Host {
+				rawOrigin = parsed.Scheme + "://" + parsed.Host
+			}
+		}
+		if rawOrigin == "" {
+			scheme := "https"
+			if a.cfg.InsecureCookies || r.TLS == nil {
+				scheme = "http"
+			}
+			rawOrigin = scheme + "://" + r.Host
+		}
+	}
+	u, err := url.Parse(rawOrigin)
+	if err != nil || u.Host == "" {
+		return WebAuthnRP{}
+	}
+	return WebAuthnRP{
+		RPID:        u.Hostname(),
+		Origin:      u.Scheme + "://" + u.Host,
+		DisplayName: "bout.day",
+	}
+}
+
+func (a apiRouter) setWebAuthnCookie(w http.ResponseWriter, challengeID string) {
+	http.SetCookie(w, &http.Cookie{
+		Name: WebAuthnCookie, Value: challengeID, Path: "/api/auth/passkeys",
+		MaxAge: int(webAuthnChallengeTTL.Seconds()), HttpOnly: true,
+		Secure: !a.cfg.InsecureCookies, SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (a apiRouter) clearWebAuthnCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name: WebAuthnCookie, Value: "", Path: "/api/auth/passkeys",
+		MaxAge: -1, HttpOnly: true, Secure: !a.cfg.InsecureCookies, SameSite: http.SameSiteLaxMode,
+	})
+}
+
 func (a apiRouter) registerAuthRoutes(mux *http.ServeMux) {
 	type credentials struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
+		Email           string `json:"email"`
+		Password        string `json:"password"`
+		PasswordConfirm string `json:"password_confirm,omitempty"`
 	}
 	mux.HandleFunc("POST /api/auth/register", func(w http.ResponseWriter, r *http.Request) {
 		var c credentials
 		if !sameOriginOrReject(w, r, a.cfg.SiteOrigin) || !decode(w, r, &c) {
+			return
+		}
+		if c.PasswordConfirm != "" && c.PasswordConfirm != c.Password {
+			writeError(w, r, ErrPasswordMismatch)
 			return
 		}
 		u, err := a.s.Register(r.Context(), c.Email, c.Password)
@@ -149,6 +197,130 @@ func (a apiRouter) registerAuthRoutes(mux *http.ServeMux) {
 		u, err := a.s.Me(r.Context(), sess)
 		respond(w, r, http.StatusOK, u, err)
 	}))
+	mux.HandleFunc("POST /api/auth/password", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		var req struct {
+			CurrentPassword    string `json:"current_password"`
+			NewPassword        string `json:"new_password"`
+			NewPasswordConfirm string `json:"new_password_confirm,omitempty"`
+		}
+		if !decode(w, r, &req) {
+			return
+		}
+		if req.NewPasswordConfirm != "" && req.NewPasswordConfirm != req.NewPassword {
+			writeError(w, r, ErrPasswordMismatch)
+			return
+		}
+		err := a.s.ChangePassword(r.Context(), sess, req.CurrentPassword, req.NewPassword)
+		respond(w, r, http.StatusOK, map[string]bool{"updated": true}, err)
+	}))
+	mux.HandleFunc("GET /api/auth/recovery-codes", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		n, err := a.s.RecoveryCodeCount(r.Context(), sess)
+		respond(w, r, http.StatusOK, map[string]int{"remaining": n}, err)
+	}))
+	mux.HandleFunc("POST /api/auth/recovery-codes/regenerate", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		codes, err := a.s.RegenerateRecoveryCodes(r.Context(), sess)
+		respond(w, r, http.StatusOK, map[string]any{"codes": codes, "remaining": len(codes)}, err)
+	}))
+	mux.HandleFunc("POST /api/auth/recover", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Email              string `json:"email"`
+			RecoveryCode       string `json:"recovery_code"`
+			NewPassword        string `json:"new_password"`
+			NewPasswordConfirm string `json:"new_password_confirm,omitempty"`
+		}
+		if !sameOriginOrReject(w, r, a.cfg.SiteOrigin) || !decode(w, r, &req) {
+			return
+		}
+		if req.NewPasswordConfirm != "" && req.NewPasswordConfirm != req.NewPassword {
+			writeError(w, r, ErrPasswordMismatch)
+			return
+		}
+		u, err := a.s.RecoverAccount(r.Context(), req.Email, req.RecoveryCode, req.NewPassword)
+		a.authed(w, r, u, err)
+	})
+
+	// Passkeys (WebAuthn)
+	mux.HandleFunc("GET /api/auth/passkeys", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		list, err := a.s.ListPasskeys(r.Context(), sess, a.webAuthnRP(r).RPID)
+		respond(w, r, http.StatusOK, list, err)
+	}))
+	mux.HandleFunc("POST /api/auth/passkeys/register/options", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		challengeID, opts, err := a.s.BeginPasskeyRegistration(r.Context(), sess, a.webAuthnRP(r))
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		a.setWebAuthnCookie(w, challengeID)
+		writeJSON(w, r, http.StatusOK, opts)
+	}))
+	mux.HandleFunc("POST /api/auth/passkeys/register/verify", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		c, err := r.Cookie(WebAuthnCookie)
+		a.clearWebAuthnCookie(w)
+		if err != nil || c.Value == "" {
+			writeError(w, r, ErrInvalidChallenge)
+			return
+		}
+		var req struct {
+			Name       string          `json:"name,omitempty"`
+			Credential json.RawMessage `json:"credential"`
+		}
+		if !decode(w, r, &req) {
+			return
+		}
+		pk, err := a.s.FinishPasskeyRegistration(r.Context(), sess, a.webAuthnRP(r), c.Value, req.Name, req.Credential)
+		respond(w, r, http.StatusCreated, pk, err)
+	}))
+	mux.HandleFunc("PUT /api/auth/passkeys/{id}", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		var req struct {
+			Name string `json:"name"`
+		}
+		if !decode(w, r, &req) {
+			return
+		}
+		err := a.s.RenamePasskey(r.Context(), sess, r.PathValue("id"), req.Name)
+		respond(w, r, http.StatusOK, map[string]bool{"updated": true}, err)
+	}))
+	mux.HandleFunc("DELETE /api/auth/passkeys/{id}", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		err := a.s.DeletePasskey(r.Context(), sess, r.PathValue("id"))
+		respond(w, r, http.StatusOK, map[string]bool{"deleted": true}, err)
+	}))
+	mux.HandleFunc("POST /api/auth/passkeys/login/options", func(w http.ResponseWriter, r *http.Request) {
+		if !sameOriginOrReject(w, r, a.cfg.SiteOrigin) {
+			return
+		}
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		challengeID, opts, err := a.s.BeginPasskeyLogin(r.Context(), a.webAuthnRP(r))
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		a.setWebAuthnCookie(w, challengeID)
+		writeJSON(w, r, http.StatusOK, opts)
+	})
+	mux.HandleFunc("POST /api/auth/passkeys/login/verify", func(w http.ResponseWriter, r *http.Request) {
+		if !sameOriginOrReject(w, r, a.cfg.SiteOrigin) {
+			return
+		}
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		c, err := r.Cookie(WebAuthnCookie)
+		a.clearWebAuthnCookie(w)
+		if err != nil || c.Value == "" {
+			writeError(w, r, ErrInvalidChallenge)
+			return
+		}
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+		if err != nil {
+			writeError(w, r, ErrInvalidInput)
+			return
+		}
+		u, err := a.s.FinishPasskeyLogin(r.Context(), a.webAuthnRP(r), c.Value, raw)
+		a.authed(w, r, u, err)
+	})
 }
 
 func (a apiRouter) registerTeamRoutes(mux *http.ServeMux) {
@@ -467,7 +639,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		status, code = http.StatusGone, "BOUT_FINAL"
 	case errors.Is(err, ErrInvalidToken):
 		status, code = http.StatusUnauthorized, "INVALID_TOKEN"
-	case errors.Is(err, ErrInvalidCredentials), errors.Is(err, ErrNoSession):
+	case errors.Is(err, ErrInvalidCredentials), errors.Is(err, ErrInvalidRecoveryCode), errors.Is(err, ErrNoSession):
 		status, code = http.StatusUnauthorized, "UNAUTHORIZED"
 	case errors.Is(err, ErrRoleNotPermitted):
 		status, code = http.StatusForbidden, "ROLE_NOT_PERMITTED"
@@ -479,16 +651,16 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		status, code = http.StatusConflict, "EMAIL_TAKEN"
 	case errors.Is(err, ErrBoutNotOver), errors.Is(err, ErrBoutNotFinal), errors.Is(err, ErrRoleRequestRevoked):
 		status, code = http.StatusConflict, "CONFLICT"
-	case errors.Is(err, ErrTooManyRoleRequests), errors.Is(err, ErrTooManyOpenBouts), errors.Is(err, ErrTooManyPINAttempts):
+	case errors.Is(err, ErrTooManyRoleRequests), errors.Is(err, ErrTooManyOpenBouts), errors.Is(err, ErrTooManyPINAttempts), errors.Is(err, ErrTooManyRecoveryAttempts):
 		status, code = http.StatusTooManyRequests, "TOO_MANY_REQUESTS"
 	case errors.Is(err, ErrIdempotencyKeyRequired):
 		status, code = http.StatusBadRequest, "IDEMPOTENCY_KEY_REQUIRED"
 	case errors.Is(err, ErrIdempotencyKeyReused):
 		status, code = http.StatusUnprocessableEntity, "IDEMPOTENCY_KEY_REUSED"
 	case errors.Is(err, ErrUnknownCommand), errors.Is(err, ErrInvalidCommand), errors.Is(err, ErrInvalidRoleRequest),
-		errors.Is(err, ErrInvalidInput), errors.Is(err, ErrWeakPassword):
+		errors.Is(err, ErrInvalidInput), errors.Is(err, ErrWeakPassword), errors.Is(err, ErrPasswordMismatch), errors.Is(err, ErrInvalidChallenge):
 		status, code = http.StatusBadRequest, "INVALID_REQUEST"
-	case errors.Is(err, ErrBoutNotFound), errors.Is(err, ErrRoleRequestNotFound), errors.Is(err, ErrNotFound):
+	case errors.Is(err, ErrBoutNotFound), errors.Is(err, ErrRoleRequestNotFound), errors.Is(err, ErrNotFound), errors.Is(err, ErrPasskeyNotFound):
 		status, code = http.StatusNotFound, "NOT_FOUND"
 	case errors.Is(err, ErrUnavailable):
 		status, code = http.StatusServiceUnavailable, "UNAVAILABLE"

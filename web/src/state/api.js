@@ -7,8 +7,9 @@ export class ApiError extends Error {
 }
 
 // Cookie-authenticated calls rely on same-origin + JSON for CSRF, so every body goes out as application/json.
-export async function api(path, { method = 'GET', body, token, headers = {} } = {}) {
+export async function api(path, { method = 'GET', body, token, headers = {}, signal } = {}) {
   const init = { method, headers: { ...headers }, credentials: 'same-origin' };
+  if (signal) init.signal = signal;
   if (body !== undefined) {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);

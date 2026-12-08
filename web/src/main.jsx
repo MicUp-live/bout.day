@@ -6,6 +6,7 @@ import './styles/layout.css';
 import { Landing } from './pages/Landing.jsx';
 import { Login } from './pages/Login.jsx';
 import { Dashboard } from './pages/Dashboard.jsx';
+import { Profile } from './pages/Profile.jsx';
 import { BoutView } from './pages/BoutView.jsx';
 import { NsoJoin } from './pages/NsoJoin.jsx';
 import { CoachJoin } from './pages/CoachJoin.jsx';
@@ -39,6 +40,7 @@ function routeTitle(parts) {
   if (parts.length === 0) return 'bout.day — Live Roller Derby Scoreboards';
   if (parts[0] === 'login') return 'Sign In — bout.day';
   if (parts[0] === 'dashboard') return 'Dashboard — bout.day';
+  if (parts[0] === 'profile') return 'Account & Security — bout.day';
   if (parts[0] === 'b' && parts[1]) {
     const code = parts[1].toUpperCase();
     if (parts[2] === 'coach') {
@@ -76,6 +78,7 @@ function App() {
   if (parts.length === 0) return <Landing />;
   if (parts[0] === 'login') return <Login />;
   if (parts[0] === 'dashboard') return <Dashboard />;
+  if (parts[0] === 'profile') return <Profile />;
   if (parts[0] === 'b' && parts[1]) {
     return <BoutRoute code={parts[1].toUpperCase()} parts={parts} url={url} />;
   }

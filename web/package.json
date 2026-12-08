@@ -9,7 +9,8 @@
   },
   "dependencies": {
     "@preact/signals": "2.11.4",
-    "preact": "11.2.0"
+    "preact": "11.2.0",
+    "webauthn-polyfills": "^0.1.7"
   },
   "devDependencies": {
     "@playwright/test": "1.64.0",

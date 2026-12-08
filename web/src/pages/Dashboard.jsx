@@ -135,7 +135,7 @@ export function Dashboard() {
           <h1>Dashboard</h1>
         </div>
         <div class="row">
-          <span class="muted">{me.value.email}</span>
+          <a class="chip-link" href="/profile">{me.value.email}</a>
           <a class="chip-link" href="/docs/help/">Help</a>
           <button class="btn-compact" type="button" onClick={logout}>Sign out</button>
         </div>

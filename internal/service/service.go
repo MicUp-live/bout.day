@@ -75,18 +75,19 @@ type Config struct {
 }
 
 type Service struct {
-	repo        store.Repository
-	pub         pubsub.Broadcaster
-	tokens      tokenSigner
-	sessionKeys [][]byte
-	maxPast     time.Duration
-	maxFuture   time.Duration
-	now         func() time.Time
-	realtime    func(ctx context.Context) (*RealtimeInfo, error)
-	objects     ObjectStore
-	statsbooks  StatsbookQueue
-	noRegister  bool
-	pinLimiter  pinTracker
+	repo           store.Repository
+	pub            pubsub.Broadcaster
+	tokens         tokenSigner
+	sessionKeys    [][]byte
+	maxPast        time.Duration
+	maxFuture      time.Duration
+	now            func() time.Time
+	realtime       func(ctx context.Context) (*RealtimeInfo, error)
+	objects        ObjectStore
+	statsbooks     StatsbookQueue
+	noRegister     bool
+	pinLimiter     pinTracker
+	recoverLimiter pinTracker
 }
 
 func New(cfg Config) (*Service, error) {

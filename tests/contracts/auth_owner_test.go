@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"jamline/internal/service"
 	"jamline/internal/store"
@@ -349,5 +350,233 @@ func TestCreateBoutRetriesOnShortCodeCollision(t *testing.T) {
 	must(t, err)
 	if len(repo.codes) != 3 || bout.ShortCode != repo.codes[2] {
 		t.Fatalf("expected 3 attempts ending with %q, got %v", bout.ShortCode, repo.codes)
+	}
+}
+
+// Story: registration rejects mismatched password confirmation, signed-in Head NSOs can change their password,
+// and one-time recovery codes let an account recover access without outbound email while burning each code once.
+func TestRegistrationConfirmPasswordChangeAndAccountRecovery(t *testing.T) {
+	b := newBackend(t)
+	c := b.browser(t)
+	email := "recover-" + randomID() + "@example.org"
+
+	if r := c.post("/api/auth/register", map[string]string{
+		"email": email, "password": ownerPassword, "password_confirm": ownerPassword + "!",
+	}); r.status != http.StatusBadRequest {
+		t.Fatalf("mismatched password_confirm must 400, got %d %s", r.status, r.raw)
+	}
+	if r := c.post("/api/auth/register", map[string]string{
+		"email": email, "password": ownerPassword, "password_confirm": ownerPassword,
+	}); r.status != http.StatusOK {
+		t.Fatalf("matching password_confirm must register, got %d %s", r.status, r.raw)
+	}
+
+	// Change password validation and happy path.
+	if r := c.post("/api/auth/password", map[string]string{
+		"current_password": "wrong-password-123", "new_password": "brand-new-password-123", "new_password_confirm": "brand-new-password-123",
+	}); r.status != http.StatusUnauthorized {
+		t.Fatalf("wrong current password must 401, got %d %s", r.status, r.raw)
+	}
+	if r := c.post("/api/auth/password", map[string]string{
+		"current_password": ownerPassword, "new_password": "brand-new-password-123", "new_password_confirm": "different-password-123",
+	}); r.status != http.StatusBadRequest {
+		t.Fatalf("mismatched new password must 400, got %d %s", r.status, r.raw)
+	}
+	newPw := "updated-horse-battery-staple"
+	if r := c.post("/api/auth/password", map[string]string{
+		"current_password": ownerPassword, "new_password": newPw, "new_password_confirm": newPw,
+	}); r.status != http.StatusOK {
+		t.Fatalf("change password failed: %d %s", r.status, r.raw)
+	}
+
+	// Generate one-time recovery codes.
+	var status struct {
+		Remaining int `json:"remaining"`
+	}
+	c.into(c.get("/api/auth/recovery-codes"), &status)
+	if status.Remaining != 0 {
+		t.Fatalf("fresh user should have 0 recovery codes, got %d", status.Remaining)
+	}
+	var gen struct {
+		Codes     []string `json:"codes"`
+		Remaining int      `json:"remaining"`
+	}
+	c.into(c.post("/api/auth/recovery-codes/regenerate", map[string]any{}), &gen)
+	if len(gen.Codes) != 8 || gen.Remaining != 8 {
+		t.Fatalf("expected 8 recovery codes, got %+v", gen)
+	}
+
+	// Sign out and recover account with one code (formatted without dashes/lowercase to verify normalization).
+	if r := c.post("/api/auth/logout", map[string]any{}); r.status != http.StatusOK {
+		t.Fatalf("logout: %d", r.status)
+	}
+	badCode := c.post("/api/auth/recover", map[string]string{
+		"email": email, "recovery_code": "AAAA-BBBB-CCCC", "new_password": "recovered-password-999", "new_password_confirm": "recovered-password-999",
+	})
+	unknownUser := c.post("/api/auth/recover", map[string]string{
+		"email": "missing-" + randomID() + "@example.org", "recovery_code": gen.Codes[0], "new_password": "recovered-password-999", "new_password_confirm": "recovered-password-999",
+	})
+	if badCode.status != http.StatusUnauthorized || unknownUser.status != http.StatusUnauthorized || badCode.code() != unknownUser.code() {
+		t.Fatalf("invalid recovery code and unknown email must fail identically: %d/%s vs %d/%s", badCode.status, badCode.code(), unknownUser.status, unknownUser.code())
+	}
+
+	recoveredPw := "recovered-horse-battery-99"
+	rawCode := strings.ToLower(strings.ReplaceAll(gen.Codes[0], "-", ""))
+	if r := c.post("/api/auth/recover", map[string]string{
+		"email": email, "recovery_code": rawCode, "new_password": recoveredPw, "new_password_confirm": recoveredPw,
+	}); r.status != http.StatusOK {
+		t.Fatalf("account recovery must succeed and sign in, got %d %s", r.status, r.raw)
+	}
+	c.into(c.get("/api/auth/recovery-codes"), &status)
+	if status.Remaining != 7 {
+		t.Fatalf("expected 7 remaining recovery codes after one use, got %d", status.Remaining)
+	}
+	// Reusing the consumed recovery code must fail.
+	if r := b.browser(t).post("/api/auth/recover", map[string]string{
+		"email": email, "recovery_code": gen.Codes[0], "new_password": "another-password-999", "new_password_confirm": "another-password-999",
+	}); r.status != http.StatusUnauthorized {
+		t.Fatalf("reused recovery code must 401, got %d %s", r.status, r.raw)
+	}
+	// Old password must fail; recovered password must work.
+	if r := b.browser(t).post("/api/auth/login", map[string]string{"email": email, "password": newPw}); r.status != http.StatusUnauthorized {
+		t.Fatalf("pre-recovery password must fail, got %d", r.status)
+	}
+	if r := b.browser(t).post("/api/auth/login", map[string]string{"email": email, "password": recoveredPw}); r.status != http.StatusOK {
+		t.Fatalf("recovered password must sign in, got %d %s", r.status, r.raw)
+	}
+}
+
+// Story: a signed-in Head NSO inspects and manages passkeys from their profile, starts WebAuthn registration and
+// discoverable login ceremonies with server-issued RP IDs and challenges, and cannot rename or delete another user's passkeys.
+func TestPasskeyCeremonyOptionsAndManagementIsolation(t *testing.T) {
+	b := newBackendWith(t, func(_ *service.Config, h *service.HandlerConfig) {
+		h.SiteOrigin = "https://bout.day"
+	})
+	alice := b.newOwner(t)
+	bob := b.newOwner(t)
+
+	var list service.PasskeyList
+	alice.into(alice.get("/api/auth/passkeys"), &list)
+	if list.RPID == "" || list.UserID == "" || strings.Contains(list.UserID, "=") || len(list.Passkeys) != 0 {
+		t.Fatalf("initial passkey list must include rp_id and unpadded base64url user_id: %+v", list)
+	}
+
+	regOpts := alice.post("/api/auth/passkeys/register/options", map[string]any{})
+	if regOpts.status != http.StatusOK || regOpts.body["challenge"] == nil {
+		t.Fatalf("passkey register options failed: %d %s", regOpts.status, regOpts.raw)
+	}
+	if !strings.Contains(regOpts.header.Get("Set-Cookie"), service.WebAuthnCookie+"=") {
+		t.Fatalf("register options must set %s cookie, got %q", service.WebAuthnCookie, regOpts.header.Get("Set-Cookie"))
+	}
+
+	loginOpts := b.browser(t).post("/api/auth/passkeys/login/options", map[string]any{})
+	if loginOpts.status != http.StatusOK || loginOpts.body["challenge"] == nil || loginOpts.body["rpId"] == nil {
+		t.Fatalf("passkey login options failed: %d %s", loginOpts.status, loginOpts.raw)
+	}
+
+	// Verify with missing challenge cookie must be rejected.
+	if r := b.browser(t).post("/api/auth/passkeys/login/verify", map[string]any{}); r.status != http.StatusBadRequest {
+		t.Fatalf("login verify without challenge cookie must 400, got %d %s", r.status, r.raw)
+	}
+
+	// Seed a passkey for Alice to verify list/rename/delete and cross-owner isolation.
+	var me service.User
+	alice.into(alice.get("/api/auth/me"), &me)
+	credID := "dGVzdC1jcmVkLTE"
+	must(t, b.repo.WithTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
+		return tx.InsertPasskey(ctx, store.UserPasskey{
+			CredentialID:   credID,
+			UserID:         me.ID,
+			Name:           "MacBook Touch ID",
+			AAGUID:         "fbfc3007-154e-4ecc-8c0b-6e020557d7bd",
+			CredentialJSON: `{}`,
+			CreatedAt:      time.Now().UTC(),
+		})
+	}))
+
+	alice.into(alice.get("/api/auth/passkeys"), &list)
+	if len(list.Passkeys) != 1 || list.Passkeys[0].ID != credID || list.Passkeys[0].Name != "MacBook Touch ID" {
+		t.Fatalf("unexpected passkey list: %+v", list)
+	}
+	if r := bob.do(http.MethodPut, "/api/auth/passkeys/"+credID, nil, map[string]string{"name": "Hijacked"}); r.status != http.StatusNotFound {
+		t.Fatalf("bob must not rename alice's passkey, got %d %s", r.status, r.raw)
+	}
+	if r := bob.do(http.MethodDelete, "/api/auth/passkeys/"+credID, nil, nil); r.status != http.StatusNotFound {
+		t.Fatalf("bob must not delete alice's passkey, got %d %s", r.status, r.raw)
+	}
+	if r := alice.do(http.MethodPut, "/api/auth/passkeys/"+credID, nil, map[string]string{"name": "Studio Laptop"}); r.status != http.StatusOK {
+		t.Fatalf("alice rename passkey failed: %d %s", r.status, r.raw)
+	}
+	alice.into(alice.get("/api/auth/passkeys"), &list)
+	if len(list.Passkeys) != 1 || list.Passkeys[0].Name != "Studio Laptop" {
+		t.Fatalf("renamed passkey not persisted: %+v", list)
+	}
+	if r := alice.do(http.MethodDelete, "/api/auth/passkeys/"+credID, nil, nil); r.status != http.StatusOK {
+		t.Fatalf("alice delete passkey failed: %d %s", r.status, r.raw)
+	}
+	alice.into(alice.get("/api/auth/passkeys"), &list)
+	if len(list.Passkeys) != 0 {
+		t.Fatalf("deleted passkey must disappear: %+v", list)
+	}
+
+	// Cross-site CSRF must be rejected on passkey and recovery mutations.
+	csrfHeaders := map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"}
+	if r := alice.do(http.MethodPost, "/api/auth/passkeys/register/options", csrfHeaders, map[string]any{}); r.status != http.StatusForbidden || r.code() != "CSRF_REJECTED" {
+		t.Fatalf("cross-site passkey options must 403 CSRF_REJECTED, got %d %s", r.status, r.raw)
+	}
+	if r := b.browser(t).do(http.MethodPost, "/api/auth/recover", csrfHeaders, map[string]string{
+		"email": alice.email, "recovery_code": "AAAA-BBBB-CCCC", "new_password": "new-password-123456",
+	}); r.status != http.StatusForbidden || r.code() != "CSRF_REJECTED" {
+		t.Fatalf("cross-site recover must 403 CSRF_REJECTED, got %d %s", r.status, r.raw)
+	}
+
+	// Expired WebAuthn challenge must be rejected AND deleted from the table.
+	expID := "wac_expired_" + randomID()
+	must(t, b.repo.WithTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
+		return tx.InsertWebAuthnChallenge(ctx, store.WebAuthnChallenge{
+			ChallengeID: expID,
+			Purpose:     "login",
+			SessionJSON: `{}`,
+			ExpiresAt:   time.Now().UTC().Add(-time.Minute),
+		}, time.Now().UTC().Add(-2*time.Minute))
+	}))
+	expResp := b.browser(t).do(http.MethodPost, "/api/auth/passkeys/login/verify",
+		map[string]string{"Cookie": service.WebAuthnCookie + "=" + expID},
+		map[string]any{
+			"id": "dGVzdA", "rawId": "dGVzdA", "type": "public-key",
+			"response": map[string]string{
+				"authenticatorData": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MBAAAAAQ",
+				"clientDataJSON":    "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZEdWemRBIiwib3JpZ2luIjoiaHR0cHM6Ly9ib3V0LmRheSJ9",
+				"signature":         "dGVzdA",
+			},
+		})
+	if expResp.status != http.StatusBadRequest {
+		t.Fatalf("expired challenge must 400, got %d %s", expResp.status, expResp.raw)
+	}
+	if n := b.count(t, `SELECT COUNT(*) FROM webauthn_challenges WHERE challenge_id = $1`, expID); n != 0 {
+		t.Fatalf("expired challenge must be deleted after consumption attempt, still found %d rows", n)
+	}
+
+	// Plain IP host (no SiteOrigin) must be rejected cleanly with 400 rather than 500.
+	ipBackend := newBackend(t)
+	ipOwner := ipBackend.newOwner(t)
+	if r := ipOwner.post("/api/auth/passkeys/register/options", map[string]any{}); r.status != http.StatusBadRequest {
+		t.Fatalf("IP-address RP ID must 400, got %d %s", r.status, r.raw)
+	}
+
+	// Repeated failed recovery attempts for an email must be rate-limited (429).
+	targetEmail := "ratelimit-" + randomID() + "@example.org"
+	var lastStatus int
+	for i := 0; i < 12; i++ {
+		r := b.browser(t).post("/api/auth/recover", map[string]string{
+			"email": targetEmail, "recovery_code": "AAAA-BBBB-CCCC", "new_password": "new-password-123456",
+		})
+		lastStatus = r.status
+		if lastStatus == http.StatusTooManyRequests {
+			break
+		}
+	}
+	if lastStatus != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 TOO_MANY_REQUESTS after repeated failed recovery attempts, got %d", lastStatus)
 	}
 }

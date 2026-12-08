@@ -79,7 +79,7 @@ func Open(ctx context.Context, path string) (*Repository, error) {
 	return &Repository{db: db}, nil
 }
 
-const currentSchemaVersion = 1
+const currentSchemaVersion = 2
 
 // applySchema tracks schema evolution via PRAGMA user_version while safely upgrading existing unversioned jamline.db files.
 func applySchema(ctx context.Context, db *sql.DB) error {
@@ -90,11 +90,11 @@ func applySchema(ctx context.Context, db *sql.DB) error {
 	if version > currentSchemaVersion {
 		return fmt.Errorf("sqlite schema version %d is newer than supported version %d", version, currentSchemaVersion)
 	}
-	if version < 1 {
+	if version < currentSchemaVersion {
 		if _, err := db.ExecContext(ctx, schemaSQL); err != nil {
 			return fmt.Errorf("apply sqlite schema: %w", err)
 		}
-		if _, err := db.ExecContext(ctx, "PRAGMA user_version = 1;"); err != nil {
+		if _, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d;", currentSchemaVersion)); err != nil {
 			return fmt.Errorf("set sqlite schema version: %w", err)
 		}
 	}
@@ -667,4 +667,141 @@ func (t txn) BoutsByCoHNSO(ctx context.Context, userID string) ([]store.Bout, er
 		WHERE bout_id IN (SELECT bout_id FROM bout_co_hnsos WHERE user_id = ?)
 		ORDER BY created_at DESC, bout_id LIMIT 200`, userID)
 	return collect(rows, err, scanBout)
+}
+
+func (t txn) UpdateUserPassword(ctx context.Context, userID, passwordHash string) error {
+	return t.exec(ctx, `UPDATE users SET password_hash = ? WHERE user_id = ?`, passwordHash, userID)
+}
+
+func scanPasskey(r scanner) (store.UserPasskey, error) {
+	var p store.UserPasskey
+	var signCount int64
+	var createdStr string
+	var lastUsed sql.NullString
+	if err := r.Scan(&p.CredentialID, &p.UserID, &p.Name, &p.AAGUID, &p.CredentialJSON, &signCount, &createdStr, &lastUsed); err != nil {
+		return p, notFound(err)
+	}
+	if signCount > 0 {
+		p.SignCount = uint32(signCount)
+	}
+	var err error
+	p.CreatedAt, err = parseTime(createdStr)
+	if err != nil {
+		return p, err
+	}
+	if lastUsed.Valid && lastUsed.String != "" {
+		ts, err := parseTime(lastUsed.String)
+		if err != nil {
+			return p, err
+		}
+		p.LastUsedAt = &ts
+	}
+	return p, nil
+}
+
+func (t txn) InsertPasskey(ctx context.Context, p store.UserPasskey) error {
+	return t.exec(ctx, `INSERT INTO user_passkeys (credential_id, user_id, name, aaguid, credential_json, sign_count, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		p.CredentialID, p.UserID, p.Name, p.AAGUID, p.CredentialJSON, int64(p.SignCount), formatTime(p.CreatedAt))
+}
+
+func (t txn) PasskeyByID(ctx context.Context, credentialID string) (store.UserPasskey, error) {
+	return scanPasskey(t.tx.QueryRowContext(ctx, `SELECT credential_id, user_id, name, aaguid, credential_json, sign_count, created_at, last_used_at
+		FROM user_passkeys WHERE credential_id = ?`, credentialID))
+}
+
+func (t txn) PasskeysByUser(ctx context.Context, userID string) ([]store.UserPasskey, error) {
+	rows, err := t.tx.QueryContext(ctx, `SELECT credential_id, user_id, name, aaguid, credential_json, sign_count, created_at, last_used_at
+		FROM user_passkeys WHERE user_id = ? ORDER BY created_at, credential_id`, userID)
+	return collect(rows, err, scanPasskey)
+}
+
+func (t txn) UpdatePasskeyUsage(ctx context.Context, credentialID, credentialJSON string, signCount uint32, lastUsedAt time.Time) error {
+	return t.exec(ctx, `UPDATE user_passkeys SET credential_json = ?, sign_count = ?, last_used_at = ? WHERE credential_id = ?`,
+		credentialJSON, int64(signCount), formatTime(lastUsedAt), credentialID)
+}
+
+func (t txn) RenamePasskey(ctx context.Context, userID, credentialID, name string) (bool, error) {
+	res, err := t.tx.ExecContext(ctx, `UPDATE user_passkeys SET name = ? WHERE user_id = ? AND credential_id = ?`, name, userID, credentialID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+func (t txn) DeletePasskey(ctx context.Context, userID, credentialID string) (bool, error) {
+	res, err := t.tx.ExecContext(ctx, `DELETE FROM user_passkeys WHERE user_id = ? AND credential_id = ?`, userID, credentialID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+func (t txn) InsertWebAuthnChallenge(ctx context.Context, c store.WebAuthnChallenge, now time.Time) error {
+	if err := t.exec(ctx, `DELETE FROM webauthn_challenges WHERE challenge_id IN (
+		SELECT challenge_id FROM webauthn_challenges WHERE expires_at < ? LIMIT 50
+	)`, formatTime(now)); err != nil {
+		return err
+	}
+	return t.exec(ctx, `INSERT INTO webauthn_challenges (challenge_id, purpose, user_id, session_json, expires_at)
+		VALUES (?, ?, ?, ?, ?)`,
+		c.ChallengeID, c.Purpose, c.UserID, c.SessionJSON, formatTime(c.ExpiresAt))
+}
+
+func (t txn) ConsumeWebAuthnChallenge(ctx context.Context, challengeID, purpose string) (store.WebAuthnChallenge, error) {
+	var c store.WebAuthnChallenge
+	var expStr string
+	err := t.tx.QueryRowContext(ctx, `SELECT challenge_id, purpose, user_id, session_json, expires_at
+		FROM webauthn_challenges WHERE challenge_id = ? AND purpose = ?`, challengeID, purpose).
+		Scan(&c.ChallengeID, &c.Purpose, &c.UserID, &c.SessionJSON, &expStr)
+	if err != nil {
+		return c, notFound(err)
+	}
+	res, err := t.tx.ExecContext(ctx, `DELETE FROM webauthn_challenges WHERE challenge_id = ?`, challengeID)
+	if err != nil {
+		return c, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return c, err
+	}
+	if n == 0 {
+		return store.WebAuthnChallenge{}, store.ErrNotFound
+	}
+	c.ExpiresAt, err = parseTime(expStr)
+	if err != nil {
+		return c, err
+	}
+	return c, nil
+}
+
+func (t txn) ReplaceRecoveryCodes(ctx context.Context, userID string, codeHashes []string, createdAt time.Time) error {
+	if err := t.exec(ctx, `DELETE FROM user_recovery_codes WHERE user_id = ?`, userID); err != nil {
+		return err
+	}
+	ts := formatTime(createdAt)
+	for _, h := range codeHashes {
+		if err := t.exec(ctx, `INSERT INTO user_recovery_codes (user_id, code_hash, created_at) VALUES (?, ?, ?)`,
+			userID, h, ts); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t txn) CountRecoveryCodes(ctx context.Context, userID string) (int, error) {
+	var n int
+	err := t.tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_recovery_codes WHERE user_id = ?`, userID).Scan(&n)
+	return n, err
+}
+
+func (t txn) ConsumeRecoveryCode(ctx context.Context, userID, codeHash string) (bool, error) {
+	res, err := t.tx.ExecContext(ctx, `DELETE FROM user_recovery_codes WHERE user_id = ? AND code_hash = ?`, userID, codeHash)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }

@@ -31,6 +31,25 @@ type User struct {
 	PasswordHash string
 }
 
+type UserPasskey struct {
+	CredentialID   string
+	UserID         string
+	Name           string
+	AAGUID         string
+	CredentialJSON string
+	SignCount      uint32
+	CreatedAt      time.Time
+	LastUsedAt     *time.Time
+}
+
+type WebAuthnChallenge struct {
+	ChallengeID string
+	Purpose     string
+	UserID      string
+	SessionJSON string
+	ExpiresAt   time.Time
+}
+
 type Team struct {
 	ID       string
 	OwnerID  string
@@ -246,6 +265,21 @@ type Tx interface {
 	InsertUser(ctx context.Context, u User) error
 	UserByEmail(ctx context.Context, email string) (User, error)
 	UserByID(ctx context.Context, id string) (User, error)
+	UpdateUserPassword(ctx context.Context, userID, passwordHash string) error
+
+	InsertPasskey(ctx context.Context, p UserPasskey) error
+	PasskeyByID(ctx context.Context, credentialID string) (UserPasskey, error)
+	PasskeysByUser(ctx context.Context, userID string) ([]UserPasskey, error)
+	UpdatePasskeyUsage(ctx context.Context, credentialID, credentialJSON string, signCount uint32, lastUsedAt time.Time) error
+	RenamePasskey(ctx context.Context, userID, credentialID, name string) (bool, error)
+	DeletePasskey(ctx context.Context, userID, credentialID string) (bool, error)
+
+	InsertWebAuthnChallenge(ctx context.Context, c WebAuthnChallenge, now time.Time) error
+	ConsumeWebAuthnChallenge(ctx context.Context, challengeID, purpose string) (WebAuthnChallenge, error)
+
+	ReplaceRecoveryCodes(ctx context.Context, userID string, codeHashes []string, createdAt time.Time) error
+	CountRecoveryCodes(ctx context.Context, userID string) (int, error)
+	ConsumeRecoveryCode(ctx context.Context, userID, codeHash string) (bool, error)
 
 	InsertTeam(ctx context.Context, t Team) error
 	Team(ctx context.Context, teamID string) (Team, error)

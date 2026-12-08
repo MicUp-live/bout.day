@@ -19,18 +19,27 @@ import (
 )
 
 var (
-	ErrInvalidCredentials = errors.New("email or password is incorrect")
-	ErrEmailTaken         = errors.New("an account already uses this email")
-	ErrWeakPassword       = errors.New("password must be 12 to 256 characters")
-	ErrRegistrationClosed = errors.New("registration is closed on this deployment")
-	ErrNoSession          = errors.New("sign in as the Head NSO first")
+	ErrInvalidCredentials      = errors.New("email or password is incorrect")
+	ErrInvalidRecoveryCode     = errors.New("email or recovery code is incorrect")
+	ErrEmailTaken              = errors.New("an account already uses this email")
+	ErrWeakPassword            = errors.New("password must be 12 to 256 characters")
+	ErrPasswordMismatch        = errors.New("passwords do not match")
+	ErrRegistrationClosed      = errors.New("registration is closed on this deployment")
+	ErrNoSession               = errors.New("sign in as the Head NSO first")
+	ErrPasskeyNotFound         = errors.New("passkey not found")
+	ErrInvalidChallenge        = errors.New("passkey challenge expired or invalid")
+	ErrTooManyRecoveryAttempts = errors.New("too many recovery attempts; wait a few minutes and try again")
 )
 
 const (
-	SessionCookie = "jamline_session"
-	sessionTTL    = 24 * time.Hour
-	minPassword   = 12
-	maxPassword   = 256
+	SessionCookie        = "jamline_session"
+	WebAuthnCookie       = "jamline_webauthn"
+	sessionTTL           = 24 * time.Hour
+	webAuthnChallengeTTL = 5 * time.Minute
+	minPassword          = 12
+	maxPassword          = 256
+	recoveryCodeCount    = 8
+	recoveryCodeAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 )
 
 // OWASP's Argon2id floor (19 MiB, 2 passes) keeps a login inside a 256 MB ARM64 Lambda's budget.
@@ -188,4 +197,142 @@ func (s *Service) VerifySession(value string) (Session, error) {
 		return Session{}, ErrNoSession
 	}
 	return Session{UserID: parts[1], ExpiresAt: time.Unix(exp, 0)}, nil
+}
+
+func validatePassword(password string) error {
+	if n := len([]rune(password)); n < minPassword || len(password) > maxPassword {
+		return ErrWeakPassword
+	}
+	return nil
+}
+
+func (s *Service) ChangePassword(ctx context.Context, sess Session, currentPassword, newPassword string) error {
+	if err := validatePassword(newPassword); err != nil {
+		return err
+	}
+	var u store.User
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		u, err = tx.UserByID(ctx, sess.UserID)
+		return err
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		return ErrNoSession
+	}
+	if err != nil {
+		return err
+	}
+	if len(currentPassword) > maxPassword || !verifyPassword(u.PasswordHash, currentPassword) {
+		return ErrInvalidCredentials
+	}
+	hash := hashPassword(newPassword)
+	return s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		return tx.UpdateUserPassword(ctx, sess.UserID, hash)
+	})
+}
+
+func generateRecoveryCode() string {
+	var raw [12]byte
+	_, _ = rand.Read(raw[:])
+	var b strings.Builder
+	b.Grow(14)
+	for i, v := range raw {
+		if i == 4 || i == 8 {
+			b.WriteByte('-')
+		}
+		b.WriteByte(recoveryCodeAlphabet[int(v)%len(recoveryCodeAlphabet)])
+	}
+	return b.String()
+}
+
+func normalizeRecoveryCode(code string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(strings.TrimSpace(code)) {
+		if r == '-' || r == ' ' {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func (s *Service) RecoveryCodeCount(ctx context.Context, sess Session) (int, error) {
+	var n int
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		n, err = tx.CountRecoveryCodes(ctx, sess.UserID)
+		return err
+	})
+	return n, err
+}
+
+func (s *Service) RegenerateRecoveryCodes(ctx context.Context, sess Session) ([]string, error) {
+	codes := make([]string, recoveryCodeCount)
+	hashes := make([]string, recoveryCodeCount)
+	for i := range codes {
+		codes[i] = generateRecoveryCode()
+		hashes[i] = sha256Hex(normalizeRecoveryCode(codes[i]))
+	}
+	now := s.now().UTC()
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		if _, err := tx.UserByID(ctx, sess.UserID); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return ErrNoSession
+			}
+			return err
+		}
+		return tx.ReplaceRecoveryCodes(ctx, sess.UserID, hashes, now)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return codes, nil
+}
+
+func (s *Service) RecoverAccount(ctx context.Context, email, recoveryCode, newPassword string) (User, error) {
+	if err := validatePassword(newPassword); err != nil {
+		return User{}, err
+	}
+	now := s.now()
+	email, ok := normalizeEmail(email)
+	limitKey := email
+	if !ok {
+		limitKey = "_invalid"
+	}
+	if s.recoverLimiter.isLocked(limitKey, now) {
+		return User{}, ErrTooManyRecoveryAttempts
+	}
+	normCode := normalizeRecoveryCode(recoveryCode)
+	if !ok || len(normCode) < 8 || len(normCode) > 32 {
+		s.recoverLimiter.recordFailure(limitKey, now)
+		verifyPassword(dummyHash, newPassword)
+		return User{}, ErrInvalidRecoveryCode
+	}
+	codeHash := sha256Hex(normCode)
+	newHash := hashPassword(newPassword)
+	var u store.User
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		u, err = tx.UserByEmail(ctx, email)
+		if err != nil {
+			return err
+		}
+		ok, err := tx.ConsumeRecoveryCode(ctx, u.ID, codeHash)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrInvalidRecoveryCode
+		}
+		return tx.UpdateUserPassword(ctx, u.ID, newHash)
+	})
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, ErrInvalidRecoveryCode) {
+		s.recoverLimiter.recordFailure(limitKey, now)
+		return User{}, ErrInvalidRecoveryCode
+	}
+	if err != nil {
+		return User{}, err
+	}
+	s.recoverLimiter.clear(limitKey)
+	return User{ID: u.ID, Email: u.Email}, nil
 }
