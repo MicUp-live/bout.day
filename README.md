@@ -1,6 +1,6 @@
 # bout.day
 
-bout.day (formerly bout.day) is a modern, serverless flat-track roller derby scoreboard and NSO officiating suite built with **Go 1.26**, **Preact + Signals**, **Amazon Aurora DSQL**, and **AWS AppSync Events**.
+bout.day (formerly JamLine) is a modern, serverless flat-track roller derby scoreboard and NSO officiating suite built with **Go 1.26**, **Preact + Signals**, **Amazon Aurora DSQL**, and **AWS AppSync Events**.
 
 Inspired by the upstream [CRG ScoreBoard (`rollerderby/scoreboard`)](https://github.com/rollerderby/scoreboard), bout.day replaces the legacy local Java/Jetty server with a zero-install browser PWA designed to run live bouts from any phone, tablet, laptop, TV, gym projector, LED matrix, or OBS broadcast overlay.
 
@@ -8,11 +8,11 @@ Inspired by the upstream [CRG ScoreBoard (`rollerderby/scoreboard`)](https://git
 
 ## Key Features
 
-* **Zero-Account Volunteer Onboarding:** Only the Head NSO signs in to manage teams (with reusable **Edit roster**), sponsors, and bouts. Volunteer NSOs scan the HNSO Hub's inline QR code or join link, enter their name and 6-digit PIN, pick a station, and wait for 1-tap HNSO approval.
+* **Zero-Account Volunteer Onboarding:** Only the Head NSO signs in (password, passkey, or one-time recovery codes via `/profile`) to manage teams (with reusable **Edit roster**), sponsors, and bouts, and can add **Co-HNSOs** via **Share HNSO**. Volunteer NSOs and Bench Coaches scan the HNSO Hub's inline QR code or join link, enter their name and 6-digit PIN, pick a station, and wait for 1-tap HNSO approval—sessions persist across accidental tab closes in `localStorage`.
 * **Flexible Crew Staffing:** Supports both full officiating crews and small-league solo operators across phone, tablet, and laptop layouts:
-  * **Score & Clocks:** Scoreboard Operator (`sbo`, with Overtime, Additional Jam & timeout start guard), configurable Jam Timer (`jt`: default Read-only with 5-second lineup cues or opt-in Active eJT), Solo Both-Teams Scorekeeper (`sk`), Home/Away Scorekeepers (`sk1`, `sk2`).
-  * **Penalties & Lineup:** Zero-scroll 3-tab Penalty Trackers (`pt`, `pt1`, `pt2`) supporting ref-call-order entry (**By Team**, **By Number**, or **By Penalty**) with a 20-second quick **Edit/Undo** bar, plus Solo Both-Teams (`plt`) and Home/Away (`plt1`, `plt2`) Lineup Trackers with a tap/hold-slide `[Jammer | Blocker | Pivot]` picker, **Injury (Sit 3)**, and forfeit warnings.
-  * **Penalty Box & Head NSO:** Side-by-side Penalty Box Timer (`pbt`) with Stand/Done cues, 3rd-blocker Queue, Jammer Swap shortening, Pause/Resume, and between-jams Substitution; plus a zero-scroll Head NSO Hub (`hnso`) with **Show QR**, safe read-only station peek, explicit lockout control, **All Penalties** audit/editor, **Edit rosters**, and **Remove skater**.
+  * **Score & Clocks:** Scoreboard Operator (`sbo`, with Overtime, Additional Jam & timeout start guard), configurable Jam Timer (`jt`: default Read-only with 5-second lineup cues or opt-in Active eJT), Solo Both-Teams Scorekeeper (`sk`), Home/Away Scorekeepers (`sk1`, `sk2`) with a live left-to-right scoring trips table.
+  * **Penalties & Lineup:** Zero-scroll 3-tab Penalty Trackers (`pt`, `pt1`, `pt2`) supporting ref-call-order entry (**By Team**, **By Number**, or **By Penalty**) with `?` Unknown quick-resolve and a 20-second quick **Edit/Undo** bar, plus Solo Both-Teams (`plt`) and Home/Away (`plt1`, `plt2`) Lineup Trackers with an auto-advancing `Jammer → Pivot → Blocker` selector, **Injury (Sit 3)**, and forfeit warnings.
+  * **Penalty Box, Bench Coach & Head NSO:** Side-by-side Penalty Box Timer (`pbt`) with Stand/Done cues, 3rd-blocker Queue, Jammer Swap shortening, Pause/Resume, and between-jams Substitution; ad-free **Bench Coach** (`coach1`, `coach2`) views with live inline penalty box countdowns, rest/penalty sorting, and a team-synced 1-tap **Next Jam** lineup planner; plus a zero-scroll Head NSO Hub (`hnso`) with **Show QR**, **Share HNSO** (Co-HNSO access), safe read-only station peek, explicit lockout control, composable **Master Control**, **All Penalties** audit/editor, **Edit rosters**, **Remove skater**, and read-only finalized bout stats review.
 * **Venue & Broadcast Display Modes (`/b/:code`):**
   * **Fans:** Zero-scroll phone/tablet scoreboard with an optional Penalties modal.
   * **Arena TV (`?mode=arena`):** Full-viewport broadcast jumbotron with live jam progress bar and automatic intermission/timeout sponsor takeovers.
@@ -31,7 +31,7 @@ Inspired by the upstream [CRG ScoreBoard (`rollerderby/scoreboard`)](https://git
 
 ## Offline Local Binary (No Cloud Required)
 
-For venues without internet access or self-hosted single-machine operation, JamLine also builds into a single self-contained `jamline` executable (`cmd/local`) with the web UI, pure-Go SQLite database, local disk object storage, in-process StatsBook export, and Server-Sent Events (SSE) live updates baked in — requiring **zero cloud resources** or external databases.
+For venues without internet access or self-hosted single-machine operation, JamLine also builds into a single self-contained `jamline` executable (`cmd/local`) with the web UI, Help Center, blank WFTDA StatsBook template, pure-Go SQLite database, local disk object storage, in-process StatsBook export, and Server-Sent Events (SSE) live updates baked in — requiring **zero cloud resources** or external databases.
 
 Download a prebuilt archive from [GitHub Releases](../../releases) (Linux `amd64`/`arm64`, macOS `amd64`/`arm64`, Windows `amd64`), or build locally:
 
@@ -45,7 +45,7 @@ On startup, `jamline` prints both the `http://localhost:8080` URL and any detect
 Common flags:
 * `-listen :8080` (`JAMLINE_LISTEN`): HTTP bind address (`:8080` for venue LAN, `127.0.0.1:8080` for localhost only)
 * `-data-dir <path>` (`JAMLINE_DATA_DIR`): directory for `jamline.db`, auto-generated `token.key`, and local sponsor/StatsBook files
-* `-statsbook-template <path>` (`STATSBOOK_TEMPLATE`): optional path to the blank WFTDA StatsBook `.xlsx` workbook (also auto-detected if placed beside the `jamline` binary as `statsbook-blank.xlsx`)
+* `-statsbook-template <path>` (`STATSBOOK_TEMPLATE`): optional override path for a custom blank StatsBook `.xlsx` workbook (overrides the bundled WFTDA template; also auto-detected if placed beside the `jamline` binary as `statsbook-blank.xlsx`)
 * `-secure-cookies`: set when serving behind a local HTTPS reverse proxy
 
 ## Local Development
@@ -71,11 +71,7 @@ mise run docs:publish
 
 ### StatsBook Export Template
 
-The blank StatsBook `.xlsx` template is gitignored. To enable `.xlsx` export locally and in builds, place the blank workbook at:
-
-```text
-internal/statsbook/templates/statsbook-blank.xlsx
-```
+The blank WFTDA StatsBook `.xlsx` template is bundled at `internal/statsbook/templates/statsbook-blank.xlsx` and embedded directly in the Go binaries so `.xlsx` export works out of the box locally, in CI, and in offline releases. Set `STATSBOOK_TEMPLATE` (or `-statsbook-template`) only if you want to override it with a custom workbook.
 
 ## Deployment
 

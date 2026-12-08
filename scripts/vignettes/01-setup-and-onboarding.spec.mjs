@@ -22,7 +22,7 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
     title: 'Pre-Bout Setup & Rosters',
     shortTitle: 'Pre-Bout Setup',
     phase: 'Pre-Bout',
-    summary: 'Landing page bout-code entry, Head NSO sign-in, creating teams, sponsors, and a bout, plus last-minute pre-bout roster edits.',
+    summary: 'Landing page bout-code entry, Head NSO sign-in, Account & Security (passkeys & recovery codes), creating teams, sponsors, and a bout, plus last-minute pre-bout roster edits.',
   });
 
   const owner = await device(VIEWPORTS.tablet, '/');
@@ -69,6 +69,24 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
     await hnso.getByLabel('Confirm password').fill('correct horse battery');
     await hnso.getByRole('button', { name: 'Create account' }).click();
   }
+  await expect(hnso).toHaveURL(/\/dashboard$/);
+
+  await hnso.locator('header a[href="/profile"]').click();
+  await expect(hnso).toHaveURL(/\/profile$/);
+  await expect(hnso.getByRole('heading', { name: 'Account & Security' })).toBeVisible();
+  if (!process.env.JAMLINE_HNSO_EMAIL) {
+    await hnso.getByRole('button', { name: 'Generate recovery codes' }).click();
+    await expect(hnso.getByRole('list', { name: 'One-time recovery codes' })).toBeVisible();
+  }
+  await wt.step(
+    'Account & Security: passkeys, recovery codes, and password management',
+    { profile: hnso },
+    {
+      summary: 'Head NSOs can register passkeys (Touch ID, Face ID, Windows Hello, or security keys), generate one-time account recovery codes for password resets on /login, or change their password.',
+      roles: ['hnso'],
+    },
+  );
+  await hnso.getByRole('link', { name: '← Dashboard' }).click();
   await expect(hnso).toHaveURL(/\/dashboard$/);
 
   for (const [name, prefix, color] of [
@@ -139,6 +157,38 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
     },
   );
   await hnso.getByRole('button', { name: 'Done' }).click();
+
+  // Share HNSO access with a Co-HNSO account
+  const shareDlg = hnso.getByRole('dialog', { name: 'Share Head NSO Access' });
+  await hnso.getByRole('button', { name: 'Share HNSO' }).click();
+  await expect(shareDlg).toBeVisible();
+  if (!process.env.JAMLINE_HNSO_EMAIL) {
+    const coEmail = `co-hnso-${Date.now()}@example.test`;
+    const coCtx = await browser.newContext();
+    try {
+      const origin = new URL(hnso.url()).origin;
+      const regRes = await coCtx.request.post(`${origin}/api/auth/register`, {
+        headers: { Origin: origin },
+        data: { email: coEmail, password: 'correct horse battery', password_confirm: 'correct horse battery' },
+      });
+      expect(regRes.ok()).toBe(true);
+    } finally {
+      await coCtx.close();
+    }
+    await shareDlg.getByLabel('Co-HNSO email').fill(coEmail);
+    await shareDlg.getByRole('button', { name: 'Add Co-HNSO' }).click();
+    await expect(shareDlg.getByText(coEmail)).toBeVisible();
+  }
+  await wt.step(
+    'Share Head NSO access with a Co-HNSO',
+    { 'hnso-share': hnso },
+    {
+      summary: 'Add another bout.day account by email as a Co-HNSO so they see the bout on their Dashboard and can approve crew, run Master Control, finalize, and export the StatsBook.',
+      roles: ['hnso'],
+    },
+  );
+  await shareDlg.getByRole('button', { name: 'Done' }).click();
+  await expect(shareDlg).toBeHidden();
 
   // Pre-bout roster edit inside the HNSO Hub
   await hnso.getByRole('button', { name: 'Edit rosters' }).click();

@@ -44,19 +44,20 @@ export const ROLE_GUIDES = [
     'Head NSO',
     'hnso',
     'Laptop (Master Control, multi-monitor desk, roster edits & StatsBook export) or Tablet (roaming Crew Hub & QR onboarding). Phone works great for quick approvals and peeks.',
-    'Pre-bout setup, QR crew onboarding, safe read-only peek & takeover, laptop Master Control for understaffed bouts, live edits, and StatsBook export.',
+    'Pre-bout setup, account security (passkeys & recovery codes), Co-HNSO bout sharing, QR crew onboarding, safe read-only peek & takeover, laptop Master Control for understaffed bouts, live edits, and StatsBook export.',
     [
-      'Only the Head NSO signs in—volunteers join via QR code or 6-digit PIN with zero account creation.',
+      'Only the Head NSO signs in (password, passkey, or one-time recovery codes managed in Account & Security at /profile)—volunteers join via QR code or 6-digit PIN with zero account creation.',
+      'Use Share HNSO to grant full Co-HNSO access to another bout.day account so a second official can approve crew, run Master Control, finalize, or export the StatsBook from their own Dashboard.',
       'Tap any station to inspect it read-only without interrupting the active NSO, or open Master Control on a laptop to run Clocks, Scoring, and any unfilled stations side-by-side.',
-      'All Penalties, Edit rosters, Remove skater, Finalize bout, and Export StatsBook live in one zero-scroll Mission Control Hub.',
+      'All Penalties, Edit rosters, Remove skater, Finalize bout, read-only post-bout stats review, and Export StatsBook live in one zero-scroll Mission Control Hub.',
     ],
     [
-      'Sign in at /login, create Home and Away teams with rosters, and create the bout.',
-      'In the HNSO Hub, click Show QR (or share the join link + 6-digit PIN) so volunteers can request their stations.',
+      'Sign in at /login (password or passkey), optionally add a passkey and save your recovery codes under /profile, then create Home and Away teams with rosters and create the bout.',
+      'In the HNSO Hub, click Show QR (or share the join link + 6-digit PIN) so volunteers can request their stations; click Share HNSO to add a Co-HNSO by email if co-managing the bout.',
       'Click Approve on each incoming crew request; click any station card to Peek read-only, or click Take control to operate it yourself.',
       'Running short-staffed? Click Master Control and toggle the station panels you want side-by-side.',
       'Use Edit rosters, All Penalties, or Remove skater anytime during or after regulation for live fixes or post-bout cleanup.',
-      'After the final whistle and score/penalty check, click Finalize bout, then click Export StatsBook to download the .xlsx file.',
+      'After the final whistle and score/penalty check, click Finalize bout, then click Export StatsBook to download the .xlsx file (finalized bouts stay open in read-only stats mode via your Dashboard).',
     ],
   ),
   roleGuide(
@@ -89,7 +90,7 @@ export const ROLE_GUIDES = [
     'Solo both-teams or split Home/Away scoring decks, live left-to-right trip table, Lead/Lost/Call-Off toggles, Star Pass & Clear Star Pass, and offline outbox resilience.',
     [
       'Staff two dedicated scorekeepers (sk1 Home, sk2 Away) or one solo operator (sk Both Teams) on tablet or phone.',
-      'A live Jam scoring trips table sits right under the scoreboard (one row per team, one column per trip building left-to-right) with each team’s active trip highlighted.',
+      'A live Jam scoring trips table sits right under the scoreboard (both teams in solo sk, or only your assigned team in sk1/sk2), building left-to-right and auto-scrolling to the latest trip column with your active trip highlighted.',
       'Brief Wi-Fi drops buffer taps locally in an IndexedDB FIFO outbox and flush in order automatically on reconnect.',
     ],
     [
@@ -212,9 +213,9 @@ export const REFERENCE_GUIDES = [
     body: `
       <p>bout.day runs entirely in modern browsers—no local server installs or LAN IP configuration required.</p>
       <ol class="guide-list">
-        <li><strong>Sign in as Head NSO:</strong> Go to <code>/login</code>, create an account or sign in, and open your Dashboard.</li>
+        <li><strong>Sign in as Head NSO:</strong> Go to <code>/login</code>, create an account or sign in (password or passkey), and open your Dashboard. Click your email in the top bar anytime to open <strong>Account &amp; Security</strong> (<code>/profile</code>) for passkeys and one-time recovery codes.</li>
         <li><strong>Create &amp; Edit Teams &amp; Sponsors:</strong> Add Home and Away teams with hex colors and skater rosters (<code>number name</code> per line)—use <strong>Edit roster</strong> anytime to update saved teams. Optionally upload PNG/WebP/JPEG sponsor banners or intermission slides.</li>
-        <li><strong>Create the Bout:</strong> Pick Home/Away, venue, and sanctioning body, then open the <strong>Head NSO Hub</strong>. Need a last-minute skater added before Jam 1? Tap <strong>Edit rosters</strong> right inside the Hub.</li>
+        <li><strong>Create the Bout:</strong> Pick Home/Away, venue, and sanctioning body, then open the <strong>Head NSO Hub</strong> (use <strong>← Dashboard</strong> anytime to return). Need a second Head NSO? Tap <strong>Share HNSO</strong> to add a Co-HNSO by email, or tap <strong>Edit rosters</strong> for last-minute skater changes.</li>
         <li><strong>Onboard Your Crew:</strong> Tap <strong>Show QR</strong> or share the join link and 6-digit PIN from the HNSO Hub. Volunteers pick their station—no accounts needed—and tap <em>Request station</em>. Approve them in one tap.</li>
         <li><strong>Launch Venue Displays:</strong> Click any Display chip (<strong>Arena TV</strong>, <strong>Projector</strong>, <strong>Low-res LED</strong>, or <strong>OBS overlay</strong>) to open full-screen displays in a new tab.</li>
       </ol>
@@ -241,7 +242,7 @@ export const REFERENCE_GUIDES = [
       <h3>Penalty Box &amp; Head NSO</h3>
       <ul class="guide-list">
         <li><strong>Penalty Box Timer (<code>pbt</code>):</strong> Side-by-side Home/Away boxes with live 30-second countdowns, audio Stand/Done cues, +1/−1 penalties, <strong>Pause/Resume</strong>, <strong>3rd-Blocker In Queue (<code>Queued</code>)</strong>, automatic <strong>Jammer Swap</strong> shortening/release, between-jams <strong>Box Substitution (<code>Sub</code>)</strong>, and one-tap Release.</li>
-        <li><strong>Head NSO (<code>hnso</code>):</strong> Zero-scroll Mission Control Hub with <strong>Show QR</strong> onboarding, <strong>Read-only peek</strong> + explicit <strong>Take control</strong> lockout switch, <strong>All Penalties</strong> inline audit/editor, <strong>Edit rosters</strong> (pre-bout or live), and <strong>Remove skater</strong> (expulsion, safety/medical, or foul-out).</li>
+        <li><strong>Head NSO (<code>hnso</code>):</strong> Zero-scroll Mission Control Hub with <strong>Show QR</strong> onboarding, <strong>Share HNSO</strong> (Co-HNSO access), <strong>Read-only peek</strong> + explicit <strong>Take control</strong> lockout switch, composable <strong>Master Control</strong>, <strong>All Penalties</strong> inline audit/editor, <strong>Edit rosters</strong> (pre-bout or live), and <strong>Remove skater</strong> (expulsion, safety/medical, or foul-out).</li>
       </ul>
       <h3>Recommended Devices by Role</h3>
       <p>Every station is responsive and works on phones, tablets, and laptops—use this quick guide when assigning crew hardware:</p>
@@ -281,9 +282,11 @@ export const REFERENCE_GUIDES = [
     body: `
       <ul class="guide-list">
         <li><strong>Installable Offline-Ready PWA:</strong> Install bout.day to any phone or tablet home screen. The app shell and broadcast fonts are cached locally so venue Wi-Fi blips never white-screen a console.</li>
+        <li><strong>Tab-Restart Persistence:</strong> Approved NSO and Bench Coach role tokens persist in <code>localStorage</code> per bout and station, so accidental tab closes or mobile browser tab eviction won’t drop an official mid-bout (while keeping separate stations on one device independent).</li>
         <li><strong>Brief Wi-Fi Drops:</strong> Every NSO console buffers taps in an IndexedDB FIFO outbox with idempotency keys and displays a <code>N queued</code> badge until connectivity returns, then flushes automatically in order.</li>
         <li><strong>Master Clock Transfer:</strong> If the SBO's tablet dies, a spare device scans the join link and requests <em>Scoreboard Operator</em>. Approving it bumps the station lease epoch—immediately demoting the old device to read-only <em>Standby</em> so two clocks can never conflict.</li>
-        <li><strong>StatsBook Export:</strong> Once Regulation (or Overtime) ends, tap <strong>Finalize bout</strong> in the HNSO Hub to lock all stations, then tap <strong>Export StatsBook</strong> to generate and download the populated <code>.xlsx</code> workbook.</li>
+        <li><strong>Offline Local Binary (Zero-Internet Venues):</strong> For gyms with no internet at all, run the self-contained <code>jamline</code> executable on a venue laptop—it bundles the web UI, Help Center, SQLite storage, and blank WFTDA StatsBook template over local Wi-Fi.</li>
+        <li><strong>StatsBook Export &amp; Post-Bout Review:</strong> Once Regulation (or Overtime) ends, tap <strong>Finalize bout</strong> in the HNSO Hub to lock all stations, then tap <strong>Export StatsBook</strong> to download the populated <code>.xlsx</code> workbook. Finalized bouts remain accessible from your Dashboard in read-only stats mode.</li>
       </ul>
     `,
   },
@@ -293,8 +296,12 @@ export const REFERENCE_GUIDES = [
     category: 'Reference Guides',
     summary: 'Quick answers on accounts, ad-free officiating, rules flexibility, offline support, and simultaneous bouts.',
     body: `
-      <h3>Do volunteer NSOs need accounts?</h3>
-      <p>No. Only the Head NSO signs in to create teams and bouts. Volunteers scan the bout QR code or link, enter their name and 6-digit PIN, pick a station, and wait for 1-tap HNSO approval.</p>
+      <h3>Do volunteer NSOs or coaches need accounts?</h3>
+      <p>No. Only the Head NSO (and any optional Co-HNSOs added via <strong>Share HNSO</strong>) signs in. Volunteers and Bench Coaches scan the bout QR code or link, enter their name and 6-digit PIN, pick a station, and wait for 1-tap HNSO approval. Their session survives accidental tab closes.</p>
+      <h3>Can I sign in with a passkey or recover my account if I forget my password?</h3>
+      <p>Yes. Open <strong>Account &amp; Security</strong> (<code>/profile</code>) from your Dashboard to register passkeys (Touch ID, Face ID, Windows Hello, password manager, or security key) and generate one-time recovery codes you can use on <code>/login</code> to reset your password.</p>
+      <h3>What if our venue has no internet access?</h3>
+      <p>Run the self-contained offline <code>jamline</code> binary on a local laptop over venue Wi-Fi—it includes the scoreboard, NSO consoles, Help Center, and StatsBook export with zero cloud dependency.</p>
       <h3>Does bout.day work for scrimmages, non-WFTDA leagues, or future rule changes?</h3>
       <p>Yes. Human officials enforce the rules—bout.day records what officials decided using configurable ruleset defaults and visual cues rather than locking out NSOs on early whistles, call-offs, or star passes.</p>
       <h3>Do sponsor ads ever appear on NSO screens?</h3>
