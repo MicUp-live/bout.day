@@ -4,6 +4,7 @@ package statsbook
 
 import (
 	"bytes"
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -19,12 +20,15 @@ import (
 	"jamline/internal/service"
 )
 
-// TemplatePath is where the worker zip and local mode look for the blank WFTDA workbook.
+//go:embed templates/statsbook-blank.xlsx
+var embeddedTemplate []byte
+
+// TemplatePath is where the worker zip and local mode look for an external blank WFTDA workbook override.
 const TemplatePath = "internal/statsbook/templates/statsbook-blank.xlsx"
 
 var ErrNoTemplate = errors.New("blank WFTDA StatsBook template is missing; place it at " + TemplatePath)
 
-// LoadTemplate reads the blank workbook from STATSBOOK_TEMPLATE, then from beside the binary, then from the cwd/repo path.
+// LoadTemplate reads the blank workbook from STATSBOOK_TEMPLATE, then from beside the binary or repo path, falling back to the embedded WFTDA template.
 func LoadTemplate() ([]byte, error) {
 	paths := []string{os.Getenv("STATSBOOK_TEMPLATE")}
 	if exe, err := os.Executable(); err == nil {
@@ -38,6 +42,9 @@ func LoadTemplate() ([]byte, error) {
 		if b, err := os.ReadFile(p); err == nil {
 			return b, nil
 		}
+	}
+	if len(embeddedTemplate) > 0 {
+		return slices.Clone(embeddedTemplate), nil
 	}
 	return nil, ErrNoTemplate
 }

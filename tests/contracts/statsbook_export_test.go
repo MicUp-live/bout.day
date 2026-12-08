@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -199,10 +198,7 @@ func TestStatsbookWorkerRetriesOnlyTransientFailures(t *testing.T) {
 
 func loadRealTemplate(t *testing.T) []byte {
 	t.Helper()
-	b, err := os.ReadFile("../../internal/statsbook/templates/statsbook-blank.xlsx")
-	if errors.Is(err, os.ErrNotExist) {
-		return blankTemplate(t)
-	}
+	b, err := statsbook.LoadTemplate()
 	must(t, err)
 	return b
 }

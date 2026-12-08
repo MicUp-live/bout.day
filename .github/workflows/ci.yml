@@ -54,10 +54,6 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
           aws-region: us-east-2
-      - name: Fetch blank StatsBook template
-        run: |
-          mkdir -p internal/statsbook/templates
-          aws s3 cp "${{ vars.STATSBOOK_TEMPLATE_S3_URI }}" internal/statsbook/templates/statsbook-blank.xlsx
       - name: Preview production plan (read-only, no lock)
         run: mise run infra:plan -- -lock=false
 

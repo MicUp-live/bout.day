@@ -28,6 +28,3 @@ infra/**/*.tfvars
 !infra/**/terraform.tfvars.example
 !infra/prod.tfvars
 infra/**/tfplan
-
-# Official blank StatsBook workbook (downloaded locally; do not redistribute)
-internal/statsbook/templates/statsbook-blank.xlsx
