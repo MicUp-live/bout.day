@@ -127,7 +127,7 @@ func (s *Service) PublicSnapshot(ctx context.Context, shortCode string) (PublicS
 	return snap, nil
 }
 
-// authorizeNSO checks a scoped token against the bout and, for stations, the current lease; the hnso token needs a non-final bout.
+// authorizeNSO checks a scoped token against the bout and, for stations, the current lease; the hnso token may also read finalized bouts for stats review.
 func (s *Service) authorizeNSO(ctx context.Context, tx store.Tx, token, boutID string) (Claims, store.Bout, error) {
 	claims, err := s.tokens.verify(token, s.now(), s.maxFuture)
 	if err != nil || claims.BoutID != boutID {
@@ -141,9 +141,6 @@ func (s *Service) authorizeNSO(ctx context.Context, tx store.Tx, token, boutID s
 		return Claims{}, store.Bout{}, err
 	}
 	if claims.Role == RoleHNSO {
-		if bout.Status == store.BoutFinal {
-			return Claims{}, store.Bout{}, ErrBoutFinal
-		}
 		return claims, bout, nil
 	}
 	if isCoachRole(claims.Role) {

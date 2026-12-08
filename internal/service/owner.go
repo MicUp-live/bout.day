@@ -189,6 +189,13 @@ type BoutView struct {
 	RulesetID       string `json:"ruleset_id"`
 	Status          string `json:"status"`
 	CreatedAt       string `json:"created_at"`
+	Shared          bool   `json:"shared,omitempty"`
+}
+
+type CoHNSOView struct {
+	UserID    string `json:"user_id"`
+	Email     string `json:"email"`
+	CreatedAt string `json:"created_at"`
 }
 
 func boutView(b store.Bout) BoutView {
@@ -411,21 +418,61 @@ func ownedBout(ctx context.Context, tx store.Tx, sess Session, boutID string, lo
 	} else {
 		b, err = tx.Bout(ctx, boutID)
 	}
-	if errors.Is(err, store.ErrNotFound) || err == nil && b.OwnerID != sess.UserID {
+	if errors.Is(err, store.ErrNotFound) {
 		return store.Bout{}, ErrNotFound
 	}
-	return b, err
+	if err != nil {
+		return store.Bout{}, err
+	}
+	if b.OwnerID == sess.UserID {
+		return b, nil
+	}
+	ok, err := tx.IsBoutCoHNSO(ctx, boutID, sess.UserID)
+	if err != nil {
+		return store.Bout{}, err
+	}
+	if !ok {
+		return store.Bout{}, ErrNotFound
+	}
+	return b, nil
 }
 
 func (s *Service) Bouts(ctx context.Context, sess Session) ([]BoutView, error) {
 	var out []BoutView
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		out = []BoutView{}
-		bouts, err := tx.BoutsByOwner(ctx, sess.UserID)
-		for _, b := range bouts {
-			out = append(out, boutView(b))
+		owned, err := tx.BoutsByOwner(ctx, sess.UserID)
+		if err != nil {
+			return err
 		}
-		return err
+		shared, err := tx.BoutsByCoHNSO(ctx, sess.UserID)
+		if err != nil {
+			return err
+		}
+		seen := make(map[string]bool, len(owned)+len(shared))
+		all := make([]store.Bout, 0, len(owned)+len(shared))
+		for _, b := range owned {
+			seen[b.ID] = true
+			all = append(all, b)
+		}
+		for _, b := range shared {
+			if !seen[b.ID] {
+				seen[b.ID] = true
+				all = append(all, b)
+			}
+		}
+		slices.SortFunc(all, func(a, b store.Bout) int {
+			if cmp := b.CreatedAt.Compare(a.CreatedAt); cmp != 0 {
+				return cmp
+			}
+			return strings.Compare(a.ID, b.ID)
+		})
+		for _, b := range all {
+			v := boutView(b)
+			v.Shared = b.OwnerID != sess.UserID
+			out = append(out, v)
+		}
+		return nil
 	})
 	return out, err
 }
@@ -435,9 +482,80 @@ func (s *Service) Bout(ctx context.Context, sess Session, boutID string) (BoutVi
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		b, err := ownedBout(ctx, tx, sess, boutID, false)
 		v = boutView(b)
+		v.Shared = b.OwnerID != sess.UserID
 		return err
 	})
 	return v, err
+}
+
+func (s *Service) BoutCoHNSOs(ctx context.Context, sess Session, boutID string) ([]CoHNSOView, error) {
+	var out []CoHNSOView
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		if _, err := ownedBout(ctx, tx, sess, boutID, false); err != nil {
+			return err
+		}
+		rows, err := tx.BoutCoHNSOs(ctx, boutID)
+		if err != nil {
+			return err
+		}
+		out = make([]CoHNSOView, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, CoHNSOView{
+				UserID: r.UserID, Email: r.Email, CreatedAt: r.CreatedAt.UTC().Format(time.RFC3339),
+			})
+		}
+		return nil
+	})
+	return out, err
+}
+
+func (s *Service) AddBoutCoHNSO(ctx context.Context, sess Session, boutID, email string) (CoHNSOView, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" || !strings.Contains(email, "@") || len(email) > 254 {
+		return CoHNSOView{}, ErrInvalidInput
+	}
+	var out CoHNSOView
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		b, err := ownedBout(ctx, tx, sess, boutID, false)
+		if err != nil {
+			return err
+		}
+		u, err := tx.UserByEmail(ctx, email)
+		if errors.Is(err, store.ErrNotFound) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if u.ID == b.OwnerID {
+			return ErrInvalidInput
+		}
+		rec := store.BoutCoHNSO{
+			BoutID: boutID, UserID: u.ID, Email: u.Email, AddedBy: sess.UserID, CreatedAt: s.now(),
+		}
+		if err := tx.UpsertBoutCoHNSO(ctx, rec); err != nil {
+			return err
+		}
+		out = CoHNSOView{UserID: rec.UserID, Email: rec.Email, CreatedAt: rec.CreatedAt.UTC().Format(time.RFC3339)}
+		return nil
+	})
+	return out, err
+}
+
+func (s *Service) RemoveBoutCoHNSO(ctx context.Context, sess Session, boutID, userID string) error {
+	if userID == "" {
+		return ErrInvalidInput
+	}
+	return s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		b, err := ownedBout(ctx, tx, sess, boutID, false)
+		if err != nil {
+			return err
+		}
+		if b.OwnerID != sess.UserID && userID != sess.UserID {
+			return ErrNotFound
+		}
+		return tx.DeleteBoutCoHNSO(ctx, boutID, userID)
+	})
 }
 
 func (s *Service) SetBoutSponsors(ctx context.Context, sess Session, boutID string, sponsorIDs []string) error {

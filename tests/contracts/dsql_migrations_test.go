@@ -167,7 +167,7 @@ func TestSchemaMatchesTheOwnerScopedBoutPartitionedDDL(t *testing.T) {
 	ctx := context.Background()
 	want := []string{"users", "teams", "skaters", "bouts", "bout_teams", "jams", "jam_teams", "bout_clocks", "bout_clock_snapshots",
 		"bout_role_leases", "bout_role_locks", "scoring_trips", "fieldings", "penalties", "timeouts", "box_trips", "idempotency_keys",
-		"bout_events", "sponsors", "bout_sponsors", "statsbook_exports", "bout_coach_plans"}
+		"bout_events", "sponsors", "bout_sponsors", "statsbook_exports", "bout_coach_plans", "bout_co_hnsos"}
 	for _, table := range want {
 		var n int
 		must(t, pool.QueryRow(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = $1`, table).Scan(&n))

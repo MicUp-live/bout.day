@@ -626,3 +626,45 @@ func (t txn) CoachPlan(ctx context.Context, boutID, side string) (store.CoachPla
 	p.UpdatedAt, err = parseTime(updatedStr)
 	return p, err
 }
+
+func (t txn) UpsertBoutCoHNSO(ctx context.Context, c store.BoutCoHNSO) error {
+	return t.exec(ctx, `INSERT INTO bout_co_hnsos (bout_id, user_id, email, added_by, created_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (bout_id, user_id) DO UPDATE SET email = EXCLUDED.email`,
+		c.BoutID, c.UserID, c.Email, c.AddedBy, nowStr())
+}
+
+func (t txn) DeleteBoutCoHNSO(ctx context.Context, boutID, userID string) error {
+	return t.exec(ctx, `DELETE FROM bout_co_hnsos WHERE bout_id = ? AND user_id = ?`, boutID, userID)
+}
+
+func (t txn) BoutCoHNSOs(ctx context.Context, boutID string) ([]store.BoutCoHNSO, error) {
+	rows, err := t.tx.QueryContext(ctx, `SELECT bout_id, user_id, email, added_by, created_at
+		FROM bout_co_hnsos WHERE bout_id = ? ORDER BY created_at, user_id`, boutID)
+	return collect(rows, err, func(r scanner) (store.BoutCoHNSO, error) {
+		var c store.BoutCoHNSO
+		var createdStr string
+		if err := r.Scan(&c.BoutID, &c.UserID, &c.Email, &c.AddedBy, &createdStr); err != nil {
+			return c, err
+		}
+		var err error
+		c.CreatedAt, err = parseTime(createdStr)
+		return c, err
+	})
+}
+
+func (t txn) IsBoutCoHNSO(ctx context.Context, boutID, userID string) (bool, error) {
+	var exists int
+	err := t.tx.QueryRowContext(ctx, `SELECT 1 FROM bout_co_hnsos WHERE bout_id = ? AND user_id = ?`, boutID, userID).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (t txn) BoutsByCoHNSO(ctx context.Context, userID string) ([]store.Bout, error) {
+	rows, err := t.tx.QueryContext(ctx, `SELECT `+boutColumns+` FROM bouts
+		WHERE bout_id IN (SELECT bout_id FROM bout_co_hnsos WHERE user_id = ?)
+		ORDER BY created_at DESC, bout_id LIMIT 200`, userID)
+	return collect(rows, err, scanBout)
+}

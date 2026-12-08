@@ -242,6 +242,66 @@ func TestSavedTeamRosterAllowsAboveStandardLimitUpTo64(t *testing.T) {
 	}
 }
 
+// Story: an HNSO who sets up a bout can share full HNSO Hub access with another bout.day account by email,
+// and revoke that Co-HNSO access at any time.
+func TestOwnerCanShareHNSOAccessWithCoHNSO(t *testing.T) {
+	b := newBackend(t)
+	owner := b.newOwner(t)
+	co := b.newOwner(t)
+	bout := owner.newBout(t)
+
+	if r := owner.post("/api/bouts/"+bout.ID+"/co-hnsos", map[string]string{"email": "missing-" + randomID() + "@example.org"}); r.status != http.StatusNotFound {
+		t.Fatalf("unknown email must 404, got %d %s", r.status, r.raw)
+	}
+	if r := owner.post("/api/bouts/"+bout.ID+"/co-hnsos", map[string]string{"email": owner.email}); r.status != http.StatusBadRequest {
+		t.Fatalf("owner cannot add self as co-HNSO, got %d %s", r.status, r.raw)
+	}
+
+	var added service.CoHNSOView
+	owner.into(owner.post("/api/bouts/"+bout.ID+"/co-hnsos", map[string]string{"email": co.email}), &added)
+	if added.UserID == "" || added.Email != co.email {
+		t.Fatalf("unexpected CoHNSOView: %+v", added)
+	}
+
+	var list struct {
+		CoHNSOs []service.CoHNSOView `json:"co_hnsos"`
+	}
+	owner.into(owner.get("/api/bouts/"+bout.ID+"/co-hnsos"), &list)
+	if len(list.CoHNSOs) != 1 || list.CoHNSOs[0].UserID != added.UserID {
+		t.Fatalf("expected 1 co-HNSO, got %+v", list.CoHNSOs)
+	}
+
+	var coBouts struct {
+		Bouts []service.BoutView `json:"bouts"`
+	}
+	co.into(co.get("/api/bouts"), &coBouts)
+	foundShared := false
+	for _, bv := range coBouts.Bouts {
+		if bv.ID == bout.ID && bv.Shared {
+			foundShared = true
+		}
+	}
+	if !foundShared {
+		t.Fatalf("co-HNSO must see shared bout on Dashboard with shared=true, got %+v", coBouts.Bouts)
+	}
+	if r := co.get("/api/bouts/" + bout.ID + "/role-locks"); r.status != http.StatusOK {
+		t.Fatalf("co-HNSO must access role-locks, got %d %s", r.status, r.raw)
+	}
+	if r := co.post("/api/bouts/"+bout.ID+"/hnso-token", map[string]any{}); r.status != http.StatusOK {
+		t.Fatalf("co-HNSO must mint hnso-token, got %d %s", r.status, r.raw)
+	}
+	if r := co.post("/api/bouts/"+bout.ID+"/rotate-pin", map[string]any{}); r.status != http.StatusOK {
+		t.Fatalf("co-HNSO must rotate PIN, got %d %s", r.status, r.raw)
+	}
+
+	if r := owner.do(http.MethodDelete, "/api/bouts/"+bout.ID+"/co-hnsos/"+added.UserID, nil, nil); r.status != http.StatusOK {
+		t.Fatalf("owner must remove co-HNSO, got %d %s", r.status, r.raw)
+	}
+	if r := co.get("/api/bouts/" + bout.ID + "/role-locks"); r.status != http.StatusNotFound {
+		t.Fatalf("removed co-HNSO must lose access, got %d %s", r.status, r.raw)
+	}
+}
+
 type collisionRepo struct {
 	store.Repository
 	collisionsRemaining int

@@ -213,6 +213,24 @@ func (a apiRouter) registerBoutRoutes(mux *http.ServeMux) {
 		st, err := a.s.Statsbook(r.Context(), sess, r.PathValue("id"))
 		respond(w, r, http.StatusOK, st, err)
 	}))
+	mux.HandleFunc("GET /api/bouts/{id}/co-hnsos", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		list, err := a.s.BoutCoHNSOs(r.Context(), sess, r.PathValue("id"))
+		respond(w, r, http.StatusOK, map[string]any{"co_hnsos": list}, err)
+	}))
+	mux.HandleFunc("POST /api/bouts/{id}/co-hnsos", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		var in struct {
+			Email string `json:"email"`
+		}
+		if decode(w, r, &in) {
+			c, err := a.s.AddBoutCoHNSO(r.Context(), sess, r.PathValue("id"), in.Email)
+			respond(w, r, http.StatusCreated, c, err)
+		}
+	}))
+	mux.HandleFunc("DELETE /api/bouts/{id}/co-hnsos/{user_id}", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		err := a.s.RemoveBoutCoHNSO(r.Context(), sess, r.PathValue("id"), r.PathValue("user_id"))
+		respond(w, r, http.StatusOK, map[string]any{"removed": true}, err)
+	}))
 }
 
 func (a apiRouter) registerLiveRoutes(mux *http.ServeMux) {

@@ -245,3 +245,13 @@ CREATE TABLE IF NOT EXISTS bout_coach_plans (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (bout_id, side)
 );
+
+CREATE TABLE IF NOT EXISTS bout_co_hnsos (
+  bout_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  email TEXT NOT NULL,
+  added_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (bout_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_bout_co_hnsos_user ON bout_co_hnsos (user_id, bout_id);

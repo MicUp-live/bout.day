@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { useSignal, useSignalEffect } from '@preact/signals';
-import { get, post, randomId } from '../state/api.js';
+import { api, get, post, randomId } from '../state/api.js';
 import { navigate } from '../main.jsx';
 import { panels, StationFrame, useStation } from './nso/Station.jsx';
 import { penaltyCodes } from './nso/Pt.jsx';
@@ -462,6 +462,18 @@ function CrewHub({ ctx, boutId, code, search }) {
   const rosterDialog = useRef(null);
   const rosterTeam = useSignal('home');
   const rosterText = useSignal('');
+  const shareDialog = useRef(null);
+  const coHnsos = useSignal([]);
+  const shareEmail = useSignal('');
+  const shareError = useSignal('');
+  const loadCoHnsos = async () => {
+    try {
+      const res = await get(`/api/bouts/${boutId}/co-hnsos`);
+      coHnsos.value = res.co_hnsos ?? [];
+    } catch (err) {
+      shareError.value = err.message;
+    }
+  };
 
   useEffect(() => () => {
     clearTimeout(copyTimer.current);
@@ -470,7 +482,11 @@ function CrewHub({ ctx, boutId, code, search }) {
 
   const load = async () => {
     try {
-      locks.value = await get(`/api/bouts/${boutId}/role-locks`);
+      const next = await get(`/api/bouts/${boutId}/role-locks`);
+      locks.value = next;
+      if (next.status === 'final' && !statsbook.value) {
+        get(`/api/bouts/${boutId}/statsbook`).then((sb) => { statsbook.value = sb; }).catch(() => {});
+      }
       ctx.refresh?.();
     } catch (err) {
       error.value = err.message;
@@ -543,12 +559,21 @@ function CrewHub({ ctx, boutId, code, search }) {
   return (
     <section class="card stack crew-card" aria-label="crew">
       <div class="row crew-head">
-        <h2>Head NSO Hub</h2>
+        <div class="row">
+          <h2>Head NSO Hub</h2>
+          <a class="chip-link" href="/dashboard">← Dashboard</a>
+        </div>
         <div class="pin-box row">
-          <span class="muted">PIN</span>
-          <strong class="mono pin-code" data-testid="join-pin">{l.join_pin}</strong>
-          <button class="btn-compact" type="button" onClick={() => qrDialog.current?.showModal()}>Show QR</button>
-          <button class="btn-compact" type="button" onClick={() => confirmPin.current?.showModal()}>New PIN</button>
+          {l.status === 'final' ? (
+            <span class="badge">Finalized · Read-only stats</span>
+          ) : (
+            <>
+              <span class="muted">PIN</span>
+              <strong class="mono pin-code" data-testid="join-pin">{l.join_pin}</strong>
+              <button class="btn-compact" type="button" onClick={() => qrDialog.current?.showModal()}>Show QR</button>
+              <button class="btn-compact" type="button" onClick={() => confirmPin.current?.showModal()}>New PIN</button>
+            </>
+          )}
         </div>
       </div>
       <div class="join-strip row">
@@ -686,6 +711,17 @@ function CrewHub({ ctx, boutId, code, search }) {
         </button>
         <button class="btn-compact" type="button" onClick={() => setView('penalties')}>
           All Penalties ({penCount})
+        </button>
+        <button
+          class="btn-compact"
+          type="button"
+          onClick={() => {
+            shareError.value = '';
+            void loadCoHnsos();
+            shareDialog.current?.showModal();
+          }}
+        >
+          Share HNSO
         </button>
         {l.status !== 'final' && ctx.store.state.value?.phase !== 'regulation_ended' && (
           <button
@@ -893,6 +929,70 @@ function CrewHub({ ctx, boutId, code, search }) {
             <button class="danger" type="submit" value="final" onClick={act(() => post(`/api/bouts/${boutId}/finalize`))}>Finalize</button>
           </div>
         </form>
+      </dialog>
+      <dialog ref={shareDialog} aria-labelledby="share-hnso-title" closedby="any" onClick={onDialogLightDismiss}>
+        <div class="stack">
+          <h2 id="share-hnso-title">Share Head NSO Access</h2>
+          <p class="muted">
+            Add another bout.day account as a Co-HNSO. They will see this bout on their Dashboard and have full Head NSO Hub access to approve crew, run Master Control, finalize, and export the StatsBook.
+          </p>
+          <form
+            class="row"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              shareError.value = '';
+              try {
+                await post(`/api/bouts/${boutId}/co-hnsos`, { email: shareEmail.value.trim() });
+                shareEmail.value = '';
+                await loadCoHnsos();
+              } catch (err) {
+                shareError.value = err.status === 404
+                  ? 'No bout.day account found for that email — ask them to sign up first.'
+                  : `${err.code ?? 'ERROR'}: ${err.message}`;
+              }
+            }}
+          >
+            <input
+              type="email"
+              required
+              aria-label="Co-HNSO email"
+              placeholder="co-hnso@league.org"
+              value={shareEmail.value}
+              onInput={(e) => { shareEmail.value = e.currentTarget.value; }}
+            />
+            <button class="primary" type="submit">Add Co-HNSO</button>
+          </form>
+          {shareError.value && <p class="error" role="alert">{shareError.value}</p>}
+          {coHnsos.value.length > 0 ? (
+            <ul class="stack list-reset">
+              {coHnsos.value.map((c) => (
+                <li key={c.user_id} class="row dash-row">
+                  <span>{c.email}</span>
+                  <button
+                    class="btn-compact danger"
+                    type="button"
+                    onClick={async () => {
+                      shareError.value = '';
+                      try {
+                        await api(`/api/bouts/${boutId}/co-hnsos/${c.user_id}`, { method: 'DELETE' });
+                        await loadCoHnsos();
+                      } catch (err) {
+                        shareError.value = `${err.code ?? 'ERROR'}: ${err.message}`;
+                      }
+                    }}
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p class="muted">No Co-HNSOs added yet.</p>
+          )}
+          <div class="row">
+            <button type="button" onClick={() => shareDialog.current?.close()}>Done</button>
+          </div>
+        </div>
       </dialog>
     </section>
   );

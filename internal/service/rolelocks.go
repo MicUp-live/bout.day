@@ -503,14 +503,11 @@ type TokenGrant struct {
 	ExpiresAt int64  `json:"expires_at"`
 }
 
-// HNSOToken mints the logged-in owner's scoped hnso JWT for AllRoles mode and the /hnso channel; it has no lease row
-// because the Head NSO bypasses the single-device lock, and commands made with it lock the bout status row instead.
+// HNSOToken mints the logged-in owner's (or co-HNSO's) scoped hnso JWT for AllRoles mode, the /hnso channel,
+// and read-only post-bout stats review; commands still check bout.Status != final.
 func (s *Service) HNSOToken(ctx context.Context, sess Session, boutID string) (TokenGrant, error) {
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		bout, err := ownedBout(ctx, tx, sess, boutID, false)
-		if err == nil && bout.Status == store.BoutFinal {
-			return ErrBoutFinal
-		}
+		_, err := ownedBout(ctx, tx, sess, boutID, false)
 		return err
 	})
 	if err != nil {

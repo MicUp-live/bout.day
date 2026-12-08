@@ -155,6 +155,7 @@ export function Dashboard() {
                   <strong>{b.title || `${teamName(b.home_team_id)} vs ${teamName(b.away_team_id)}`}</strong>
                   <span class="badge mono">{b.short_code}</span>
                   <span class="badge">{b.status}</span>
+                  {b.shared && <span class="badge">Shared HNSO</span>}
                 </div>
                 <div class="row">
                   <a class="chip-link" href={`/b/${b.short_code}/nso/hnso`}>Head NSO console</a>

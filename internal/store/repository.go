@@ -229,6 +229,14 @@ type CoachPlan struct {
 	UpdatedAt    time.Time
 }
 
+type BoutCoHNSO struct {
+	BoutID    string
+	UserID    string
+	Email     string
+	AddedBy   string
+	CreatedAt time.Time
+}
+
 // Repository runs fn in one transaction and re-runs it from the start when the commit loses an optimistic-concurrency race, so fn must be free of side effects outside tx.
 type Repository interface {
 	WithTx(ctx context.Context, fn func(ctx context.Context, tx Tx) error) error
@@ -307,4 +315,10 @@ type Tx interface {
 
 	UpsertCoachPlan(ctx context.Context, p CoachPlan) error
 	CoachPlan(ctx context.Context, boutID, side string) (CoachPlan, error)
+
+	UpsertBoutCoHNSO(ctx context.Context, c BoutCoHNSO) error
+	DeleteBoutCoHNSO(ctx context.Context, boutID, userID string) error
+	BoutCoHNSOs(ctx context.Context, boutID string) ([]BoutCoHNSO, error)
+	IsBoutCoHNSO(ctx context.Context, boutID, userID string) (bool, error)
+	BoutsByCoHNSO(ctx context.Context, userID string) ([]Bout, error)
 }

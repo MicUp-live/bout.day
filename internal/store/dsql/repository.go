@@ -554,3 +554,39 @@ func (t txn) CoachPlan(ctx context.Context, boutID, side string) (store.CoachPla
 		Scan(&p.BoutID, &p.Side, &p.TargetPeriod, &p.TargetJam, &p.JammerID, &p.PivotID, &p.BlockersJSON, &p.UpdatedAt)
 	return p, notFound(err)
 }
+
+func (t txn) UpsertBoutCoHNSO(ctx context.Context, c store.BoutCoHNSO) error {
+	return t.exec(ctx, `INSERT INTO bout_co_hnsos (bout_id, user_id, email, added_by, created_at)
+		VALUES ($1, $2, $3, $4, NOW())
+		ON CONFLICT (bout_id, user_id) DO UPDATE SET email = EXCLUDED.email`,
+		c.BoutID, c.UserID, c.Email, c.AddedBy)
+}
+
+func (t txn) DeleteBoutCoHNSO(ctx context.Context, boutID, userID string) error {
+	return t.exec(ctx, `DELETE FROM bout_co_hnsos WHERE bout_id = $1 AND user_id = $2`, boutID, userID)
+}
+
+func (t txn) BoutCoHNSOs(ctx context.Context, boutID string) ([]store.BoutCoHNSO, error) {
+	rows, err := t.tx.Query(ctx, `SELECT bout_id, user_id, email, added_by, created_at
+		FROM bout_co_hnsos WHERE bout_id = $1 ORDER BY created_at, user_id`, boutID)
+	return collect(rows, err, func(r pgx.Row) (store.BoutCoHNSO, error) {
+		var c store.BoutCoHNSO
+		return c, r.Scan(&c.BoutID, &c.UserID, &c.Email, &c.AddedBy, &c.CreatedAt)
+	})
+}
+
+func (t txn) IsBoutCoHNSO(ctx context.Context, boutID, userID string) (bool, error) {
+	var exists int
+	err := t.tx.QueryRow(ctx, `SELECT 1 FROM bout_co_hnsos WHERE bout_id = $1 AND user_id = $2`, boutID, userID).Scan(&exists)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (t txn) BoutsByCoHNSO(ctx context.Context, userID string) ([]store.Bout, error) {
+	rows, err := t.tx.Query(ctx, `SELECT `+boutColumns+` FROM bouts
+		WHERE bout_id IN (SELECT bout_id FROM bout_co_hnsos WHERE user_id = $1)
+		ORDER BY created_at DESC, bout_id LIMIT 200`, userID)
+	return collect(rows, err, scanBout)
+}

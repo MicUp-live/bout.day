@@ -235,8 +235,13 @@ func TestFinalizeBumpsEveryLeaseAndClosesTheBout(t *testing.T) {
 	if r := b.browser(t).post("/api/bouts/"+bout.ID+"/role-requests", service.RoleRequest{Role: "sk1", DeviceID: "x", OfficialName: "X", JoinPIN: bout.JoinPIN}); r.status != http.StatusGone {
 		t.Fatalf("role requests after finalize must be 410, got %d", r.status)
 	}
-	if r := o.post("/api/bouts/"+bout.ID+"/hnso-token", map[string]string{}); r.status != http.StatusGone {
-		t.Fatalf("hnso token after finalize must be 410, got %d", r.status)
+	var hnsoGrant service.TokenGrant
+	o.into(o.post("/api/bouts/"+bout.ID+"/hnso-token", map[string]string{}), &hnsoGrant)
+	if r := b.browser(t).do(http.MethodGet, "/api/bouts/"+bout.ID+"/nso-snapshot", map[string]string{"Authorization": "Bearer " + hnsoGrant.Token}, nil); r.status != http.StatusOK {
+		t.Fatalf("hnso must be able to revisit finalized bout snapshot for stats, got %d %s", r.status, r.raw)
+	}
+	if err := b.commandErr(hnsoGrant.Token, bout.ID, service.Command{Type: "start_jam"}); !errors.Is(err, service.ErrBoutFinal) {
+		t.Fatalf("hnso commands after finalize must still be BOUT_FINAL, got %v", err)
 	}
 	if r := o.post("/api/bouts/"+bout.ID+"/finalize", map[string]string{}); r.status != http.StatusGone {
 		t.Fatalf("second finalize must be 410, got %d", r.status)
