@@ -31,3 +31,32 @@ jobs:
       - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
       - run: mise run ci:prep
       - run: mise run ci
+
+  plan:
+    name: Plan infrastructure
+    # Pushes to main only (already-reviewed code). Pull requests never get an
+    # OIDC token: a PR branch can edit this workflow, and the plan role's
+    # ReadOnlyAccess can read Terraform state and SSM SecureString parameters.
+    # The plan role trusts only the refs/heads/main subject to match.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TF_VAR_alert_email: ${{ secrets.TF_VAR_ALERT_EMAIL }}
+      TF_VAR_origin_verify_secret: ${{ secrets.TF_VAR_ORIGIN_VERIFY_SECRET }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: us-east-2
+      - name: Fetch blank StatsBook template
+        run: |
+          mkdir -p internal/statsbook/templates
+          aws s3 cp "${{ vars.STATSBOOK_TEMPLATE_S3_URI }}" internal/statsbook/templates/statsbook-blank.xlsx
+      - name: Preview production plan (read-only, no lock)
+        run: mise run infra:plan -- -lock=false

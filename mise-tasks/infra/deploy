@@ -11,9 +11,11 @@ bucket="$(tofu output -raw site_bucket)"
 distribution="$(tofu output -raw cloudfront_distribution_id)"
 cd ..
 
-# cmd/migrate reads only AWS_* variables, so export the active profile's credentials; the region is part of the endpoint.
+# cmd/migrate reads only AWS_* variables, so export the active profile's credentials locally; CI OIDC sets them directly.
 region="${endpoint#*.dsql.}"
-eval "$(aws configure export-credentials --format env)"
+if [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
+  eval "$(aws configure export-credentials --format env)"
+fi
 DSQL_ENDPOINT="$endpoint" AWS_REGION="${region%.on.aws}" go run ./cmd/migrate
 # Sponsor uploads and separately published Help Center share the site bucket, so the SPA sync must never delete them.
 aws s3 sync web/dist "s3://$bucket" --delete --exclude "sponsors/*" --exclude "docs/help/*"
