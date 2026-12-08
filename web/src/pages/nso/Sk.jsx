@@ -1,6 +1,72 @@
 import { useSignal } from '@preact/signals';
 import { pinnedTeam } from './roles.js';
 
+function formatTripCell(t, tripNum, tripsLen, starPassTrip, immediate) {
+  const before = t.before_star_pass ?? 0;
+  const after = t.after_star_pass ?? 0;
+  const pts = before + after;
+  const isSP = starPassTrip === tripNum;
+  if (tripNum === 1 && !immediate && pts === 0) {
+    if (isSP) return '★';
+    return tripsLen > 1 ? '✓' : '·';
+  }
+  if (isSP && before > 0 && after > 0) return `${before}/${after}★`;
+  return isSP ? `${pts}★` : String(pts);
+}
+
+function TripTable({ s, teams }) {
+  const homeJam = s.teams?.home?.jam;
+  const awayJam = s.teams?.away?.jam;
+  if (!s.jam || (!homeJam && !awayJam)) return null;
+  const homeTrips = homeJam?.trips ?? [];
+  const awayTrips = awayJam?.trips ?? [];
+  const maxTrips = Math.max(homeTrips.length, awayTrips.length, 1);
+  const immediate = Boolean(s.in_overtime || s.in_sudden_scoring);
+  const rows = [
+    { side: 'home', info: teams?.home, jam: homeJam, trips: homeTrips },
+    { side: 'away', info: teams?.away, jam: awayJam, trips: awayTrips },
+  ];
+
+  return (
+    <div tabindex="0" role="region" aria-label="Jam scoring trips" class="trip-table-wrap">
+      <table class="trip-table">
+        <thead>
+          <tr>
+            <th scope="col" class="trip-team-col">Team</th>
+            {Array.from({ length: maxTrips }, (_, i) => (
+              <th key={i} scope="col">{i === 0 && !immediate ? 'Init' : `T${i + 1}`}</th>
+            ))}
+            <th scope="col" class="trip-total-col">Jam</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ side, info, jam, trips }) => (
+            <tr key={side} style={{ '--team': info?.color_hex }}>
+              <th scope="row" class="trip-team-col">{info?.name ?? side}</th>
+              {Array.from({ length: maxTrips }, (_, i) => {
+                const tripNum = i + 1;
+                const active = i === trips.length - 1;
+                const hasTrip = i < trips.length;
+                const isSP = (jam?.star_pass_trip ?? 0) === tripNum;
+                return (
+                  <td
+                    key={i}
+                    class={active ? 'trip-cell is-active' : hasTrip ? 'trip-cell' : 'trip-cell is-empty'}
+                    data-star-pass={isSP ? 'true' : undefined}
+                  >
+                    {hasTrip ? formatTripCell(trips[i], tripNum, trips.length, jam?.star_pass_trip ?? 0, immediate) : '—'}
+                  </td>
+                );
+              })}
+              <td class="trip-total-col">{jam?.points ?? 0}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function TeamScorer({ ctx, s, team, info, compact }) {
   const jam = s.teams?.[team]?.jam;
   if (!jam || s.jam === 0) {
@@ -73,17 +139,18 @@ export function Sk({ ctx, role }) {
   const activeTeam = useSignal('home');
   const s = ctx.store.state.value;
   if (!s) return null;
+  const teams = ctx.nso.value?.teams;
   const team = pinnedTeam[role];
   if (team) {
     const jam = s.teams?.[team]?.jam;
     if (!jam || s.jam === 0) return <p class="muted">Waiting for the first jam.</p>;
     return (
       <section class="stack" aria-label="scoring">
-        <TeamScorer ctx={ctx} s={s} team={team} info={ctx.nso.value?.teams?.[team]} compact={false} />
+        <TripTable s={s} teams={teams} />
+        <TeamScorer ctx={ctx} s={s} team={team} info={teams?.[team]} compact={false} />
       </section>
     );
   }
-  const teams = ctx.nso.value?.teams;
   const sideOrder = ['home', 'away'];
   const onTabKeyDown = (e) => {
     const idx = sideOrder.indexOf(activeTeam.value);
@@ -98,7 +165,9 @@ export function Sk({ ctx, role }) {
     e.currentTarget.querySelectorAll('[role="tab"]')[nextIdx]?.focus();
   };
   return (
-    <section class="dual-scorer" aria-label="scoring" data-active-team={activeTeam.value}>
+    <div class="stack">
+      <TripTable s={s} teams={teams} />
+      <section class="dual-scorer" aria-label="scoring" data-active-team={activeTeam.value}>
       <div class="sk-team-tabs" role="tablist" aria-label="scorekeeper team" onKeyDown={onTabKeyDown}>
         {sideOrder.map((t) => (
           <button
@@ -121,6 +190,7 @@ export function Sk({ ctx, role }) {
       </div>
       <TeamScorer ctx={ctx} s={s} team="home" info={teams?.home} compact />
       <TeamScorer ctx={ctx} s={s} team="away" info={teams?.away} compact />
-    </section>
+      </section>
+    </div>
   );
 }
