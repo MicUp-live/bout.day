@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "v*"
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag to build and publish (e.g. v0.2.0)"
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       version:
@@ -17,9 +23,29 @@ permissions:
 jobs:
   build-web:
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: jamline
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: jamline
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U jamline -d jamline"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      JAMLINE_DATABASE_URL: postgres://jamline@127.0.0.1:5432/jamline?sslmode=disable
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag || '' }}
       - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+      - run: mise run ci:prep
+      - name: Generate Help Center docs
+        run: mise run docs:walkthroughs
       - run: mise run build:web
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -30,7 +56,9 @@ jobs:
   verify:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag || '' }}
       - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
       - run: JAMLINE_SKIP_DB_TESTS=1 mise run check
 
@@ -63,6 +91,8 @@ jobs:
             archive: zip
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag || '' }}
       - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -73,9 +103,12 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           VERSION="${GITHUB_REF_NAME}"
-          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_call" ]]; then
+            VERSION="$INPUT_TAG"
+          elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
             VERSION="$INPUT_VERSION"
           fi
           mkdir -p dist/stage
@@ -146,6 +179,7 @@ jobs:
           done
           curl -fsS http://127.0.0.1:18080/api/time | grep -q "server_now_ms"
           curl -fsS http://127.0.0.1:18080/ | grep -qi "<!doctype html>"
+          curl -fsS http://127.0.0.1:18080/docs/help/ | grep -qi "bout.day Help"
           cat smoke.log
       - name: Smoke-test offline startup (Windows)
         if: runner.os == 'Windows'
@@ -169,12 +203,14 @@ jobs:
             if ($timeRes.Content -notmatch "server_now_ms") { throw "unexpected /api/time response" }
             $uiRes = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:18080/
             if ($uiRes.StatusCode -ne 200 -or $uiRes.Content -notmatch "<!doctype html>") { throw "unexpected / response" }
+            $helpRes = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:18080/docs/help/
+            if ($helpRes.StatusCode -ne 200 -or $helpRes.Content -notmatch "bout\.day Help") { throw "unexpected /docs/help/ response" }
           } finally {
             if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
           }
 
   publish-release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_call' && startsWith(inputs.tag, 'v'))
     needs: smoke-test
     permissions:
       contents: write
@@ -182,6 +218,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ inputs.tag || '' }}
           fetch-depth: 0
       - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -190,11 +227,14 @@ jobs:
           path: release-assets
           merge-multiple: true
       - name: Generate checksums and release notes
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           (cd release-assets && sha256sum jamline_* > checksums.txt)
-          mise exec -- convco changelog --max-versions 1 > RELEASE_NOTES.md || echo "Offline binary release ${GITHUB_REF_NAME}" > RELEASE_NOTES.md
+          mise exec -- convco changelog --max-versions 1 > RELEASE_NOTES.md || echo "Offline binary release ${RELEASE_TAG}" > RELEASE_NOTES.md
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
           body_path: RELEASE_NOTES.md
           files: |
             release-assets/jamline_*

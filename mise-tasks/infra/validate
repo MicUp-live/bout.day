@@ -3,6 +3,15 @@
 set -euo pipefail
 
 tofu fmt -check -recursive infra
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
 for module in infra infra/domain; do
-  (cd "$module" && tofu init -backend=false -input=false >/dev/null && tofu validate)
+  data_dir="$tmp/$module"
+  mkdir -p "$data_dir"
+  init_args=(-backend=false -input=false)
+  if [ -d "$module/.terraform/providers" ]; then
+    init_args+=(-plugin-dir="$PWD/$module/.terraform/providers")
+  fi
+  (cd "$module" && TF_DATA_DIR="$data_dir" tofu init "${init_args[@]}" >/dev/null && TF_DATA_DIR="$data_dir" tofu validate)
 done

@@ -13,6 +13,10 @@ if [ "$goos" = "windows" ]; then
 fi
 out="${JAMLINE_LOCAL_OUT:-bin/jamline${ext}}"
 
+if [ ! -f web/dist/docs/help/index.html ]; then
+  echo "warning: web/dist/docs/help/index.html not found; run 'mise run docs:walkthroughs' first to embed Help Center docs" >&2
+fi
+
 GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 go build \
   -tags embedweb \
   -trimpath \
