@@ -143,9 +143,9 @@ export function Login() {
       <form key={mode.value} ref={formRef} class="card stack" onSubmit={submit}>
         {isRegister && (
           <div class="notice stack" role="note" style={{ gap: '0.25rem' }}>
-            <strong>We don’t want your PII.</strong>
+            <strong>We don’t want your Personal Information.</strong>
             <span>
-              Pick any handle or derby name—no email address needed. We never collect, verify, or send email, so save your recovery codes in Account &amp; Security after signing up.
+              Pick any handle (for example, <code>DerbyName@League</code>)—no email address needed. We never collect, verify, or send email, so save your recovery codes in Account &amp; Security after signing up.
             </span>
           </div>
         )}
@@ -168,7 +168,7 @@ export function Login() {
             spellcheck="false"
             autoCapitalize="none"
             enterKeyHint="next"
-            placeholder={isRegister ? 'e.g. rose-city-hnso' : undefined}
+            placeholder={isRegister ? 'e.g. DerbyName@League' : undefined}
             autocomplete={isLogin ? 'username webauthn' : 'username'}
             autofocus={isLogin}
             aria-describedby="auth-username-hint"

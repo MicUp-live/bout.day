@@ -286,6 +286,8 @@ type Tx interface {
 	InsertTeam(ctx context.Context, t Team) error
 	Team(ctx context.Context, teamID string) (Team, error)
 	TeamsByOwner(ctx context.Context, ownerID string) ([]Team, error)
+	TeamInUseByBout(ctx context.Context, ownerID, teamID string) (bool, error)
+	DeleteTeam(ctx context.Context, ownerID, teamID string) error
 	ReplaceSkaters(ctx context.Context, teamID string, skaters []Skater) error
 	Skaters(ctx context.Context, teamID string) ([]Skater, error)
 

@@ -287,7 +287,7 @@ export function Profile() {
       <section class="card stack">
         <h2>Username</h2>
         <p class="muted">
-          We don’t want your PII—bout.day never sends or requires email. Use any handle or derby name (if you signed up earlier with an email address, you can switch to a non-PII username here).
+          We don’t want your Personal Information—bout.day never sends or requires email. Use any handle like <code>DerbyName@League</code> (if you signed up earlier with an email address, you can switch away from it here).
         </p>
         <form class="row" onSubmit={updateUsername}>
           <label class="visually-hidden" for="account-username">Username</label>

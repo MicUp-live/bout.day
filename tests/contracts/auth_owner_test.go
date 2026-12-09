@@ -908,3 +908,48 @@ func TestUsernameAuthAndMigrationFromEmail(t *testing.T) {
 		t.Fatalf("login with new username failed: %d %s", r.status, r.raw)
 	}
 }
+
+// Story: an owner can delete unused teams (purging both teams and skaters), cannot delete a team while an existing bout
+// references it (409 CONFLICT), cannot delete another user's team (404), and deleting a sponsor removes its backing object.
+func TestDeleteTeamAndSponsorAssetCleanup(t *testing.T) {
+	objs := &fakeObjects{}
+	b := newBackendWith(t, func(c *service.Config, _ *service.HandlerConfig) { c.Objects = objs })
+	alice := b.newOwner(t)
+	bob := b.newOwner(t)
+
+	bout := alice.newBout(t)
+
+	// Another user cannot delete Alice's team.
+	if r := bob.do(http.MethodDelete, "/api/teams/"+alice.home.ID, nil, nil); r.status != http.StatusNotFound {
+		t.Fatalf("bob must not delete alice's team, got %d %s", r.status, r.raw)
+	}
+	// Team referenced by an existing bout is protected with 409 CONFLICT.
+	if r := alice.do(http.MethodDelete, "/api/teams/"+alice.home.ID, nil, nil); r.status != http.StatusConflict {
+		t.Fatalf("in-use team delete must 409, got %d %s", r.status, r.raw)
+	}
+	// Once the bout is deleted, the team and its skaters can be deleted cleanly.
+	if r := alice.do(http.MethodDelete, "/api/bouts/"+bout.ID, nil, nil); r.status != http.StatusOK {
+		t.Fatalf("delete bout: %d %s", r.status, r.raw)
+	}
+	if r := alice.do(http.MethodDelete, "/api/teams/"+alice.home.ID, nil, nil); r.status != http.StatusOK {
+		t.Fatalf("delete unused team failed: %d %s", r.status, r.raw)
+	}
+	if n := b.count(t, `SELECT COUNT(*) FROM teams WHERE team_id = $1`, alice.home.ID); n != 0 {
+		t.Fatalf("deleted team row still present: %d", n)
+	}
+	if n := b.count(t, `SELECT COUNT(*) FROM skaters WHERE team_id = $1`, alice.home.ID); n != 0 {
+		t.Fatalf("deleted team's skaters still present: %d", n)
+	}
+
+	// Deleting a sponsor also deletes its backing S3 asset.
+	var up service.PresignedPost
+	alice.into(alice.post("/api/sponsors/upload-url", map[string]any{"content_type": "image/png", "content_length": 1024}), &up)
+	var sp service.SponsorView
+	alice.into(alice.post("/api/sponsors", map[string]any{"name": "Rink Coffee", "tier": "banner", "asset_key": up.AssetKey}), &sp)
+	if r := alice.do(http.MethodDelete, "/api/sponsors/"+sp.SponsorID, nil, nil); r.status != http.StatusOK {
+		t.Fatalf("delete sponsor: %d %s", r.status, r.raw)
+	}
+	if !slices.Contains(objs.deleted, up.AssetKey) {
+		t.Fatalf("expected sponsor asset %q to be deleted, deleted=%v", up.AssetKey, objs.deleted)
+	}
+}

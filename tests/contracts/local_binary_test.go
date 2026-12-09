@@ -450,11 +450,17 @@ func assertLocalSSEStream(t *testing.T, ctx context.Context, srv *localserver.Se
 		t.Fatalf("unexpected SSE delta type: %+v", delta)
 	}
 
+	if err := srv.Service.DeleteTeam(ctx, sess, bout.HomeTeamID); !errors.Is(err, service.ErrTeamInUse) {
+		t.Fatalf("local in-use DeleteTeam must return ErrTeamInUse, got %v", err)
+	}
 	if err := srv.Service.DeleteBout(ctx, sess, bout.ID); err != nil {
 		t.Fatalf("local DeleteBout: %v", err)
 	}
 	if _, err := srv.Service.Bout(ctx, sess, bout.ID); !errors.Is(err, service.ErrNotFound) {
 		t.Fatalf("deleted local bout must return ErrNotFound, got %v", err)
+	}
+	if err := srv.Service.DeleteTeam(ctx, sess, bout.HomeTeamID); err != nil {
+		t.Fatalf("local DeleteTeam after bout delete: %v", err)
 	}
 	me, err := srv.Service.Me(ctx, sess)
 	if err != nil {

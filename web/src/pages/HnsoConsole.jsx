@@ -961,7 +961,7 @@ function CrewHub({ ctx, boutId, code, search }) {
               minLength={3}
               maxLength={254}
               aria-label="Co-HNSO username"
-              placeholder="co-hnso-handle"
+              placeholder="DerbyName@League"
               value={shareUsername.value}
               onInput={(e) => { shareUsername.value = e.currentTarget.value; }}
             />

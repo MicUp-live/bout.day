@@ -17,7 +17,10 @@ import (
 	"jamline/internal/store"
 )
 
-var ErrTooManyOpenBouts = errors.New("this account already has the maximum number of open bouts; finalize one first")
+var (
+	ErrTooManyOpenBouts = errors.New("this account already has the maximum number of open bouts; finalize one first")
+	ErrTeamInUse        = errors.New("team is used by an existing bout; delete that bout first")
+)
 
 // maxOpenBoutsPerOwner caps scheduled+live bouts per account so one account cannot run up shared hosting spend.
 const (
@@ -163,6 +166,22 @@ func (s *Service) Teams(ctx context.Context, sess Session) ([]TeamView, error) {
 		return nil
 	})
 	return out, err
+}
+
+func (s *Service) DeleteTeam(ctx context.Context, sess Session, teamID string) error {
+	return s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		if _, err := ownedTeam(ctx, tx, sess, teamID); err != nil {
+			return err
+		}
+		inUse, err := tx.TeamInUseByBout(ctx, sess.UserID, teamID)
+		if err != nil {
+			return err
+		}
+		if inUse {
+			return ErrTeamInUse
+		}
+		return tx.DeleteTeam(ctx, sess.UserID, teamID)
+	})
 }
 
 type BoutInput struct {
@@ -691,14 +710,28 @@ func (s *Service) UpsertSponsor(ctx context.Context, sess Session, in SponsorInp
 }
 
 func (s *Service) DeleteSponsor(ctx context.Context, sess Session, sponsorID string) error {
-	return s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		if _, err := tx.Sponsor(ctx, sess.UserID, sponsorID); errors.Is(err, store.ErrNotFound) {
+	var assetKey string
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		assetKey = ""
+		sp, err := tx.Sponsor(ctx, sess.UserID, sponsorID)
+		if errors.Is(err, store.ErrNotFound) {
 			return ErrNotFound
-		} else if err != nil {
+		}
+		if err != nil {
 			return err
 		}
+		assetKey = sp.AssetKey
 		return tx.DeleteSponsor(ctx, sess.UserID, sponsorID)
 	})
+	if err != nil {
+		return err
+	}
+	if assetKey != "" && s.objects != nil {
+		if err := s.objects.DeleteSponsorAsset(ctx, assetKey); err != nil {
+			slog.WarnContext(ctx, "delete sponsor asset failed after sponsor delete", "sponsor_id", sponsorID, "key", assetKey, "error", err)
+		}
+	}
+	return nil
 }
 
 func (s *Service) Sponsors(ctx context.Context, sess Session) ([]SponsorView, error) {

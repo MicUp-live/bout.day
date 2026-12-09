@@ -195,6 +195,19 @@ func (t txn) TeamsByOwner(ctx context.Context, ownerID string) ([]store.Team, er
 	return collect(rows, err, scanTeam)
 }
 
+func (t txn) TeamInUseByBout(ctx context.Context, ownerID, teamID string) (bool, error) {
+	var inUse int
+	err := t.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM bouts WHERE owner_id = ? AND (home_team_id = ? OR away_team_id = ?))`, ownerID, teamID, teamID).Scan(&inUse)
+	return inUse != 0, err
+}
+
+func (t txn) DeleteTeam(ctx context.Context, ownerID, teamID string) error {
+	if err := t.exec(ctx, `DELETE FROM skaters WHERE team_id = ?`, teamID); err != nil {
+		return err
+	}
+	return t.exec(ctx, `DELETE FROM teams WHERE owner_id = ? AND team_id = ?`, ownerID, teamID)
+}
+
 func (t txn) ReplaceSkaters(ctx context.Context, teamID string, skaters []store.Skater) error {
 	if err := t.exec(ctx, `DELETE FROM skaters WHERE team_id = ?`, teamID); err != nil {
 		return err

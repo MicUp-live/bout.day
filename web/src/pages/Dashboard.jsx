@@ -35,6 +35,8 @@ export function Dashboard() {
   const editingTeam = useSignal(null);
   const editRosterText = useSignal('');
   const editTeamDialog = useRef(null);
+  const deletingTeam = useSignal(null);
+  const deleteTeamDialog = useRef(null);
   const deletingBout = useSignal(null);
   const deleteBoutDialog = useRef(null);
   const deletingSponsor = useSignal(null);
@@ -111,6 +113,16 @@ export function Dashboard() {
     await reloadSponsors();
   });
 
+  const deleteTeam = async (id) => {
+    error.value = '';
+    try {
+      await api(`/api/teams/${id}`, { method: 'DELETE' });
+      await reloadTeams();
+    } catch (err) {
+      error.value = `${err.code ?? 'ERROR'}: ${err.message}`;
+    }
+  };
+
   const deleteBout = async (id) => {
     error.value = '';
     try {
@@ -143,6 +155,7 @@ export function Dashboard() {
 
   if (!me.value) return <main class="page"><p class="muted">Loading…</p>{error.value && <p class="error">{error.value}</p>}</main>;
   const teamName = (id) => teams.value.find((t) => t.team_id === id)?.name ?? id;
+  const teamInUse = (id) => bouts.value.some((b) => !b.shared && (b.home_team_id === id || b.away_team_id === id));
 
   return (
     <main class="page dashboard">
@@ -241,12 +254,29 @@ export function Dashboard() {
           </div>
           {teams.value.length > 0 && (
             <ul class="stack list-reset">
-              {teams.value.map((t) => (
-                <li key={t.team_id} class="row dash-row">
-                  <span><span class="swatch" style={{ background: t.color_hex }} /> <strong>{t.name}</strong> · {t.skaters?.length ?? 0} skaters</span>
-                  <button class="btn-compact" type="button" onClick={() => openEditTeam(t)}>Edit roster</button>
-                </li>
-              ))}
+              {teams.value.map((t) => {
+                const inUse = teamInUse(t.team_id);
+                return (
+                  <li key={t.team_id} class="row dash-row">
+                    <span><span class="swatch" style={{ background: t.color_hex }} /> <strong>{t.name}</strong> · {t.skaters?.length ?? 0} skaters</span>
+                    <div class="row">
+                      <button class="btn-compact" type="button" onClick={() => openEditTeam(t)}>Edit roster</button>
+                      <button
+                        class="btn-compact danger"
+                        type="button"
+                        disabled={inUse}
+                        title={inUse ? 'Delete bouts using this team first' : undefined}
+                        onClick={() => {
+                          deletingTeam.value = t;
+                          deleteTeamDialog.current?.showModal();
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
           <form class="stack dash-form" onSubmit={createTeam}>
@@ -314,6 +344,27 @@ export function Dashboard() {
             <div class="row">
               <button type="button" onClick={() => editTeamDialog.current?.close()}>Cancel</button>
               <button class="primary" type="submit">Save roster</button>
+            </div>
+          </form>
+        )}
+      </dialog>
+      <dialog
+        ref={deleteTeamDialog}
+        aria-labelledby="delete-team-title"
+        onClose={(e) => {
+          e.currentTarget.returnValue = '';
+          deletingTeam.value = null;
+        }}
+      >
+        {deletingTeam.value && (
+          <form method="dialog" class="stack">
+            <h2 id="delete-team-title">Delete team {deletingTeam.value.name}?</h2>
+            <p class="muted">This removes the team and its saved roster. This cannot be undone.</p>
+            <div class="row">
+              <button type="submit" value="cancel" autoFocus>Cancel</button>
+              <button class="danger" type="submit" value="confirm" onClick={() => void deleteTeam(deletingTeam.value.team_id)}>
+                Delete team
+              </button>
             </div>
           </form>
         )}
