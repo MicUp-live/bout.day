@@ -78,7 +78,7 @@ export function StatsbookTemplateSettings() {
       {notice.value && <output class="notice">{notice.value}</output>}
       {settings.value && (
         <form class="stack" onSubmit={upload}>
-          <label for="statsbook-workbook">Blank workbook (.xlsx, up to 1 MiB)</label>
+          <label htmlFor="statsbook-workbook">Blank workbook (.xlsx, up to 1 MiB)</label>
           <input id="statsbook-workbook" name="workbook" type="file" accept=".xlsx" required disabled={busy.value} />
           <div class="row">
             <button class="primary" type="submit" disabled={busy.value}>

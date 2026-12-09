@@ -107,4 +107,4 @@ async function registerServiceWorker() {
     // Service worker registration failure is non-fatal.
   }
 }
-void registerServiceWorker();
+await registerServiceWorker();

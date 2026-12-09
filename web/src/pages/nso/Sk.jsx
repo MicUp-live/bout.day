@@ -24,7 +24,8 @@ function TripTable({ s, teams, team }) {
     return { side, info: teams?.[side], jam, trips: jam?.trips ?? [] };
   });
   const maxTrips = Math.max(...rows.map((r) => r.trips.length), 1);
-  const scrollKey = `${s.period}:${s.jam}:${rows.map((r) => `${r.trips.length}:${r.jam?.points ?? 0}`).join('|')}`;
+  const rowKeys = rows.map((r) => `${r.trips.length}:${r.jam?.points ?? 0}`).join('|');
+  const scrollKey = `${s.period}:${s.jam}:${rowKeys}`;
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -35,7 +36,7 @@ function TripTable({ s, teams, team }) {
   const immediate = Boolean(s.in_overtime || s.in_sudden_scoring);
 
   return (
-    <div ref={wrapRef} tabindex="0" role="region" aria-label="Jam scoring trips" class="trip-table-wrap">
+    <section ref={wrapRef} aria-label="Jam scoring trips" class="trip-table-wrap">
       <table class="trip-table">
         <thead>
           <tr>
@@ -54,10 +55,13 @@ function TripTable({ s, teams, team }) {
                 const active = i === trips.length - 1;
                 const hasTrip = i < trips.length;
                 const isSP = (jam?.star_pass_trip ?? 0) === tripNum;
+                let cellClass = 'trip-cell is-empty';
+                if (active) cellClass = 'trip-cell is-active';
+                else if (hasTrip) cellClass = 'trip-cell';
                 return (
                   <td
                     key={i}
-                    class={active ? 'trip-cell is-active' : hasTrip ? 'trip-cell' : 'trip-cell is-empty'}
+                    class={cellClass}
                     data-star-pass={isSP ? 'true' : undefined}
                   >
                     {hasTrip ? formatTripCell(trips[i], tripNum, trips.length, jam?.star_pass_trip ?? 0, immediate) : '—'}
@@ -68,7 +72,7 @@ function TripTable({ s, teams, team }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </section>
   );
 }
 
@@ -183,7 +187,7 @@ export function Sk({ ctx, role }) {
     <div class="stack">
       <TripTable s={s} teams={teams} />
       <section class="dual-scorer" aria-label="scoring" data-active-team={activeTeam.value}>
-      <div ref={tabs.ref} class="sk-team-tabs" role="tablist" aria-label="scorekeeper team" onKeyDown={onTabKeyDown}>
+      <div ref={tabs.ref} class="sk-team-tabs" role="tablist" tabIndex={-1} aria-label="scorekeeper team" onKeyDown={onTabKeyDown}>
         {sideOrder.map((t) => (
           <button
             key={t}
