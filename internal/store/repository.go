@@ -347,9 +347,9 @@ type Tx interface {
 	UpsertStatsbookExport(ctx context.Context, e StatsbookExport) error
 	FinishStatsbookExport(ctx context.Context, e StatsbookExport, requestID string) error
 	StatsbookExport(ctx context.Context, boutID string) (StatsbookExport, error)
-	SaveStatsbookTemplate(ctx context.Context, userID string, workbook []byte) error
+	SaveStatsbookTemplate(ctx context.Context, userID, s3Key string) error
 	HasStatsbookTemplate(ctx context.Context, userID string) (bool, error)
-	StatsbookTemplate(ctx context.Context, userID string) ([]byte, error)
+	StatsbookTemplateKey(ctx context.Context, userID string) (string, error)
 	DeleteStatsbookTemplate(ctx context.Context, userID string) error
 
 	UpsertCoachPlan(ctx context.Context, p CoachPlan) error

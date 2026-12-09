@@ -51,6 +51,8 @@ type PresignedPost struct {
 type ObjectStore interface {
 	PresignSponsorUpload(ctx context.Context, key, contentType string, maxBytes int64) (PresignedPost, error)
 	PresignStatsbookDownload(ctx context.Context, key string) (string, error)
+	PutStatsbookTemplate(ctx context.Context, key string, body []byte) error
+	DeleteStatsbookTemplate(ctx context.Context, key string) error
 }
 
 type StatsbookQueue interface {

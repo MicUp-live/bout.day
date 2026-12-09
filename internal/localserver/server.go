@@ -294,6 +294,52 @@ func (o *LocalObjects) PutObject(_ context.Context, _, key, _ string, body []byt
 	return o.put(key, body)
 }
 
+func (o *LocalObjects) GetObject(_ context.Context, _, key string, maxBytes int64) ([]byte, error) {
+	if !validObjectKey(key) {
+		return nil, fmt.Errorf("refusing object key %q", key)
+	}
+	root, err := os.OpenRoot(o.dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := root.Open(filepath.FromSlash(key))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	body, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > maxBytes {
+		return nil, fmt.Errorf("object %q exceeds %d bytes", key, maxBytes)
+	}
+	return body, nil
+}
+
+func (o *LocalObjects) PutStatsbookTemplate(_ context.Context, key string, body []byte) error {
+	return o.put(key, body)
+}
+
+func (o *LocalObjects) DeleteStatsbookTemplate(_ context.Context, key string) error {
+	if !validObjectKey(key) {
+		return fmt.Errorf("refusing object key %q", key)
+	}
+	root, err := os.OpenRoot(o.dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	defer root.Close()
+	if err := root.Remove(filepath.FromSlash(key)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 func validObjectKey(key string) bool {
 	if key == "" || strings.Contains(key, "\\") {
 		return false
@@ -305,6 +351,10 @@ func validObjectKey(key string) bool {
 	if strings.HasPrefix(key, "sponsors/") {
 		parts := strings.Split(key, "/")
 		return len(parts) == 3 && parts[1] != "" && sponsorAssetRe.MatchString(parts[2])
+	}
+	if strings.HasPrefix(key, "templates/") {
+		parts := strings.Split(key, "/")
+		return len(parts) == 3 && parts[1] != "" && parts[2] == "statsbook.xlsx"
 	}
 	return strings.HasPrefix(key, "statsbooks/") && strings.HasSuffix(key, ".xlsx")
 }
@@ -358,7 +408,7 @@ func (o *LocalObjects) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("refusing object key %q", key), http.StatusBadRequest)
 		return
 	}
-	if ownerID != "" && !strings.HasPrefix(key, "sponsors/"+ownerID+"/") {
+	if !strings.HasPrefix(key, "sponsors/") || (ownerID != "" && !strings.HasPrefix(key, "sponsors/"+ownerID+"/")) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}

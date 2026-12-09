@@ -236,7 +236,7 @@ CREATE TABLE IF NOT EXISTS statsbook_exports (
 
 CREATE TABLE IF NOT EXISTS user_statsbook_templates (
   user_id TEXT PRIMARY KEY,
-  workbook BLOB NOT NULL
+  s3_key TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS bout_coach_plans (

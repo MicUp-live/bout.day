@@ -79,7 +79,7 @@ func Open(ctx context.Context, path string) (*Repository, error) {
 	return &Repository{db: db}, nil
 }
 
-const currentSchemaVersion = 3
+const currentSchemaVersion = 4
 
 // applySchema tracks schema evolution via PRAGMA user_version while safely upgrading existing unversioned jamline.db files.
 func applySchema(ctx context.Context, db *sql.DB) error {
@@ -91,6 +91,11 @@ func applySchema(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("sqlite schema version %d is newer than supported version %d", version, currentSchemaVersion)
 	}
 	if version < currentSchemaVersion {
+		if version == 3 {
+			if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS user_statsbook_templates;"); err != nil {
+				return fmt.Errorf("migrate user_statsbook_templates: %w", err)
+			}
+		}
 		if _, err := db.ExecContext(ctx, schemaSQL); err != nil {
 			return fmt.Errorf("apply sqlite schema: %w", err)
 		}
@@ -594,9 +599,9 @@ func (t txn) FinishStatsbookExport(ctx context.Context, e store.StatsbookExport,
 		WHERE bout_id = ? AND status = 'queued' AND COALESCE(s3_key, '') = ?`, e.Status, e.S3Key, nowStr(), e.BoutID, requestID)
 }
 
-func (t txn) SaveStatsbookTemplate(ctx context.Context, userID string, workbook []byte) error {
-	return t.exec(ctx, `INSERT INTO user_statsbook_templates (user_id, workbook) VALUES (?, ?)
-		ON CONFLICT (user_id) DO UPDATE SET workbook = EXCLUDED.workbook`, userID, workbook)
+func (t txn) SaveStatsbookTemplate(ctx context.Context, userID, s3Key string) error {
+	return t.exec(ctx, `INSERT INTO user_statsbook_templates (user_id, s3_key) VALUES (?, ?)
+		ON CONFLICT (user_id) DO UPDATE SET s3_key = EXCLUDED.s3_key`, userID, s3Key)
 }
 
 func (t txn) HasStatsbookTemplate(ctx context.Context, userID string) (bool, error) {
@@ -605,10 +610,10 @@ func (t txn) HasStatsbookTemplate(ctx context.Context, userID string) (bool, err
 	return exists, err
 }
 
-func (t txn) StatsbookTemplate(ctx context.Context, userID string) ([]byte, error) {
-	var workbook []byte
-	err := t.tx.QueryRowContext(ctx, `SELECT workbook FROM user_statsbook_templates WHERE user_id = ?`, userID).Scan(&workbook)
-	return workbook, notFound(err)
+func (t txn) StatsbookTemplateKey(ctx context.Context, userID string) (string, error) {
+	var s3Key string
+	err := t.tx.QueryRowContext(ctx, `SELECT s3_key FROM user_statsbook_templates WHERE user_id = ?`, userID).Scan(&s3Key)
+	return s3Key, notFound(err)
 }
 
 func (t txn) DeleteStatsbookTemplate(ctx context.Context, userID string) error {

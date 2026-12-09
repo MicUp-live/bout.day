@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -62,6 +63,68 @@ func (c *Client) PutObject(ctx context.Context, bucket, key, contentType string,
 	if resp.StatusCode != http.StatusOK {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 		return fmt.Errorf("s3 put %s: status %d: %s", key, resp.StatusCode, raw)
+	}
+	return nil
+}
+
+func (c *Client) GetObject(ctx context.Context, bucket, key string, maxBytes int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.objectURL(bucket, key), nil)
+	if err != nil {
+		return nil, err
+	}
+	hash := payloadHash(nil)
+	req.Header.Set("X-Amz-Content-Sha256", hash)
+	creds, err := c.Creds.Retrieve(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.v4().SignHTTP(ctx, creds, req, hash, "s3", c.Region, c.now()); err != nil {
+		return nil, err
+	}
+	resp, err := c.http().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, os.ErrNotExist
+	}
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return nil, fmt.Errorf("s3 get %s: status %d: %s", key, resp.StatusCode, raw)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > maxBytes {
+		return nil, fmt.Errorf("s3 get %s: object exceeds %d bytes", key, maxBytes)
+	}
+	return body, nil
+}
+
+func (c *Client) DeleteObject(ctx context.Context, bucket, key string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.objectURL(bucket, key), nil)
+	if err != nil {
+		return err
+	}
+	hash := payloadHash(nil)
+	req.Header.Set("X-Amz-Content-Sha256", hash)
+	creds, err := c.Creds.Retrieve(ctx)
+	if err != nil {
+		return err
+	}
+	if err := c.v4().SignHTTP(ctx, creds, req, hash, "s3", c.Region, c.now()); err != nil {
+		return err
+	}
+	resp, err := c.http().Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNotFound {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return fmt.Errorf("s3 delete %s: status %d: %s", key, resp.StatusCode, raw)
 	}
 	return nil
 }

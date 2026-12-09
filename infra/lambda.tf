@@ -79,6 +79,10 @@ data "aws_iam_policy_document" "api" {
     actions   = ["s3:GetObject"]
     resources = ["${aws_s3_bucket.statsbooks.arn}/statsbooks/*"]
   }
+  statement {
+    actions   = ["s3:PutObject", "s3:DeleteObject"]
+    resources = ["${aws_s3_bucket.statsbooks.arn}/templates/*"]
+  }
 }
 
 data "aws_iam_policy_document" "worker" {
@@ -101,6 +105,10 @@ data "aws_iam_policy_document" "worker" {
   statement {
     actions   = ["s3:PutObject"]
     resources = ["${aws_s3_bucket.statsbooks.arn}/statsbooks/*"]
+  }
+  statement {
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.statsbooks.arn}/templates/*"]
   }
 }
 

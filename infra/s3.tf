@@ -149,10 +149,18 @@ resource "aws_s3_bucket_lifecycle_configuration" "statsbooks" {
   rule {
     id     = "expire-exports"
     status = "Enabled"
-    filter {}
+    filter {
+      prefix = "statsbooks/"
+    }
     expiration {
       days = 7
     }
+  }
+
+  rule {
+    id     = "abort-incomplete-uploads"
+    status = "Enabled"
+    filter {}
     abort_incomplete_multipart_upload {
       days_after_initiation = 1
     }

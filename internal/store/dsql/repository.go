@@ -532,9 +532,9 @@ func (t txn) FinishStatsbookExport(ctx context.Context, e store.StatsbookExport,
 		WHERE bout_id = $1 AND status = 'queued' AND COALESCE(s3_key, '') = $4`, e.BoutID, e.Status, e.S3Key, requestID)
 }
 
-func (t txn) SaveStatsbookTemplate(ctx context.Context, userID string, workbook []byte) error {
-	return t.exec(ctx, `INSERT INTO user_statsbook_templates (user_id, workbook) VALUES ($1, $2)
-		ON CONFLICT (user_id) DO UPDATE SET workbook = EXCLUDED.workbook`, userID, workbook)
+func (t txn) SaveStatsbookTemplate(ctx context.Context, userID, s3Key string) error {
+	return t.exec(ctx, `INSERT INTO user_statsbook_templates (user_id, s3_key) VALUES ($1, $2)
+		ON CONFLICT (user_id) DO UPDATE SET s3_key = EXCLUDED.s3_key`, userID, s3Key)
 }
 
 func (t txn) HasStatsbookTemplate(ctx context.Context, userID string) (bool, error) {
@@ -543,10 +543,10 @@ func (t txn) HasStatsbookTemplate(ctx context.Context, userID string) (bool, err
 	return exists, err
 }
 
-func (t txn) StatsbookTemplate(ctx context.Context, userID string) ([]byte, error) {
-	var workbook []byte
-	err := t.tx.QueryRow(ctx, `SELECT workbook FROM user_statsbook_templates WHERE user_id = $1`, userID).Scan(&workbook)
-	return workbook, notFound(err)
+func (t txn) StatsbookTemplateKey(ctx context.Context, userID string) (string, error) {
+	var s3Key string
+	err := t.tx.QueryRow(ctx, `SELECT s3_key FROM user_statsbook_templates WHERE user_id = $1`, userID).Scan(&s3Key)
+	return s3Key, notFound(err)
 }
 
 func (t txn) DeleteStatsbookTemplate(ctx context.Context, userID string) error {

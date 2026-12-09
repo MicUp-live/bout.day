@@ -168,27 +168,55 @@ func (s *Service) HasStatsbookTemplate(ctx context.Context, sess Session) (bool,
 	return configured, err
 }
 
+func statsbookTemplateKey(userID string) string {
+	return "templates/" + userID + "/statsbook.xlsx"
+}
+
 func (s *Service) SaveStatsbookTemplate(ctx context.Context, sess Session, workbook []byte) error {
+	if s.objects == nil {
+		return ErrUnavailable
+	}
 	if len(workbook) == 0 || len(workbook) > MaxStatsbookTemplateBytes {
 		return ErrInvalidInput
 	}
+	key := statsbookTemplateKey(sess.UserID)
+	if err := s.objects.PutStatsbookTemplate(ctx, key, workbook); err != nil {
+		return err
+	}
 	return s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		return tx.SaveStatsbookTemplate(ctx, sess.UserID, workbook)
+		return tx.SaveStatsbookTemplate(ctx, sess.UserID, key)
 	})
 }
 
 func (s *Service) DeleteStatsbookTemplate(ctx context.Context, sess Session) error {
-	return s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		return tx.DeleteStatsbookTemplate(ctx, sess.UserID)
-	})
-}
-
-func (s *Service) StatsbookTemplate(ctx context.Context, userID string) ([]byte, error) {
-	var workbook []byte
+	var key string
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		var err error
-		workbook, err = tx.StatsbookTemplate(ctx, userID)
+		key, err = tx.StatsbookTemplateKey(ctx, sess.UserID)
+		if errors.Is(err, store.ErrNotFound) {
+			key = ""
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return tx.DeleteStatsbookTemplate(ctx, sess.UserID)
+	})
+	if err != nil {
+		return err
+	}
+	if key != "" && s.objects != nil {
+		return s.objects.DeleteStatsbookTemplate(ctx, key)
+	}
+	return nil
+}
+
+func (s *Service) StatsbookTemplateKey(ctx context.Context, userID string) (string, error) {
+	var key string
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		key, err = tx.StatsbookTemplateKey(ctx, userID)
 		return err
 	})
-	return workbook, err
+	return key, err
 }

@@ -208,7 +208,10 @@ func TestBoutCreationSeedsStationsRostersAndRuleset(t *testing.T) {
 	}
 }
 
-type fakeObjects struct{ keys []string }
+type fakeObjects struct {
+	keys      []string
+	templates map[string][]byte
+}
 
 func (f *fakeObjects) PresignSponsorUpload(_ context.Context, key, contentType string, maxBytes int64) (service.PresignedPost, error) {
 	f.keys = append(f.keys, key)
@@ -217,6 +220,19 @@ func (f *fakeObjects) PresignSponsorUpload(_ context.Context, key, contentType s
 
 func (f *fakeObjects) PresignStatsbookDownload(_ context.Context, key string) (string, error) {
 	return "https://private.example/" + key + "?sig", nil
+}
+
+func (f *fakeObjects) PutStatsbookTemplate(_ context.Context, key string, body []byte) error {
+	if f.templates == nil {
+		f.templates = map[string][]byte{}
+	}
+	f.templates[key] = append([]byte(nil), body...)
+	return nil
+}
+
+func (f *fakeObjects) DeleteStatsbookTemplate(_ context.Context, key string) error {
+	delete(f.templates, key)
+	return nil
 }
 
 // Story: the Head NSO uploads a raster sponsor logo and places it on a bout; the upload key is always under their own

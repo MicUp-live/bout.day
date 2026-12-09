@@ -180,6 +180,20 @@ func (o s3Objects) PresignStatsbookDownload(ctx context.Context, key string) (st
 	return o.aws.PresignGet(ctx, o.statsbookBucket, key, "statsbook.xlsx", 5*time.Minute)
 }
 
+func (o s3Objects) PutStatsbookTemplate(ctx context.Context, key string, body []byte) error {
+	if o.statsbookBucket == "" {
+		return service.ErrUnavailable
+	}
+	return o.aws.PutObject(ctx, o.statsbookBucket, key, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body)
+}
+
+func (o s3Objects) DeleteStatsbookTemplate(ctx context.Context, key string) error {
+	if o.statsbookBucket == "" {
+		return service.ErrUnavailable
+	}
+	return o.aws.DeleteObject(ctx, o.statsbookBucket, key)
+}
+
 type sqsQueue struct {
 	aws *awsapi.Client
 	url string

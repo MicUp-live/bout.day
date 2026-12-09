@@ -208,10 +208,11 @@ func TestHeadNSOStatsbookTemplatesArePrivateAndReusable(t *testing.T) {
 	const path = "/api/auth/statsbook-template"
 	clock := newTestClock()
 	q := &fakeQueue{}
+	objects := &memObjects{puts: make(map[string][]byte), bucket: "books"}
 	ownerBook := statsbookTemplateWithMarker(t, "owner")
 	coBook := statsbookTemplateWithMarker(t, "co-hnso")
 	b := newBackendWith(t, func(c *service.Config, h *service.HandlerConfig) {
-		c.Now, c.Statsbooks, c.Objects = clock.Now, q, &fakeObjects{}
+		c.Now, c.Statsbooks, c.Objects = clock.Now, q, objects
 		h.ValidateStatsbookTemplate = func(data []byte) error {
 			if bytes.Equal(data, ownerBook) || bytes.Equal(data, coBook) {
 				return nil
@@ -277,7 +278,6 @@ func TestHeadNSOStatsbookTemplatesArePrivateAndReusable(t *testing.T) {
 	if len(q.jobs) != 2 || q.jobs[0].UserID == q.jobs[1].UserID || q.jobs[0].RequestID == q.jobs[1].RequestID {
 		t.Fatalf("requests must select independently: %+v", q.jobs)
 	}
-	objects := &memObjects{puts: make(map[string][]byte)}
 	worker := statsbook.Worker{Service: b.svc, Objects: objects, Bucket: "books"}
 	must(t, worker.Export(context.Background(), q.jobs[1]))
 	must(t, worker.Export(context.Background(), q.jobs[0]))
@@ -307,6 +307,12 @@ func TestHeadNSOStatsbookTemplatesArePrivateAndReusable(t *testing.T) {
 	}
 	assertConfigured(co, false)
 	assertConfigured(o, true)
+	if _, exists := objects.puts["books/templates/"+q.jobs[1].UserID+"/statsbook.xlsx"]; exists {
+		t.Fatalf("Co-HNSO template object was not deleted from object storage")
+	}
+	if _, exists := objects.puts["books/templates/"+q.jobs[0].UserID+"/statsbook.xlsx"]; !exists {
+		t.Fatalf("owner template object should remain in object storage")
+	}
 }
 
 func statsbookTemplateWithMarker(t *testing.T, marker string) []byte {
@@ -321,8 +327,9 @@ func statsbookTemplateWithMarker(t *testing.T, marker string) []byte {
 }
 
 type memObjects struct {
-	puts map[string][]byte
-	fail error
+	puts   map[string][]byte
+	bucket string
+	fail   error
 }
 
 func (m *memObjects) PutObject(_ context.Context, bucket, key, contentType string, body []byte) error {
@@ -332,7 +339,38 @@ func (m *memObjects) PutObject(_ context.Context, bucket, key, contentType strin
 	if !strings.HasSuffix(contentType, "spreadsheetml.sheet") {
 		return errors.New("wrong content type " + contentType)
 	}
-	m.puts[bucket+"/"+key] = body
+	m.puts[bucket+"/"+key] = append([]byte(nil), body...)
+	return nil
+}
+
+func (m *memObjects) GetObject(_ context.Context, bucket, key string, maxBytes int64) ([]byte, error) {
+	if m.fail != nil {
+		return nil, m.fail
+	}
+	body, ok := m.puts[bucket+"/"+key]
+	if !ok {
+		return nil, os.ErrNotExist
+	}
+	if int64(len(body)) > maxBytes {
+		return nil, errors.New("object exceeds maxBytes")
+	}
+	return append([]byte(nil), body...), nil
+}
+
+func (m *memObjects) PresignSponsorUpload(_ context.Context, key, contentType string, _ int64) (service.PresignedPost, error) {
+	return service.PresignedPost{URL: "https://bucket.example/", AssetKey: key, Fields: map[string]string{"key": key, "Content-Type": contentType}}, nil
+}
+
+func (m *memObjects) PresignStatsbookDownload(_ context.Context, key string) (string, error) {
+	return "https://private.example/" + key + "?sig", nil
+}
+
+func (m *memObjects) PutStatsbookTemplate(_ context.Context, key string, body []byte) error {
+	return m.PutObject(context.Background(), m.bucket, key, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body)
+}
+
+func (m *memObjects) DeleteStatsbookTemplate(_ context.Context, key string) error {
+	delete(m.puts, m.bucket+"/"+key)
 	return nil
 }
 

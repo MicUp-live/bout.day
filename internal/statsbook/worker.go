@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 
 	"jamline/internal/service"
 	"jamline/internal/store"
@@ -16,14 +17,15 @@ const xlsxType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sh
 
 var errPermanentExport = errors.New("permanent statsbook export failure")
 
-type ObjectWriter interface {
+type ObjectStore interface {
 	PutObject(ctx context.Context, bucket, key, contentType string, body []byte) error
+	GetObject(ctx context.Context, bucket, key string, maxBytes int64) ([]byte, error)
 }
 
 // Worker turns one finalized bout into a stored .xlsx and records where it is.
 type Worker struct {
 	Service  *service.Service
-	Objects  ObjectWriter
+	Objects  ObjectStore
 	Bucket   string
 	Template []byte
 }
@@ -41,8 +43,15 @@ func (w *Worker) Export(ctx context.Context, job service.StatsbookJob) error {
 	if userID == "" {
 		userID = data.Bout.OwnerID
 	}
-	template, err := w.Service.StatsbookTemplate(ctx, userID)
-	if errors.Is(err, store.ErrNotFound) {
+	var template []byte
+	tplKey, err := w.Service.StatsbookTemplateKey(ctx, userID)
+	switch {
+	case err == nil:
+		template, err = w.Objects.GetObject(ctx, w.Bucket, tplKey, maxTemplateBytes)
+		if errors.Is(err, os.ErrNotExist) {
+			template, err = w.Template, nil
+		}
+	case errors.Is(err, store.ErrNotFound):
 		template, err = w.Template, nil
 	}
 	if err != nil {
