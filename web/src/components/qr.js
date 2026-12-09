@@ -137,16 +137,19 @@ function drawFinderPatterns(n, setFn) {
   }
 }
 
+function drawAlignmentPattern(ar, ac, setFn) {
+  for (let dr = -2; dr <= 2; dr++) {
+    for (let dc = -2; dc <= 2; dc++) {
+      setFn(ar + dr, ac + dc, Math.max(Math.abs(dr), Math.abs(dc)) !== 1);
+    }
+  }
+}
+
 function drawAlignmentPatterns(n, align, setFn) {
   for (const ar of align) {
     for (const ac of align) {
       const overlapsFinder = (ar <= 8 && ac <= 8) || (ar <= 8 && ac >= n - 9) || (ar >= n - 9 && ac <= 8);
-      if (overlapsFinder) continue;
-      for (let dr = -2; dr <= 2; dr++) {
-        for (let dc = -2; dc <= 2; dc++) {
-          setFn(ar + dr, ac + dc, Math.max(Math.abs(dr), Math.abs(dc)) !== 1);
-        }
-      }
+      if (!overlapsFinder) drawAlignmentPattern(ar, ac, setFn);
     }
   }
 }
@@ -178,6 +181,24 @@ function drawFormatAndVersion(n, ver, setFn) {
   }
 }
 
+function readCodewordBit(codewords, bitIdx) {
+  if (bitIdx >= codewords.length * 8) return false;
+  return ((codewords[bitIdx >> 3] >> (7 - (bitIdx & 7))) & 1) === 1;
+}
+
+function placeColumnPair(grid, reserved, codewords, right, up, bitIdx) {
+  const n = grid.length;
+  for (let step = 0; step < n; step++) {
+    const r = up ? n - 1 - step : step;
+    for (const c of [right, right - 1]) {
+      if (reserved[r][c]) continue;
+      const bit = readCodewordBit(codewords, bitIdx++);
+      grid[r][c] = (r + c) % 2 === 0 ? !bit : bit;
+    }
+  }
+  return bitIdx;
+}
+
 function placeDataBits(grid, reserved, codewords) {
   const n = grid.length;
   let bitIdx = 0;
@@ -185,15 +206,7 @@ function placeDataBits(grid, reserved, codewords) {
   let right = n - 1;
   while (right >= 1) {
     if (right === 6) right = 5;
-    for (let step = 0; step < n; step++) {
-      const r = up ? n - 1 - step : step;
-      for (const c of [right, right - 1]) {
-        if (reserved[r][c]) continue;
-        const bit = bitIdx < codewords.length * 8 ? ((codewords[bitIdx >> 3] >> (7 - (bitIdx & 7))) & 1) === 1 : false;
-        bitIdx++;
-        grid[r][c] = (r + c) % 2 === 0 ? !bit : bit;
-      }
-    }
+    bitIdx = placeColumnPair(grid, reserved, codewords, right, up, bitIdx);
     up = !up;
     right -= 2;
   }
