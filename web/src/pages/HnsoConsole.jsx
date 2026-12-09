@@ -464,7 +464,7 @@ function CrewHub({ ctx, boutId, code, search }) {
   const rosterText = useSignal('');
   const shareDialog = useRef(null);
   const coHnsos = useSignal([]);
-  const shareEmail = useSignal('');
+  const shareUsername = useSignal('');
   const shareError = useSignal('');
   const loadCoHnsos = async () => {
     try {
@@ -945,23 +945,25 @@ function CrewHub({ ctx, boutId, code, search }) {
               e.preventDefault();
               shareError.value = '';
               try {
-                await post(`/api/bouts/${boutId}/co-hnsos`, { email: shareEmail.value.trim() });
-                shareEmail.value = '';
+                await post(`/api/bouts/${boutId}/co-hnsos`, { username: shareUsername.value.trim() });
+                shareUsername.value = '';
                 await loadCoHnsos();
               } catch (err) {
                 shareError.value = err.status === 404
-                  ? 'No bout.day account found for that email — ask them to sign up first.'
+                  ? 'No bout.day account found for that username — ask them to sign up first.'
                   : `${err.code ?? 'ERROR'}: ${err.message}`;
               }
             }}
           >
             <input
-              type="email"
+              type="text"
               required
-              aria-label="Co-HNSO email"
-              placeholder="co-hnso@league.org"
-              value={shareEmail.value}
-              onInput={(e) => { shareEmail.value = e.currentTarget.value; }}
+              minLength={3}
+              maxLength={254}
+              aria-label="Co-HNSO username"
+              placeholder="co-hnso-handle"
+              value={shareUsername.value}
+              onInput={(e) => { shareUsername.value = e.currentTarget.value; }}
             />
             <button class="primary" type="submit">Add Co-HNSO</button>
           </form>
@@ -970,7 +972,7 @@ function CrewHub({ ctx, boutId, code, search }) {
             <ul class="stack list-reset">
               {coHnsos.value.map((c) => (
                 <li key={c.user_id} class="row dash-row">
-                  <span>{c.email}</span>
+                  <span>{c.username}</span>
                   <button
                     class="btn-compact danger"
                     type="button"

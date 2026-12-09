@@ -8,7 +8,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"net/mail"
+	"log/slog"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -19,9 +20,9 @@ import (
 )
 
 var (
-	ErrInvalidCredentials      = errors.New("email or password is incorrect")
-	ErrInvalidRecoveryCode     = errors.New("email or recovery code is incorrect")
-	ErrEmailTaken              = errors.New("an account already uses this email")
+	ErrInvalidCredentials      = errors.New("username or password is incorrect")
+	ErrInvalidRecoveryCode     = errors.New("username or recovery code is incorrect")
+	ErrUsernameTaken           = errors.New("an account already uses this username")
 	ErrWeakPassword            = errors.New("password must be 12 to 256 characters")
 	ErrPasswordMismatch        = errors.New("passwords do not match")
 	ErrRegistrationClosed      = errors.New("registration is closed on this deployment")
@@ -82,8 +83,8 @@ func verifyPassword(encoded, password string) bool {
 var dummyHash = hashPassword("jamline-timing-equalizer")
 
 type User struct {
-	ID    string `json:"user_id"`
-	Email string `json:"email"`
+	ID       string `json:"user_id"`
+	Username string `json:"username"`
 }
 
 type Session struct {
@@ -91,30 +92,32 @@ type Session struct {
 	ExpiresAt time.Time
 }
 
-func normalizeEmail(email string) (string, bool) {
-	email = strings.ToLower(strings.TrimSpace(email))
-	addr, err := mail.ParseAddress(email)
-	if err != nil || addr.Address != email || len(email) > 254 {
+// usernameRe accepts lowercase handles (and legacy email addresses so existing accounts keep signing in seamlessly).
+var usernameRe = regexp.MustCompile(`^[a-z0-9._@+-]{3,254}$`)
+
+func normalizeUsername(raw string) (string, bool) {
+	u := strings.ToLower(strings.TrimSpace(raw))
+	if !usernameRe.MatchString(u) {
 		return "", false
 	}
-	return email, true
+	return u, true
 }
 
-func (s *Service) Register(ctx context.Context, email, password string) (User, error) {
+func (s *Service) Register(ctx context.Context, username, password string) (User, error) {
 	if s.noRegister {
 		return User{}, ErrRegistrationClosed
 	}
-	email, ok := normalizeEmail(email)
+	username, ok := normalizeUsername(username)
 	if !ok {
 		return User{}, ErrInvalidInput
 	}
 	if n := len([]rune(password)); n < minPassword || len(password) > maxPassword {
 		return User{}, ErrWeakPassword
 	}
-	u := store.User{ID: "u_" + randomHex(12), Email: email, PasswordHash: hashPassword(password)}
+	u := store.User{ID: "u_" + randomHex(12), Email: username, PasswordHash: hashPassword(password)}
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		if _, err := tx.UserByEmail(ctx, email); err == nil {
-			return ErrEmailTaken
+		if _, err := tx.UserByEmail(ctx, username); err == nil {
+			return ErrUsernameTaken
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
@@ -123,11 +126,11 @@ func (s *Service) Register(ctx context.Context, email, password string) (User, e
 	if err != nil {
 		return User{}, err
 	}
-	return User{ID: u.ID, Email: u.Email}, nil
+	return User{ID: u.ID, Username: u.Email}, nil
 }
 
-func (s *Service) Login(ctx context.Context, email, password string) (User, error) {
-	email, ok := normalizeEmail(email)
+func (s *Service) Login(ctx context.Context, username, password string) (User, error) {
+	username, ok := normalizeUsername(username)
 	if !ok || len(password) > maxPassword {
 		verifyPassword(dummyHash, password)
 		return User{}, ErrInvalidCredentials
@@ -135,7 +138,7 @@ func (s *Service) Login(ctx context.Context, email, password string) (User, erro
 	var u store.User
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		var err error
-		u, err = tx.UserByEmail(ctx, email)
+		u, err = tx.UserByEmail(ctx, username)
 		return err
 	})
 	if errors.Is(err, store.ErrNotFound) {
@@ -148,7 +151,7 @@ func (s *Service) Login(ctx context.Context, email, password string) (User, erro
 	if !verifyPassword(u.PasswordHash, password) {
 		return User{}, ErrInvalidCredentials
 	}
-	return User{ID: u.ID, Email: u.Email}, nil
+	return User{ID: u.ID, Username: u.Email}, nil
 }
 
 func (s *Service) Me(ctx context.Context, sess Session) (User, error) {
@@ -161,7 +164,145 @@ func (s *Service) Me(ctx context.Context, sess Session) (User, error) {
 	if errors.Is(err, store.ErrNotFound) {
 		return User{}, ErrNoSession
 	}
-	return User{ID: u.ID, Email: u.Email}, err
+	return User{ID: u.ID, Username: u.Email}, err
+}
+
+func (s *Service) ChangeUsername(ctx context.Context, sess Session, newUsername string) (User, error) {
+	newUsername, ok := normalizeUsername(newUsername)
+	if !ok {
+		return User{}, ErrInvalidInput
+	}
+	var out User
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		u, err := tx.UserByID(ctx, sess.UserID)
+		if errors.Is(err, store.ErrNotFound) {
+			return ErrNoSession
+		}
+		if err != nil {
+			return err
+		}
+		if u.Email == newUsername {
+			out = User{ID: u.ID, Username: u.Email}
+			return nil
+		}
+		if existing, err := tx.UserByEmail(ctx, newUsername); err == nil && existing.ID != sess.UserID {
+			return ErrUsernameTaken
+		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if err := tx.UpdateUsername(ctx, sess.UserID, newUsername); err != nil {
+			return err
+		}
+		out = User{ID: u.ID, Username: newUsername}
+		return nil
+	})
+	return out, err
+}
+
+func (s *Service) DeleteAccount(ctx context.Context, sess Session, confirmEmail string) error {
+	var user store.User
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		user, err = tx.UserByID(ctx, sess.UserID)
+		return err
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		return ErrNoSession
+	}
+	if err != nil {
+		return err
+	}
+	if strings.ToLower(strings.TrimSpace(confirmEmail)) != user.Email {
+		return ErrInvalidInput
+	}
+
+	// Delete each owned bout in its own transaction so accounts with many bouts stay under DSQL's per-tx row cap.
+	var statsbookKeys []string
+	for {
+		var bouts []store.Bout
+		err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+			var err error
+			bouts, err = tx.BoutsByOwner(ctx, sess.UserID)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		if len(bouts) == 0 {
+			break
+		}
+		for _, b := range bouts {
+			var key string
+			err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+				key = ""
+				locked, err := tx.LockBoutStatus(ctx, b.ID)
+				if errors.Is(err, store.ErrNotFound) || err == nil && locked.OwnerID != sess.UserID {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				if exp, err := tx.StatsbookExport(ctx, b.ID); err == nil {
+					if exp.Status == store.ExportReady && exp.S3Key != "" {
+						key = exp.S3Key
+					}
+				} else if !errors.Is(err, store.ErrNotFound) {
+					return err
+				}
+				return tx.DeleteBout(ctx, b.ID)
+			})
+			if err != nil {
+				return err
+			}
+			if key != "" {
+				statsbookKeys = append(statsbookKeys, key)
+			}
+		}
+	}
+
+	var sponsorKeys []string
+	var templateKey string
+	err = s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		sponsorKeys = nil
+		templateKey = ""
+		sponsors, err := tx.SponsorsByOwner(ctx, sess.UserID)
+		if err != nil {
+			return err
+		}
+		for _, sp := range sponsors {
+			if sp.AssetKey != "" {
+				sponsorKeys = append(sponsorKeys, sp.AssetKey)
+			}
+		}
+		if k, err := tx.StatsbookTemplateKey(ctx, sess.UserID); err == nil {
+			templateKey = k
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		return tx.DeleteUser(ctx, sess.UserID)
+	})
+	if err != nil {
+		return err
+	}
+
+	if s.objects != nil {
+		for _, key := range statsbookKeys {
+			if err := s.objects.DeleteStatsbookExport(ctx, key); err != nil {
+				slog.WarnContext(ctx, "delete statsbook export failed after account delete", "user_id", sess.UserID, "key", key, "error", err)
+			}
+		}
+		for _, key := range sponsorKeys {
+			if err := s.objects.DeleteSponsorAsset(ctx, key); err != nil {
+				slog.WarnContext(ctx, "delete sponsor asset failed after account delete", "user_id", sess.UserID, "key", key, "error", err)
+			}
+		}
+		if templateKey != "" {
+			if err := s.objects.DeleteStatsbookTemplate(ctx, templateKey); err != nil {
+				slog.WarnContext(ctx, "delete statsbook template failed after account delete", "user_id", sess.UserID, "key", templateKey, "error", err)
+			}
+		}
+	}
+	return nil
 }
 
 // MintSession returns the cookie value v1.<user_id>.<exp>.<mac>; the session is stateless, so logout clears the cookie and
@@ -289,13 +430,13 @@ func (s *Service) RegenerateRecoveryCodes(ctx context.Context, sess Session) ([]
 	return codes, nil
 }
 
-func (s *Service) RecoverAccount(ctx context.Context, email, recoveryCode, newPassword string) (User, error) {
+func (s *Service) RecoverAccount(ctx context.Context, username, recoveryCode, newPassword string) (User, error) {
 	if err := validatePassword(newPassword); err != nil {
 		return User{}, err
 	}
 	now := s.now()
-	email, ok := normalizeEmail(email)
-	limitKey := email
+	username, ok := normalizeUsername(username)
+	limitKey := username
 	if !ok {
 		limitKey = "_invalid"
 	}
@@ -313,7 +454,7 @@ func (s *Service) RecoverAccount(ctx context.Context, email, recoveryCode, newPa
 	var u store.User
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		var err error
-		u, err = tx.UserByEmail(ctx, email)
+		u, err = tx.UserByEmail(ctx, username)
 		if err != nil {
 			return err
 		}
@@ -334,5 +475,5 @@ func (s *Service) RecoverAccount(ctx context.Context, email, recoveryCode, newPa
 		return User{}, err
 	}
 	s.recoverLimiter.clear(limitKey)
-	return User{ID: u.ID, Email: u.Email}, nil
+	return User{ID: u.ID, Username: u.Email}, nil
 }

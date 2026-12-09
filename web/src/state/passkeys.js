@@ -73,6 +73,21 @@ export async function signalAllAcceptedCredentials(rpId, userId, credentials) {
   }
 }
 
+export async function signalCurrentUserDetails(rpId, userId, name, displayName = name) {
+  if (typeof window === 'undefined' || !window.PublicKeyCredential?.signalCurrentUserDetails) return;
+  if (!rpId || !isValidBase64Url(userId) || !name) return;
+  try {
+    await PublicKeyCredential.signalCurrentUserDetails({
+      rpId,
+      userId,
+      name,
+      displayName,
+    });
+  } catch (err) {
+    console.warn('signalCurrentUserDetails sync warning:', err);
+  }
+}
+
 export async function registerPasskey(name = '') {
   const optionsJSON = await post('/api/auth/passkeys/register/options');
   const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON(optionsJSON);

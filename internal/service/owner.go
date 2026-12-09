@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math/big"
 	"net/url"
 	"regexp"
@@ -194,7 +195,7 @@ type BoutView struct {
 
 type CoHNSOView struct {
 	UserID    string `json:"user_id"`
-	Email     string `json:"email"`
+	Username  string `json:"username"`
 	CreatedAt string `json:"created_at"`
 }
 
@@ -488,6 +489,37 @@ func (s *Service) Bout(ctx context.Context, sess Session, boutID string) (BoutVi
 	return v, err
 }
 
+func (s *Service) DeleteBout(ctx context.Context, sess Session, boutID string) error {
+	var statsbookKey string
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		statsbookKey = ""
+		b, err := tx.LockBoutStatus(ctx, boutID)
+		if errors.Is(err, store.ErrNotFound) || err == nil && b.OwnerID != sess.UserID {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if exp, err := tx.StatsbookExport(ctx, boutID); err == nil {
+			if exp.Status == store.ExportReady && exp.S3Key != "" {
+				statsbookKey = exp.S3Key
+			}
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		return tx.DeleteBout(ctx, boutID)
+	})
+	if err != nil {
+		return err
+	}
+	if statsbookKey != "" && s.objects != nil {
+		if err := s.objects.DeleteStatsbookExport(ctx, statsbookKey); err != nil {
+			slog.WarnContext(ctx, "delete statsbook export failed after bout delete", "bout_id", boutID, "key", statsbookKey, "error", err)
+		}
+	}
+	return nil
+}
+
 func (s *Service) BoutCoHNSOs(ctx context.Context, sess Session, boutID string) ([]CoHNSOView, error) {
 	var out []CoHNSOView
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
@@ -501,7 +533,7 @@ func (s *Service) BoutCoHNSOs(ctx context.Context, sess Session, boutID string) 
 		out = make([]CoHNSOView, 0, len(rows))
 		for _, r := range rows {
 			out = append(out, CoHNSOView{
-				UserID: r.UserID, Email: r.Email, CreatedAt: r.CreatedAt.UTC().Format(time.RFC3339),
+				UserID: r.UserID, Username: r.Email, CreatedAt: r.CreatedAt.UTC().Format(time.RFC3339),
 			})
 		}
 		return nil
@@ -509,9 +541,9 @@ func (s *Service) BoutCoHNSOs(ctx context.Context, sess Session, boutID string) 
 	return out, err
 }
 
-func (s *Service) AddBoutCoHNSO(ctx context.Context, sess Session, boutID, email string) (CoHNSOView, error) {
-	email = strings.ToLower(strings.TrimSpace(email))
-	if email == "" || !strings.Contains(email, "@") || len(email) > 254 {
+func (s *Service) AddBoutCoHNSO(ctx context.Context, sess Session, boutID, username string) (CoHNSOView, error) {
+	username, ok := normalizeUsername(username)
+	if !ok {
 		return CoHNSOView{}, ErrInvalidInput
 	}
 	var out CoHNSOView
@@ -520,7 +552,7 @@ func (s *Service) AddBoutCoHNSO(ctx context.Context, sess Session, boutID, email
 		if err != nil {
 			return err
 		}
-		u, err := tx.UserByEmail(ctx, email)
+		u, err := tx.UserByEmail(ctx, username)
 		if errors.Is(err, store.ErrNotFound) {
 			return ErrNotFound
 		}
@@ -536,7 +568,7 @@ func (s *Service) AddBoutCoHNSO(ctx context.Context, sess Session, boutID, email
 		if err := tx.UpsertBoutCoHNSO(ctx, rec); err != nil {
 			return err
 		}
-		out = CoHNSOView{UserID: rec.UserID, Email: rec.Email, CreatedAt: rec.CreatedAt.UTC().Format(time.RFC3339)}
+		out = CoHNSOView{UserID: rec.UserID, Username: rec.Email, CreatedAt: rec.CreatedAt.UTC().Format(time.RFC3339)}
 		return nil
 	})
 	return out, err

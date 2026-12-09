@@ -35,6 +35,8 @@ export function Dashboard() {
   const editingTeam = useSignal(null);
   const editRosterText = useSignal('');
   const editTeamDialog = useRef(null);
+  const deletingBout = useSignal(null);
+  const deleteBoutDialog = useRef(null);
   const deletingSponsor = useSignal(null);
   const deleteSponsorDialog = useRef(null);
 
@@ -109,6 +111,21 @@ export function Dashboard() {
     await reloadSponsors();
   });
 
+  const deleteBout = async (id) => {
+    error.value = '';
+    try {
+      await api(`/api/bouts/${id}`, { method: 'DELETE' });
+      const prefix = `jamline.token.${id}.`;
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(prefix)) localStorage.removeItem(k);
+      }
+      await reloadBouts();
+    } catch (err) {
+      error.value = `${err.code ?? 'ERROR'}: ${err.message}`;
+    }
+  };
+
   const deleteSponsor = async (id) => {
     error.value = '';
     try {
@@ -135,7 +152,7 @@ export function Dashboard() {
           <h1>Dashboard</h1>
         </div>
         <div class="row">
-          <a class="chip-link" href="/profile">{me.value.email}</a>
+          <a class="chip-link" href="/profile">{me.value.username}</a>
           <a class="chip-link" href="/docs/help/">Help</a>
           <button class="btn-compact" type="button" onClick={logout}>Sign out</button>
         </div>
@@ -160,6 +177,18 @@ export function Dashboard() {
                 <div class="row">
                   <a class="chip-link" href={`/b/${b.short_code}/nso/hnso`}>Head NSO console</a>
                   <a class="chip-link" href={`/b/${b.short_code}`}>Scoreboard</a>
+                  {!b.shared && (
+                    <button
+                      class="btn-compact danger"
+                      type="button"
+                      onClick={() => {
+                        deletingBout.value = b;
+                        deleteBoutDialog.current?.showModal();
+                      }}
+                    >
+                      Delete
+                    </button>
+                  )}
                 </div>
               </li>
             ))}
@@ -285,6 +314,31 @@ export function Dashboard() {
             <div class="row">
               <button type="button" onClick={() => editTeamDialog.current?.close()}>Cancel</button>
               <button class="primary" type="submit">Save roster</button>
+            </div>
+          </form>
+        )}
+      </dialog>
+      <dialog
+        ref={deleteBoutDialog}
+        aria-labelledby="delete-bout-title"
+        onClose={(e) => {
+          e.currentTarget.returnValue = '';
+          deletingBout.value = null;
+        }}
+      >
+        {deletingBout.value && (
+          <form method="dialog" class="stack">
+            <h2 id="delete-bout-title">
+              Delete bout {deletingBout.value.title || `${teamName(deletingBout.value.home_team_id)} vs ${teamName(deletingBout.value.away_team_id)}`}?
+            </h2>
+            <p class="muted">
+              This permanently deletes the bout ({deletingBout.value.short_code}), its scores, penalties, lineups, role locks, and any exported StatsBook. Saved teams are kept. This cannot be undone.
+            </p>
+            <div class="row">
+              <button type="submit" value="cancel" autoFocus>Cancel</button>
+              <button class="danger" type="submit" value="confirm" onClick={() => void deleteBout(deletingBout.value.bout_id)}>
+                Delete bout
+              </button>
             </div>
           </form>
         )}

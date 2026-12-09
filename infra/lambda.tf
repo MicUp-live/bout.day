@@ -72,11 +72,11 @@ data "aws_iam_policy_document" "api" {
   }
   # Presigned sponsor uploads and StatsBook downloads are signed with this role, so it needs the object rights itself.
   statement {
-    actions   = ["s3:PutObject"]
+    actions   = ["s3:PutObject", "s3:DeleteObject"]
     resources = ["${aws_s3_bucket.site.arn}/sponsors/*"]
   }
   statement {
-    actions   = ["s3:GetObject"]
+    actions   = ["s3:GetObject", "s3:DeleteObject"]
     resources = ["${aws_s3_bucket.statsbooks.arn}/statsbooks/*"]
   }
   statement {

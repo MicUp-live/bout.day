@@ -323,6 +323,18 @@ func (o *LocalObjects) PutStatsbookTemplate(_ context.Context, key string, body 
 }
 
 func (o *LocalObjects) DeleteStatsbookTemplate(_ context.Context, key string) error {
+	return o.delete(key)
+}
+
+func (o *LocalObjects) DeleteSponsorAsset(_ context.Context, key string) error {
+	return o.delete(key)
+}
+
+func (o *LocalObjects) DeleteStatsbookExport(_ context.Context, key string) error {
+	return o.delete(key)
+}
+
+func (o *LocalObjects) delete(key string) error {
 	if !validObjectKey(key) {
 		return fmt.Errorf("refusing object key %q", key)
 	}

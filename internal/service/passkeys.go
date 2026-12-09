@@ -376,7 +376,7 @@ func (s *Service) FinishPasskeyLogin(ctx context.Context, rp WebAuthnRP, challen
 	}); err != nil {
 		return User{}, err
 	}
-	return User{ID: foundUser.ID, Email: foundUser.Email}, nil
+	return User{ID: foundUser.ID, Username: foundUser.Email}, nil
 }
 
 func (s *Service) RenamePasskey(ctx context.Context, sess Session, credentialID, name string) error {

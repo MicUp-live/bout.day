@@ -102,27 +102,27 @@ export function Login() {
     try {
       if (mode.value === 'register') {
         await post('/api/auth/register', {
-          email: f.get('email'),
+          username: f.get('username'),
           password: f.get('password'),
           password_confirm: f.get('password_confirm'),
         });
       } else if (mode.value === 'recover') {
         await post('/api/auth/recover', {
-          email: f.get('email'),
+          username: f.get('username'),
           recovery_code: f.get('recovery_code'),
           new_password: f.get('password'),
           new_password_confirm: f.get('password_confirm'),
         });
       } else {
         await post('/api/auth/login', {
-          email: f.get('email'),
+          username: f.get('username'),
           password: f.get('password'),
         });
       }
       navigate('/dashboard');
     } catch (err) {
       if (err.status === 401) {
-        error.value = mode.value === 'recover' ? 'Wrong email or recovery code.' : 'Wrong email or password.';
+        error.value = mode.value === 'recover' ? 'Wrong username or recovery code.' : 'Wrong username or password.';
       } else {
         error.value = err.message;
       }
@@ -141,22 +141,41 @@ export function Login() {
       <h1 id="auth-heading">{heading}</h1>
 
       <form key={mode.value} ref={formRef} class="card stack" onSubmit={submit}>
+        {isRegister && (
+          <div class="notice stack" role="note" style={{ gap: '0.25rem' }}>
+            <strong>We don’t want your PII.</strong>
+            <span>
+              Pick any handle or derby name—no email address needed. We never collect, verify, or send email, so save your recovery codes in Account &amp; Security after signing up.
+            </span>
+          </div>
+        )}
+
         <div class="field stack">
-          <label for="auth-email">Email</label>
+          <label for="auth-username">Username</label>
+          <span id="auth-username-hint" class="field-hint">
+            {isRegister
+              ? '3+ characters (letters, numbers, ., _, -, +). No spaces.'
+              : 'Your handle (or the email you previously signed up with).'}
+          </span>
           <input
-            id="auth-email"
-            name="email"
-            type="email"
+            id="auth-username"
+            name="username"
+            type="text"
             required
+            minLength={3}
+            maxLength={254}
+            pattern="[A-Za-z0-9._@+\-]{3,254}"
             spellcheck="false"
+            autoCapitalize="none"
             enterKeyHint="next"
+            placeholder={isRegister ? 'e.g. rose-city-hnso' : undefined}
             autocomplete={isLogin ? 'username webauthn' : 'username'}
             autofocus={isLogin}
-            aria-describedby={isLogin ? 'auth-heading' : undefined}
-            data-error="auth-email-error"
+            aria-describedby="auth-username-hint"
+            data-error="auth-username-error"
           />
-          <div id="auth-email-error" class="field-error">
-            <span role="img" aria-label="Error">⚠</span> Enter an email address in the format you@example.com.
+          <div id="auth-username-error" class="field-error">
+            <span role="img" aria-label="Error">⚠</span> Enter a username of at least 3 characters with no spaces.
           </div>
         </div>
 

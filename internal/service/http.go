@@ -170,9 +170,16 @@ func (a apiRouter) registerAuthRoutes(mux *http.ServeMux) {
 
 func (a apiRouter) registerPasswordAndSessionRoutes(mux *http.ServeMux) {
 	type credentials struct {
-		Email           string `json:"email"`
+		Username        string `json:"username,omitempty"`
+		Email           string `json:"email,omitempty"`
 		Password        string `json:"password"`
 		PasswordConfirm string `json:"password_confirm,omitempty"`
+	}
+	pickUser := func(username, email string) string {
+		if username != "" {
+			return username
+		}
+		return email
 	}
 	mux.HandleFunc("POST /api/auth/register", func(w http.ResponseWriter, r *http.Request) {
 		var c credentials
@@ -183,7 +190,7 @@ func (a apiRouter) registerPasswordAndSessionRoutes(mux *http.ServeMux) {
 			writeError(w, r, ErrPasswordMismatch)
 			return
 		}
-		u, err := a.s.Register(r.Context(), c.Email, c.Password)
+		u, err := a.s.Register(r.Context(), pickUser(c.Username, c.Email), c.Password)
 		a.authed(w, r, u, err)
 	})
 	mux.HandleFunc("POST /api/auth/login", func(w http.ResponseWriter, r *http.Request) {
@@ -191,7 +198,7 @@ func (a apiRouter) registerPasswordAndSessionRoutes(mux *http.ServeMux) {
 		if !sameOriginOrReject(w, r, a.cfg.SiteOrigin) || !decode(w, r, &c) {
 			return
 		}
-		u, err := a.s.Login(r.Context(), c.Email, c.Password)
+		u, err := a.s.Login(r.Context(), pickUser(c.Username, c.Email), c.Password)
 		a.authed(w, r, u, err)
 	})
 	mux.HandleFunc("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) {
@@ -205,6 +212,34 @@ func (a apiRouter) registerPasswordAndSessionRoutes(mux *http.ServeMux) {
 		w.Header().Set(headerCacheControl, cacheNoStore)
 		u, err := a.s.Me(r.Context(), sess)
 		respond(w, r, http.StatusOK, u, err)
+	}))
+	mux.HandleFunc("PUT /api/auth/username", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		var req struct {
+			Username string `json:"username"`
+		}
+		if !decode(w, r, &req) {
+			return
+		}
+		u, err := a.s.ChangeUsername(r.Context(), sess, req.Username)
+		respond(w, r, http.StatusOK, u, err)
+	}))
+	mux.HandleFunc("DELETE /api/auth/me", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		var req struct {
+			ConfirmUsername string `json:"confirm_username,omitempty"`
+			ConfirmEmail    string `json:"confirm_email,omitempty"`
+		}
+		if !decode(w, r, &req) {
+			return
+		}
+		if err := a.s.DeleteAccount(r.Context(), sess, pickUser(req.ConfirmUsername, req.ConfirmEmail)); err != nil {
+			writeError(w, r, err)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: !a.cfg.InsecureCookies, SameSite: http.SameSiteLaxMode})
+		a.clearWebAuthnCookie(w)
+		writeJSON(w, r, http.StatusOK, map[string]bool{"deleted": true})
 	}))
 	mux.HandleFunc("POST /api/auth/password", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
 		var req struct {
@@ -237,7 +272,8 @@ func (a apiRouter) registerRecoveryRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("POST /api/auth/recover", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Email              string `json:"email"`
+			Username           string `json:"username,omitempty"`
+			Email              string `json:"email,omitempty"`
 			RecoveryCode       string `json:"recovery_code"`
 			NewPassword        string `json:"new_password"`
 			NewPasswordConfirm string `json:"new_password_confirm,omitempty"`
@@ -249,7 +285,11 @@ func (a apiRouter) registerRecoveryRoutes(mux *http.ServeMux) {
 			writeError(w, r, ErrPasswordMismatch)
 			return
 		}
-		u, err := a.s.RecoverAccount(r.Context(), req.Email, req.RecoveryCode, req.NewPassword)
+		ident := req.Username
+		if ident == "" {
+			ident = req.Email
+		}
+		u, err := a.s.RecoverAccount(r.Context(), ident, req.RecoveryCode, req.NewPassword)
 		a.authed(w, r, u, err)
 	})
 }
@@ -379,6 +419,10 @@ func (a apiRouter) registerBoutRoutes(mux *http.ServeMux) {
 		b, err := a.s.Bout(r.Context(), sess, r.PathValue("id"))
 		respond(w, r, http.StatusOK, b, err)
 	}))
+	mux.HandleFunc("DELETE /api/bouts/{id}", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		err := a.s.DeleteBout(r.Context(), sess, r.PathValue("id"))
+		respond(w, r, http.StatusOK, map[string]bool{"deleted": true}, err)
+	}))
 	mux.HandleFunc("PUT /api/bouts/{id}/sponsors", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
 		var in struct {
 			SponsorIDs []string `json:"sponsor_ids"`
@@ -408,10 +452,15 @@ func (a apiRouter) registerBoutRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("POST /api/bouts/{id}/co-hnsos", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
 		var in struct {
-			Email string `json:"email"`
+			Username string `json:"username,omitempty"`
+			Email    string `json:"email,omitempty"`
 		}
 		if decode(w, r, &in) {
-			c, err := a.s.AddBoutCoHNSO(r.Context(), sess, r.PathValue("id"), in.Email)
+			ident := in.Username
+			if ident == "" {
+				ident = in.Email
+			}
+			c, err := a.s.AddBoutCoHNSO(r.Context(), sess, r.PathValue("id"), ident)
 			respond(w, r, http.StatusCreated, c, err)
 		}
 	}))
@@ -667,8 +716,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		status, code = http.StatusForbidden, "INVALID_JOIN_PIN"
 	case errors.Is(err, ErrRegistrationClosed):
 		status, code = http.StatusForbidden, "REGISTRATION_CLOSED"
-	case errors.Is(err, ErrEmailTaken):
-		status, code = http.StatusConflict, "EMAIL_TAKEN"
+	case errors.Is(err, ErrUsernameTaken):
+		status, code = http.StatusConflict, "USERNAME_TAKEN"
 	case errors.Is(err, ErrStatsbookTemplateRequired):
 		status, code = http.StatusConflict, "STATSBOOK_TEMPLATE_REQUIRED"
 	case errors.Is(err, ErrBoutNotOver), errors.Is(err, ErrBoutNotFinal), errors.Is(err, ErrRoleRequestRevoked):

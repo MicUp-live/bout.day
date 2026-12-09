@@ -361,8 +361,18 @@ func (m *memObjects) PresignSponsorUpload(_ context.Context, key, contentType st
 	return service.PresignedPost{URL: "https://bucket.example/", AssetKey: key, Fields: map[string]string{"key": key, "Content-Type": contentType}}, nil
 }
 
+func (m *memObjects) DeleteSponsorAsset(_ context.Context, key string) error {
+	delete(m.puts, m.bucket+"/"+key)
+	return nil
+}
+
 func (m *memObjects) PresignStatsbookDownload(_ context.Context, key string) (string, error) {
 	return "https://private.example/" + key + "?sig", nil
+}
+
+func (m *memObjects) DeleteStatsbookExport(_ context.Context, key string) error {
+	delete(m.puts, m.bucket+"/"+key)
+	return nil
 }
 
 func (m *memObjects) PutStatsbookTemplate(_ context.Context, key string, body []byte) error {

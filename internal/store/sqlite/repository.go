@@ -255,6 +255,23 @@ func (t txn) BoutsByOwner(ctx context.Context, ownerID string) ([]store.Bout, er
 	return collect(rows, err, scanBout)
 }
 
+var boutTables = []string{
+	"bout_teams", "jams", "jam_teams", "bout_clocks", "bout_clock_snapshots",
+	"bout_role_leases", "bout_role_locks", "scoring_trips", "fieldings",
+	"penalties", "timeouts", "box_trips", "idempotency_keys", "bout_events",
+	"bout_sponsors", "statsbook_exports", "bout_coach_plans", "bout_co_hnsos",
+	"bouts",
+}
+
+func (t txn) DeleteBout(ctx context.Context, boutID string) error {
+	for _, table := range boutTables {
+		if err := t.exec(ctx, `DELETE FROM `+table+` WHERE bout_id = ?`, boutID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (t txn) LockBoutStatus(ctx context.Context, boutID string) (store.Bout, error) {
 	return t.Bout(ctx, boutID)
 }
@@ -700,8 +717,44 @@ func (t txn) BoutsByCoHNSO(ctx context.Context, userID string) ([]store.Bout, er
 	return collect(rows, err, scanBout)
 }
 
+func (t txn) UpdateUsername(ctx context.Context, userID, username string) error {
+	if err := t.exec(ctx, `UPDATE users SET email = ? WHERE user_id = ?`, username, userID); err != nil {
+		return err
+	}
+	return t.exec(ctx, `UPDATE bout_co_hnsos SET email = ? WHERE user_id = ?`, username, userID)
+}
+
 func (t txn) UpdateUserPassword(ctx context.Context, userID, passwordHash string) error {
 	return t.exec(ctx, `UPDATE users SET password_hash = ? WHERE user_id = ?`, passwordHash, userID)
+}
+
+func (t txn) DeleteUser(ctx context.Context, userID string) error {
+	teams, err := t.TeamsByOwner(ctx, userID)
+	if err != nil {
+		return err
+	}
+	for _, team := range teams {
+		if err := t.exec(ctx, `DELETE FROM skaters WHERE team_id = ?`, team.ID); err != nil {
+			return err
+		}
+	}
+	for _, stmt := range []string{
+		`DELETE FROM teams WHERE owner_id = ?`,
+		`DELETE FROM bout_sponsors WHERE owner_id = ?`,
+		`DELETE FROM sponsors WHERE owner_id = ?`,
+		`DELETE FROM bout_co_hnsos WHERE user_id = ?`,
+		`UPDATE bout_co_hnsos SET added_by = '' WHERE added_by = ?`,
+		`DELETE FROM user_statsbook_templates WHERE user_id = ?`,
+		`DELETE FROM user_passkeys WHERE user_id = ?`,
+		`DELETE FROM webauthn_challenges WHERE user_id = ?`,
+		`DELETE FROM user_recovery_codes WHERE user_id = ?`,
+		`DELETE FROM users WHERE user_id = ?`,
+	} {
+		if err := t.exec(ctx, stmt, userID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func scanPasskey(r scanner) (store.UserPasskey, error) {

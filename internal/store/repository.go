@@ -265,7 +265,9 @@ type Tx interface {
 	InsertUser(ctx context.Context, u User) error
 	UserByEmail(ctx context.Context, email string) (User, error)
 	UserByID(ctx context.Context, id string) (User, error)
+	UpdateUsername(ctx context.Context, userID, username string) error
 	UpdateUserPassword(ctx context.Context, userID, passwordHash string) error
+	DeleteUser(ctx context.Context, userID string) error
 
 	InsertPasskey(ctx context.Context, p UserPasskey) error
 	PasskeyByID(ctx context.Context, credentialID string) (UserPasskey, error)
@@ -291,6 +293,7 @@ type Tx interface {
 	Bout(ctx context.Context, boutID string) (Bout, error)
 	BoutByShortCode(ctx context.Context, shortCode string) (Bout, error)
 	BoutsByOwner(ctx context.Context, ownerID string) ([]Bout, error)
+	DeleteBout(ctx context.Context, boutID string) error
 	// LockBoutStatus reads the bout FOR UPDATE; only HNSO actions and status transitions take it, never routine NSO commands.
 	LockBoutStatus(ctx context.Context, boutID string) (Bout, error)
 	UpdateBoutSummary(ctx context.Context, boutID string, s BoutSummary) error

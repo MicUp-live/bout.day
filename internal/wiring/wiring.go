@@ -176,8 +176,22 @@ func (o s3Objects) PresignSponsorUpload(ctx context.Context, key, contentType st
 	return service.PresignedPost{URL: p.URL, Fields: p.Fields, AssetKey: key}, err
 }
 
+func (o s3Objects) DeleteSponsorAsset(ctx context.Context, key string) error {
+	if o.sponsorBucket == "" {
+		return service.ErrUnavailable
+	}
+	return o.aws.DeleteObject(ctx, o.sponsorBucket, key)
+}
+
 func (o s3Objects) PresignStatsbookDownload(ctx context.Context, key string) (string, error) {
 	return o.aws.PresignGet(ctx, o.statsbookBucket, key, "statsbook.xlsx", 5*time.Minute)
+}
+
+func (o s3Objects) DeleteStatsbookExport(ctx context.Context, key string) error {
+	if o.statsbookBucket == "" {
+		return service.ErrUnavailable
+	}
+	return o.aws.DeleteObject(ctx, o.statsbookBucket, key)
 }
 
 func (o s3Objects) PutStatsbookTemplate(ctx context.Context, key string, body []byte) error {

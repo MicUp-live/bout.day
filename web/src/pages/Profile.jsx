@@ -9,6 +9,7 @@ import {
   getPasskeyCapabilities,
   registerPasskey,
   signalAllAcceptedCredentials,
+  signalCurrentUserDetails,
 } from '../state/passkeys.js';
 
 function formatDate(iso) {
@@ -43,6 +44,13 @@ export function Profile() {
   const pwFormRef = useRef(null);
   const newPwRef = useRef(null);
   const confirmPwRef = useRef(null);
+
+  const usernameInput = useSignal('');
+  const usernameBusy = useSignal(false);
+
+  const deleteConfirm = useSignal('');
+  const deletingAccount = useSignal(false);
+  const deleteAccountDialog = useRef(null);
 
   const syncPwConfirm = () => {
     const pw = newPwRef.current;
@@ -82,6 +90,7 @@ export function Profile() {
       .then((u) => {
         if (!active) return;
         me.value = u;
+        usernameInput.value = u.username || '';
         return Promise.all([loadPasskeys(true), loadRecoveryCount()]);
       })
       .catch((err) => {
@@ -199,6 +208,50 @@ export function Profile() {
     }
   };
 
+  const updateUsername = async (e) => {
+    e.preventDefault();
+    if (!me.value || usernameBusy.value) return;
+    const next = usernameInput.value.trim();
+    if (!next) return;
+    error.value = '';
+    notice.value = '';
+    usernameBusy.value = true;
+    try {
+      const updated = await put('/api/auth/username', { username: next });
+      me.value = updated;
+      usernameInput.value = updated.username;
+      await signalCurrentUserDetails(rpId.value, passkeyUserId.value, updated.username, updated.username);
+      notice.value = `Username updated to "${updated.username}".`;
+    } catch (err) {
+      error.value = err.message || 'Could not update username.';
+    } finally {
+      usernameBusy.value = false;
+    }
+  };
+
+  const confirmDeleteAccount = async (e) => {
+    e.preventDefault();
+    if (!me.value || deletingAccount.value) return;
+    error.value = '';
+    notice.value = '';
+    deletingAccount.value = true;
+    try {
+      await api('/api/auth/me', { method: 'DELETE', body: { confirm_username: deleteConfirm.value.trim() } });
+      await signalAllAcceptedCredentials(rpId.value, passkeyUserId.value, []);
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('jamline.')) localStorage.removeItem(k);
+      }
+      deleteAccountDialog.current?.close();
+      navigate('/login');
+    } catch (err) {
+      error.value = err.message || 'Could not delete account.';
+      deleteAccountDialog.current?.close();
+    } finally {
+      deletingAccount.value = false;
+    }
+  };
+
   const logout = async () => {
     await post('/api/auth/logout');
     navigate('/login');
@@ -223,13 +276,42 @@ export function Profile() {
           <h1>Account &amp; Security</h1>
         </div>
         <div class="row">
-          <span class="muted">{me.value.email}</span>
+          <span class="muted">{me.value.username}</span>
           <button class="btn-compact" type="button" onClick={logout}>Sign out</button>
         </div>
       </header>
 
       {error.value && <p class="error" role="alert">{error.value}</p>}
       {notice.value && <p class="notice" role="status">{notice.value}</p>}
+
+      <section class="card stack">
+        <h2>Username</h2>
+        <p class="muted">
+          We don’t want your PII—bout.day never sends or requires email. Use any handle or derby name (if you signed up earlier with an email address, you can switch to a non-PII username here).
+        </p>
+        <form class="row" onSubmit={updateUsername}>
+          <label class="visually-hidden" for="account-username">Username</label>
+          <input
+            id="account-username"
+            type="text"
+            required
+            minLength={3}
+            maxLength={254}
+            pattern="[A-Za-z0-9._@+\-]{3,254}"
+            spellcheck="false"
+            autoCapitalize="none"
+            value={usernameInput.value}
+            onInput={(e) => (usernameInput.value = e.currentTarget.value)}
+          />
+          <button
+            class="primary"
+            type="submit"
+            disabled={usernameBusy.value || usernameInput.value.trim().toLowerCase() === me.value.username.toLowerCase()}
+          >
+            {usernameBusy.value ? 'Saving…' : 'Update username'}
+          </button>
+        </form>
+      </section>
 
       <section class="card stack">
         <div class="row dash-section-head">
@@ -437,6 +519,63 @@ export function Profile() {
           </div>
         </form>
       </section>
+
+      <section class="card stack">
+        <h2>Delete account</h2>
+        <p class="muted">
+          Permanently delete your profile and all data owned by this account: username, credentials, passkeys, recovery codes, StatsBook template, teams, rosters, sponsors, bouts, and co-HNSO links. This cannot be undone.
+        </p>
+        <div class="row">
+          <button
+            class="danger"
+            type="button"
+            onClick={() => {
+              deleteConfirm.value = '';
+              deleteAccountDialog.current?.showModal();
+            }}
+          >
+            Delete account
+          </button>
+        </div>
+      </section>
+
+      <dialog
+        ref={deleteAccountDialog}
+        aria-labelledby="delete-account-title"
+        onClose={(e) => {
+          e.currentTarget.returnValue = '';
+          deleteConfirm.value = '';
+        }}
+      >
+        <form class="stack" onSubmit={confirmDeleteAccount}>
+          <h2 id="delete-account-title">Delete your account permanently?</h2>
+          <p class="muted">
+            All bouts, teams, rosters, sponsors, passkeys, recovery codes, and your uploaded StatsBook template will be permanently erased.
+          </p>
+          <div class="field stack">
+            <label for="confirm-delete-username">Type your username ({me.value.username}) to confirm</label>
+            <input
+              id="confirm-delete-username"
+              type="text"
+              required
+              autocomplete="off"
+              placeholder={me.value.username}
+              value={deleteConfirm.value}
+              onInput={(e) => (deleteConfirm.value = e.currentTarget.value)}
+            />
+          </div>
+          <div class="row">
+            <button type="button" autoFocus onClick={() => deleteAccountDialog.current?.close()}>Cancel</button>
+            <button
+              class="danger"
+              type="submit"
+              disabled={deletingAccount.value || deleteConfirm.value.trim().toLowerCase() !== me.value.username.toLowerCase()}
+            >
+              {deletingAccount.value ? 'Deleting…' : 'Permanently delete account'}
+            </button>
+          </div>
+        </form>
+      </dialog>
 
       <dialog ref={deleteDialog} aria-label="confirm delete passkey" onClose={() => (deleting.value = null)}>
         {deleting.value && (

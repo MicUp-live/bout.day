@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +29,7 @@ func TestHeadNSOPasswordOnlyAccountLifecycle(t *testing.T) {
 			t.Fatalf("session cookie %q lacks %s", cookie, attr)
 		}
 	}
-	if me := c.get("/api/auth/me"); me.status != http.StatusOK || me.body["email"] != strings.ToLower(email) {
+	if me := c.get("/api/auth/me"); me.status != http.StatusOK || me.body["username"] != strings.ToLower(email) {
 		t.Fatalf("me after register: %d %s", me.status, me.raw)
 	}
 	if dup := b.browser(t).post("/api/auth/register", map[string]string{"email": email, "password": ownerPassword}); dup.status != http.StatusConflict {
@@ -210,6 +211,7 @@ func TestBoutCreationSeedsStationsRostersAndRuleset(t *testing.T) {
 
 type fakeObjects struct {
 	keys      []string
+	deleted   []string
 	templates map[string][]byte
 }
 
@@ -218,8 +220,18 @@ func (f *fakeObjects) PresignSponsorUpload(_ context.Context, key, contentType s
 	return service.PresignedPost{URL: "https://bucket.example/", AssetKey: key, Fields: map[string]string{"key": key, "Content-Type": contentType}}, nil
 }
 
+func (f *fakeObjects) DeleteSponsorAsset(_ context.Context, key string) error {
+	f.deleted = append(f.deleted, key)
+	return nil
+}
+
 func (f *fakeObjects) PresignStatsbookDownload(_ context.Context, key string) (string, error) {
 	return "https://private.example/" + key + "?sig", nil
+}
+
+func (f *fakeObjects) DeleteStatsbookExport(_ context.Context, key string) error {
+	f.deleted = append(f.deleted, key)
+	return nil
 }
 
 func (f *fakeObjects) PutStatsbookTemplate(_ context.Context, key string, body []byte) error {
@@ -232,6 +244,7 @@ func (f *fakeObjects) PutStatsbookTemplate(_ context.Context, key string, body [
 
 func (f *fakeObjects) DeleteStatsbookTemplate(_ context.Context, key string) error {
 	delete(f.templates, key)
+	f.deleted = append(f.deleted, key)
 	return nil
 }
 
@@ -335,7 +348,7 @@ func TestOwnerCanShareHNSOAccessWithCoHNSO(t *testing.T) {
 
 	var added service.CoHNSOView
 	owner.into(owner.post("/api/bouts/"+bout.ID+"/co-hnsos", map[string]string{"email": co.email}), &added)
-	if added.UserID == "" || added.Email != co.email {
+	if added.UserID == "" || added.Username != co.email {
 		t.Fatalf("unexpected CoHNSOView: %+v", added)
 	}
 
@@ -653,5 +666,245 @@ func TestPasskeyCeremonyOptionsAndManagementIsolation(t *testing.T) {
 	}
 	if lastStatus != http.StatusTooManyRequests {
 		t.Fatalf("expected 429 TOO_MANY_REQUESTS after repeated failed recovery attempts, got %d", lastStatus)
+	}
+}
+
+// Story: only the bout owner (not a co-HNSO or another account) can delete a bout; deleting removes the bout, all of its
+// child rows, and its exported StatsBook object while leaving saved teams and sponsors intact.
+func TestOwnerCanDeleteBoutAndPurgeAllBoutData(t *testing.T) {
+	objs := &fakeObjects{}
+	b := newBackendWith(t, func(c *service.Config, _ *service.HandlerConfig) { c.Objects = objs })
+	alice := b.newOwner(t)
+	bob := b.newOwner(t)
+	carol := b.newOwner(t)
+
+	var up service.PresignedPost
+	alice.into(alice.post("/api/sponsors/upload-url", map[string]any{"content_type": "image/png", "content_length": 1024}), &up)
+	var sp service.SponsorView
+	alice.into(alice.post("/api/sponsors", map[string]any{"name": "Local Rink", "tier": "banner", "asset_key": up.AssetKey}), &sp)
+
+	bout := alice.newBout(t)
+	if r := alice.do(http.MethodPut, "/api/bouts/"+bout.ID+"/sponsors", nil, map[string]any{"sponsor_ids": []string{sp.SponsorID}}); r.status != http.StatusOK {
+		t.Fatalf("attach sponsor: %d %s", r.status, r.raw)
+	}
+	if r := alice.post("/api/bouts/"+bout.ID+"/co-hnsos", map[string]string{"email": bob.email}); r.status != http.StatusCreated {
+		t.Fatalf("add co-hnso: %d %s", r.status, r.raw)
+	}
+
+	// Seed a ready statsbook export record so we verify object deletion.
+	exportKey := "statsbooks/" + bout.ID + "/export.xlsx"
+	must(t, b.repo.WithTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
+		return tx.UpsertStatsbookExport(ctx, store.StatsbookExport{BoutID: bout.ID, Status: store.ExportReady, S3Key: exportKey})
+	}))
+
+	// Co-HNSO and unrelated accounts must not delete Alice's bout.
+	if r := bob.do(http.MethodDelete, "/api/bouts/"+bout.ID, nil, nil); r.status != http.StatusNotFound {
+		t.Fatalf("co-hnso must not delete bout, got %d %s", r.status, r.raw)
+	}
+	if r := carol.do(http.MethodDelete, "/api/bouts/"+bout.ID, nil, nil); r.status != http.StatusNotFound {
+		t.Fatalf("unrelated user must not delete bout, got %d %s", r.status, r.raw)
+	}
+
+	// Owner deletes the bout.
+	if r := alice.do(http.MethodDelete, "/api/bouts/"+bout.ID, nil, nil); r.status != http.StatusOK {
+		t.Fatalf("owner delete bout failed: %d %s", r.status, r.raw)
+	}
+	if r := alice.get("/api/bouts/" + bout.ID); r.status != http.StatusNotFound {
+		t.Fatalf("deleted bout must 404, got %d", r.status)
+	}
+	if r := b.browser(t).get("/api/bouts/" + bout.ShortCode + "/public-snapshot"); r.status != http.StatusNotFound {
+		t.Fatalf("deleted bout public snapshot must 404, got %d", r.status)
+	}
+
+	for _, table := range []string{
+		"bouts", "bout_teams", "jams", "jam_teams", "bout_clocks", "bout_clock_snapshots",
+		"bout_role_leases", "bout_role_locks", "scoring_trips", "fieldings", "penalties",
+		"timeouts", "box_trips", "idempotency_keys", "bout_events", "bout_sponsors",
+		"statsbook_exports", "bout_coach_plans", "bout_co_hnsos",
+	} {
+		if n := b.count(t, `SELECT COUNT(*) FROM `+table+` WHERE bout_id = $1`, bout.ID); n != 0 {
+			t.Fatalf("expected 0 rows in %s for deleted bout, got %d", table, n)
+		}
+	}
+	if !slices.Contains(objs.deleted, exportKey) {
+		t.Fatalf("expected statsbook export %q to be deleted, deleted=%v", exportKey, objs.deleted)
+	}
+	// Saved teams and sponsors remain available to the owner.
+	if n := b.count(t, `SELECT COUNT(*) FROM teams WHERE team_id IN ($1, $2)`, alice.home.ID, alice.away.ID); n != 2 {
+		t.Fatalf("saved teams must survive bout deletion, got %d", n)
+	}
+	if n := b.count(t, `SELECT COUNT(*) FROM sponsors WHERE sponsor_id = $1`, sp.SponsorID); n != 1 {
+		t.Fatalf("saved sponsors must survive bout deletion, got %d", n)
+	}
+}
+
+// Story: an authenticated user exercises right-to-forget via DELETE /api/auth/me with email confirmation; their user row,
+// credentials, passkeys, recovery codes, StatsBook template, teams, skaters, sponsors, owned bouts, co-HNSO links, and
+// backing objects are all erased, the session cookie is cleared, and another user's data is untouched.
+func TestDeleteAccountErasesProfileAndOwnedData(t *testing.T) {
+	objs := &fakeObjects{}
+	b := newBackendWith(t, func(c *service.Config, h *service.HandlerConfig) {
+		c.Objects = objs
+		h.ValidateStatsbookTemplate = func([]byte) error { return nil }
+	})
+	alice := b.newOwner(t)
+	bob := b.newOwner(t)
+
+	var me service.User
+	alice.into(alice.get("/api/auth/me"), &me)
+
+	// Populate every category of Alice's data: sponsor, statsbook template, recovery codes, passkey, bout, export, and co-HNSO on Bob's bout.
+	var up service.PresignedPost
+	alice.into(alice.post("/api/sponsors/upload-url", map[string]any{"content_type": "image/webp", "content_length": 2048}), &up)
+	var sp service.SponsorView
+	alice.into(alice.post("/api/sponsors", map[string]any{"name": "Derby Gear", "tier": "presenting", "asset_key": up.AssetKey}), &sp)
+
+	if r := alice.do(http.MethodPut, "/api/auth/statsbook-template", nil, map[string]any{"workbook": []byte("fake-xlsx")}); r.status != http.StatusOK {
+		t.Fatalf("upload template: %d %s", r.status, r.raw)
+	}
+	if r := alice.post("/api/auth/recovery-codes/regenerate", map[string]any{}); r.status != http.StatusOK {
+		t.Fatalf("generate recovery codes: %d %s", r.status, r.raw)
+	}
+	must(t, b.repo.WithTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
+		return tx.InsertPasskey(ctx, store.UserPasskey{
+			CredentialID:   "dGVzdC1kZWwtMQ",
+			UserID:         me.ID,
+			Name:           "Phone Passkey",
+			CredentialJSON: `{}`,
+			CreatedAt:      time.Now().UTC(),
+		})
+	}))
+
+	aliceBout := alice.newBout(t)
+	exportKey := "statsbooks/" + aliceBout.ID + "/final.xlsx"
+	must(t, b.repo.WithTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
+		return tx.UpsertStatsbookExport(ctx, store.StatsbookExport{BoutID: aliceBout.ID, Status: store.ExportReady, S3Key: exportKey})
+	}))
+
+	bobBout := bob.newBout(t)
+	if r := bob.post("/api/bouts/"+bobBout.ID+"/co-hnsos", map[string]string{"email": alice.email}); r.status != http.StatusCreated {
+		t.Fatalf("add alice as co-hnso on bob's bout: %d %s", r.status, r.raw)
+	}
+
+	// Missing/wrong email confirmation and cross-site CSRF must be rejected.
+	if r := alice.do(http.MethodDelete, "/api/auth/me", nil, map[string]string{"confirm_email": "wrong@example.org"}); r.status != http.StatusBadRequest {
+		t.Fatalf("wrong confirm_email must 400, got %d %s", r.status, r.raw)
+	}
+	csrfHeaders := map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"}
+	if r := alice.do(http.MethodDelete, "/api/auth/me", csrfHeaders, map[string]string{"confirm_email": alice.email}); r.status != http.StatusForbidden || r.code() != "CSRF_REJECTED" {
+		t.Fatalf("cross-site account delete must 403 CSRF_REJECTED, got %d %s", r.status, r.raw)
+	}
+
+	// Confirm with matching email (case-insensitive).
+	if r := alice.do(http.MethodDelete, "/api/auth/me", nil, map[string]string{"confirm_email": strings.ToUpper(alice.email)}); r.status != http.StatusOK {
+		t.Fatalf("delete own account failed: %d %s", r.status, r.raw)
+	}
+
+	// Session cookie is cleared and credentials no longer work.
+	if r := alice.get("/api/auth/me"); r.status != http.StatusUnauthorized {
+		t.Fatalf("deleted user session must 401, got %d", r.status)
+	}
+	if r := b.browser(t).post("/api/auth/login", map[string]string{"email": alice.email, "password": "correct-horse-battery"}); r.status != http.StatusUnauthorized {
+		t.Fatalf("login for deleted user must 401, got %d", r.status)
+	}
+
+	// Every table holding Alice's PII or owned resources is empty for her.
+	if n := b.count(t, `SELECT COUNT(*) FROM users WHERE user_id = $1`, me.ID); n != 0 {
+		t.Fatalf("user row not deleted: %d", n)
+	}
+	if n := b.count(t, `SELECT COUNT(*) FROM user_passkeys WHERE user_id = $1`, me.ID); n != 0 {
+		t.Fatalf("passkeys not deleted: %d", n)
+	}
+	if n := b.count(t, `SELECT COUNT(*) FROM user_recovery_codes WHERE user_id = $1`, me.ID); n != 0 {
+		t.Fatalf("recovery codes not deleted: %d", n)
+	}
+	if n := b.count(t, `SELECT COUNT(*) FROM user_statsbook_templates WHERE user_id = $1`, me.ID); n != 0 {
+		t.Fatalf("statsbook template row not deleted: %d", n)
+	}
+	if n := b.count(t, `SELECT COUNT(*) FROM teams WHERE owner_id = $1`, me.ID); n != 0 {
+		t.Fatalf("teams not deleted: %d", n)
+	}
+	if n := b.count(t, `SELECT COUNT(*) FROM skaters WHERE team_id IN ($1, $2)`, alice.home.ID, alice.away.ID); n != 0 {
+		t.Fatalf("skaters not deleted: %d", n)
+	}
+	if n := b.count(t, `SELECT COUNT(*) FROM sponsors WHERE owner_id = $1`, me.ID); n != 0 {
+		t.Fatalf("sponsors not deleted: %d", n)
+	}
+	if n := b.count(t, `SELECT COUNT(*) FROM bouts WHERE owner_id = $1`, me.ID); n != 0 {
+		t.Fatalf("owned bouts not deleted: %d", n)
+	}
+	if n := b.count(t, `SELECT COUNT(*) FROM bout_co_hnsos WHERE user_id = $1`, me.ID); n != 0 {
+		t.Fatalf("co-hnso links for deleted user not removed: %d", n)
+	}
+
+	// Backing objects (export, sponsor asset, statsbook template) were deleted.
+	templateKey := "templates/" + me.ID + "/statsbook.xlsx"
+	for _, wantKey := range []string{exportKey, up.AssetKey, templateKey} {
+		if !slices.Contains(objs.deleted, wantKey) {
+			t.Fatalf("expected object %q to be deleted, deleted=%v", wantKey, objs.deleted)
+		}
+	}
+
+	// Bob's bout and account are completely unaffected.
+	if r := bob.get("/api/bouts/" + bobBout.ID); r.status != http.StatusOK {
+		t.Fatalf("bob's bout must remain intact, got %d %s", r.status, r.raw)
+	}
+
+	// The freed username can register a fresh account cleanly.
+	if r := b.browser(t).post("/api/auth/register", map[string]string{"username": alice.email, "password": "brand-new-password-123"}); r.status != http.StatusOK {
+		t.Fatalf("re-registering freed username must succeed, got %d %s", r.status, r.raw)
+	}
+}
+
+// Story: new Head NSOs register with a plain non-PII username (no email required), legacy email-registered accounts keep
+// signing in with their email as their username, and PUT /api/auth/username migrates an account to a new handle while
+// updating Co-HNSO listings and rejecting duplicate usernames.
+func TestUsernameAuthAndMigrationFromEmail(t *testing.T) {
+	b := newBackend(t)
+	handle := "rink-hnso-" + randomID()
+	c := b.browser(t)
+	if r := c.post("/api/auth/register", map[string]string{"username": handle, "password": ownerPassword}); r.status != http.StatusOK {
+		t.Fatalf("username register failed: %d %s", r.status, r.raw)
+	}
+	var me service.User
+	c.into(c.get("/api/auth/me"), &me)
+	if me.Username != handle {
+		t.Fatalf("expected username %q, got %+v", handle, me)
+	}
+
+	// Existing email-registered user signs in and is added as Co-HNSO on Bob's bout, then migrates to a non-PII handle.
+	legacy := b.newOwner(t)
+	bob := b.newOwner(t)
+	bobBout := bob.newBout(t)
+	if r := bob.post("/api/bouts/"+bobBout.ID+"/co-hnsos", map[string]string{"username": legacy.email}); r.status != http.StatusCreated {
+		t.Fatalf("add legacy user as co-hnso: %d %s", r.status, r.raw)
+	}
+
+	// Duplicate username is rejected with 409 USERNAME_TAKEN.
+	if r := legacy.do(http.MethodPut, "/api/auth/username", nil, map[string]string{"username": handle}); r.status != http.StatusConflict || r.code() != "USERNAME_TAKEN" {
+		t.Fatalf("taken username must 409 USERNAME_TAKEN, got %d %s", r.status, r.raw)
+	}
+	// Invalid username (too short / spaces) is rejected with 400.
+	if r := legacy.do(http.MethodPut, "/api/auth/username", nil, map[string]string{"username": "a b"}); r.status != http.StatusBadRequest {
+		t.Fatalf("invalid username must 400, got %d %s", r.status, r.raw)
+	}
+
+	newHandle := "derby-handle-" + randomID()
+	var renamed service.User
+	legacy.into(legacy.do(http.MethodPut, "/api/auth/username", nil, map[string]string{"username": newHandle}), &renamed)
+	if renamed.Username != newHandle {
+		t.Fatalf("expected renamed username %q, got %+v", newHandle, renamed)
+	}
+
+	// Co-HNSO list on Bob's bout reflects the migrated handle, and login works with the new handle.
+	var coList struct {
+		CoHNSOs []service.CoHNSOView `json:"co_hnsos"`
+	}
+	bob.into(bob.get("/api/bouts/"+bobBout.ID+"/co-hnsos"), &coList)
+	if len(coList.CoHNSOs) != 1 || coList.CoHNSOs[0].Username != newHandle {
+		t.Fatalf("expected co-hnso list to reflect renamed username %q, got %+v", newHandle, coList.CoHNSOs)
+	}
+	if r := b.browser(t).post("/api/auth/login", map[string]string{"username": newHandle, "password": ownerPassword}); r.status != http.StatusOK {
+		t.Fatalf("login with new username failed: %d %s", r.status, r.raw)
 	}
 }
