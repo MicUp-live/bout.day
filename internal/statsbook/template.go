@@ -360,7 +360,6 @@ func validateContentTypes(raw []byte) error {
 }
 
 func validateRelationships(name string, raw []byte) error {
-	const hyperlinkType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
 	var rels struct {
 		Items []struct {
 			Type       string `xml:"Type,attr"`
@@ -372,25 +371,33 @@ func validateRelationships(name string, raw []byte) error {
 		return fmt.Errorf("%w: invalid relationships %q: %v", ErrUnsupportedTemplate, name, err)
 	}
 	for _, rel := range rels.Items {
-		lowerType := strings.ToLower(rel.Type)
-		for _, suffix := range []string{"/package", "/control", "/ctrlprop", "/oleobject", "/attachedtemplate"} {
-			if strings.HasSuffix(lowerType, suffix) {
-				return fmt.Errorf("%w: disallowed relationship %q", ErrTemplateActiveContent, rel.Type)
-			}
+		if err := validateRelationship(rel.Type, rel.Target, rel.TargetMode); err != nil {
+			return err
 		}
-		for _, token := range []string{
-			"vbaproject", "activex", "externallink", "webextension",
-			"connections", "querytable", "macrosheet", "dialogsheet",
-		} {
-			if strings.Contains(lowerType, token) {
-				return fmt.Errorf("%w: disallowed relationship %q", ErrTemplateActiveContent, rel.Type)
-			}
+	}
+	return nil
+}
+
+func validateRelationship(relType, target, targetMode string) error {
+	const hyperlinkType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
+	lowerType := strings.ToLower(relType)
+	for _, suffix := range []string{"/package", "/control", "/ctrlprop", "/oleobject", "/attachedtemplate"} {
+		if strings.HasSuffix(lowerType, suffix) {
+			return fmt.Errorf("%w: disallowed relationship %q", ErrTemplateActiveContent, relType)
 		}
-		if strings.EqualFold(rel.TargetMode, "External") {
-			lowerTarget := strings.ToLower(strings.TrimSpace(rel.Target))
-			if rel.Type != hyperlinkType || (!strings.HasPrefix(lowerTarget, "https://") && !strings.HasPrefix(lowerTarget, "http://")) {
-				return fmt.Errorf("%w: disallowed external relationship %q", ErrTemplateActiveContent, rel.Target)
-			}
+	}
+	for _, token := range []string{
+		"vbaproject", "activex", "externallink", "webextension",
+		"connections", "querytable", "macrosheet", "dialogsheet",
+	} {
+		if strings.Contains(lowerType, token) {
+			return fmt.Errorf("%w: disallowed relationship %q", ErrTemplateActiveContent, relType)
+		}
+	}
+	if strings.EqualFold(targetMode, "External") {
+		lowerTarget := strings.ToLower(strings.TrimSpace(target))
+		if relType != hyperlinkType || (!strings.HasPrefix(lowerTarget, "https://") && !strings.HasPrefix(lowerTarget, "http://")) {
+			return fmt.Errorf("%w: disallowed external relationship %q", ErrTemplateActiveContent, target)
 		}
 	}
 	return nil
