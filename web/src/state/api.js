@@ -53,11 +53,16 @@ export function deviceId() {
 
 const TOKEN_PREFIX = 'jamline.token.';
 
+export function formString(formData, name) {
+  const v = formData.get(name);
+  return typeof v === 'string' ? v : '';
+}
+
 function isTokenExpired(token) {
   try {
     const payload = token.split('.')[1];
     if (!payload) return false;
-    const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/'));
+    const json = atob(payload.replaceAll('-', '+').replaceAll('_', '/'));
     const { exp } = JSON.parse(json);
     return typeof exp === 'number' && exp * 1000 <= Date.now();
   } catch {
@@ -68,7 +73,7 @@ function isTokenExpired(token) {
 function pruneExpiredRoleTokens() {
   for (let i = localStorage.length - 1; i >= 0; i--) {
     const k = localStorage.key(i);
-    if (!k || !k.startsWith(TOKEN_PREFIX)) continue;
+    if (!k?.startsWith(TOKEN_PREFIX)) continue;
     const v = localStorage.getItem(k);
     if (v && isTokenExpired(v)) {
       localStorage.removeItem(k);

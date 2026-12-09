@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from 'preact/hooks';
+import { formString } from '../../state/api.js';
 import { useSignal } from '@preact/signals';
 import { pinnedTeam } from './roles.js';
 import { bindDialogLightDismiss } from '../../components/dialogLightDismiss.js';
@@ -257,8 +258,8 @@ export function Pt({ ctx, role }) {
     e.preventDefault();
     if (!recentMatch || !recent) return;
     const f = new FormData(e.currentTarget);
-    const skaterId = String(f.get('skater_id') ?? '');
-    const code = String(f.get('code') ?? '');
+    const skaterId = formString(f, 'skater_id');
+    const code = formString(f, 'code');
     const sk = (nso.teams[recent.team].roster ?? []).find((r) => r.id === skaterId);
     ctx
       .send({

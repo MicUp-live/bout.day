@@ -1,5 +1,5 @@
 import { useSignal, useSignalEffect } from '@preact/signals';
-import { api, deviceId, get, post, roleToken } from './api.js';
+import { api, deviceId, formString, get, post, roleToken } from './api.js';
 import { navigate } from '../main.jsx';
 
 export function useRoleJoin({ code, pollMs, storageKey, targetUrl }) {
@@ -54,9 +54,9 @@ export function useRoleJoin({ code, pollMs, storageKey, targetUrl }) {
     const f = new FormData(e.currentTarget);
     error.value = '';
     try {
-      const role = String(f.get('role') ?? '');
-      const name = String(f.get('name') ?? '');
-      const pin = String(f.get('pin') ?? '');
+      const role = formString(f, 'role');
+      const name = formString(f, 'name');
+      const pin = formString(f, 'pin');
       const created = await post(`/api/bouts/${bout.value.bout_id}/role-requests`, {
         role,
         device_id: deviceId(),

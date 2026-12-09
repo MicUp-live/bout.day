@@ -236,7 +236,7 @@ export function Dashboard() {
       const prefix = `jamline.token.${id}.`;
       for (let i = localStorage.length - 1; i >= 0; i--) {
         const k = localStorage.key(i);
-        if (k && k.startsWith(prefix)) localStorage.removeItem(k);
+        if (k?.startsWith(prefix)) localStorage.removeItem(k);
       }
       await reloadBouts();
     } catch (err) {
