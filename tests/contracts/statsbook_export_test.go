@@ -230,9 +230,7 @@ func TestHeadNSOStatsbookTemplatesArePrivateAndReusable(t *testing.T) {
 		"ruleset_overrides": map[string]any{"Periods": 1, "PeriodDurationMs": 60000},
 	}), &bout)
 	base := "/api/bouts/" + bout.ID
-	if r := o.post(base+"/co-hnsos", map[string]string{"email": co.email}); r.status != http.StatusCreated {
-		t.Fatalf("add Co-HNSO: %d %s", r.status, r.raw)
-	}
+	mustPostStatus(t, o, base+"/co-hnsos", map[string]string{"email": co.email}, http.StatusCreated)
 	sbo := o.claim(t, bout, "sbo", "desk", "Alex")
 	b.command(t, sbo, bout.ID, service.Command{Type: "start_jam"})
 	clock.advance(70 * time.Second)
@@ -244,18 +242,11 @@ func TestHeadNSOStatsbookTemplatesArePrivateAndReusable(t *testing.T) {
 	save := func(account *owner, workbook []byte) response {
 		return account.do(http.MethodPut, path, nil, map[string][]byte{"workbook": workbook})
 	}
-	assertConfigured := func(account *owner, want bool) {
-		t.Helper()
-		r := account.get(path)
-		if r.status != http.StatusOK || r.body["configured"] != want || r.body["workbook"] != nil {
-			t.Fatalf("template status: %d %s", r.status, r.raw)
-		}
-	}
 	if r := save(o, ownerBook); r.status != http.StatusOK {
 		t.Fatalf("save owner template: %d %s", r.status, r.raw)
 	}
-	assertConfigured(o, true)
-	assertConfigured(co, false)
+	assertTemplateConfigured(t, o, path, true)
+	assertTemplateConfigured(t, co, path, false)
 	if r := co.post(base+"/statsbook", map[string]string{}); r.code() != "STATSBOOK_TEMPLATE_REQUIRED" {
 		t.Fatalf("Co-HNSO without their own template: %d %s", r.status, r.raw)
 	}
@@ -268,50 +259,61 @@ func TestHeadNSOStatsbookTemplatesArePrivateAndReusable(t *testing.T) {
 	if r := save(co, []byte("previous bout")); r.code() != "INVALID_STATSBOOK_TEMPLATE" {
 		t.Fatalf("invalid replacement: %d %s", r.status, r.raw)
 	}
-	assertConfigured(co, true)
+	assertTemplateConfigured(t, co, path, true)
 
-	for _, account := range []*owner{o, co} {
-		if r := account.post(base+"/statsbook", map[string]string{}); r.status != http.StatusAccepted {
-			t.Fatalf("request export: %d %s", r.status, r.raw)
-		}
-	}
+	mustPostStatus(t, o, base+"/statsbook", map[string]string{}, http.StatusAccepted)
+	mustPostStatus(t, co, base+"/statsbook", map[string]string{}, http.StatusAccepted)
 	if len(q.jobs) != 2 || q.jobs[0].UserID == q.jobs[1].UserID || q.jobs[0].RequestID == q.jobs[1].RequestID {
 		t.Fatalf("requests must select independently: %+v", q.jobs)
 	}
 	worker := statsbook.Worker{Service: b.svc, Objects: objects, Bucket: "books"}
 	must(t, worker.Export(context.Background(), q.jobs[1]))
 	must(t, worker.Export(context.Background(), q.jobs[0]))
-	assertExport := func(want string) {
-		t.Helper()
-		var status service.StatsbookStatus
-		co.into(co.get(base+"/statsbook"), &status)
-		key := strings.TrimSuffix(strings.TrimPrefix(status.URL, "https://private.example/"), "?sig")
-		data := objects.puts["books/"+key]
-		f, err := excelize.OpenReader(bytes.NewReader(data))
-		must(t, err)
-		defer f.Close()
-		marker, err := f.GetCellValue("Sheet1", "A1")
-		must(t, err)
-		if marker != want {
-			t.Fatalf("export used %q template, want %q", marker, want)
-		}
-	}
-	assertExport("co-hnso")
-	if r := o.post(base+"/statsbook", map[string]string{}); r.status != http.StatusAccepted {
-		t.Fatalf("reuse saved workbook: %d %s", r.status, r.raw)
-	}
+	assertExportTemplateMarker(t, co, objects, base, "co-hnso")
+	mustPostStatus(t, o, base+"/statsbook", map[string]string{}, http.StatusAccepted)
 	must(t, worker.Export(context.Background(), q.jobs[2]))
-	assertExport("owner")
+	assertExportTemplateMarker(t, co, objects, base, "owner")
 	if r := co.do(http.MethodDelete, path, nil, nil); r.status != http.StatusOK {
 		t.Fatalf("remove Co-HNSO template: %d %s", r.status, r.raw)
 	}
-	assertConfigured(co, false)
-	assertConfigured(o, true)
+	assertTemplateConfigured(t, co, path, false)
+	assertTemplateConfigured(t, o, path, true)
 	if _, exists := objects.puts["books/templates/"+q.jobs[1].UserID+"/statsbook.xlsx"]; exists {
 		t.Fatalf("Co-HNSO template object was not deleted from object storage")
 	}
 	if _, exists := objects.puts["books/templates/"+q.jobs[0].UserID+"/statsbook.xlsx"]; !exists {
 		t.Fatalf("owner template object should remain in object storage")
+	}
+}
+
+func mustPostStatus(t *testing.T, account *owner, path string, body any, wantStatus int) {
+	t.Helper()
+	if r := account.post(path, body); r.status != wantStatus {
+		t.Fatalf("POST %s: want %d, got %d %s", path, wantStatus, r.status, r.raw)
+	}
+}
+
+func assertTemplateConfigured(t *testing.T, account *owner, path string, want bool) {
+	t.Helper()
+	r := account.get(path)
+	if r.status != http.StatusOK || r.body["configured"] != want || r.body["workbook"] != nil {
+		t.Fatalf("template status: %d %s", r.status, r.raw)
+	}
+}
+
+func assertExportTemplateMarker(t *testing.T, co *owner, objects *memObjects, base, want string) {
+	t.Helper()
+	var status service.StatsbookStatus
+	co.into(co.get(base+"/statsbook"), &status)
+	key := strings.TrimSuffix(strings.TrimPrefix(status.URL, "https://private.example/"), "?sig")
+	data := objects.puts["books/"+key]
+	f, err := excelize.OpenReader(bytes.NewReader(data))
+	must(t, err)
+	defer f.Close()
+	marker, err := f.GetCellValue("Sheet1", "A1")
+	must(t, err)
+	if marker != want {
+		t.Fatalf("export used %q template, want %q", marker, want)
 	}
 }
 
@@ -370,18 +372,16 @@ func (m *memObjects) PresignStatsbookDownload(_ context.Context, key string) (st
 	return "https://private.example/" + key + "?sig", nil
 }
 
-func (m *memObjects) DeleteStatsbookExport(_ context.Context, key string) error {
-	delete(m.puts, m.bucket+"/"+key)
-	return nil
+func (m *memObjects) DeleteStatsbookExport(ctx context.Context, key string) error {
+	return m.DeleteSponsorAsset(ctx, key)
 }
 
 func (m *memObjects) PutStatsbookTemplate(_ context.Context, key string, body []byte) error {
 	return m.PutObject(context.Background(), m.bucket, key, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body)
 }
 
-func (m *memObjects) DeleteStatsbookTemplate(_ context.Context, key string) error {
-	delete(m.puts, m.bucket+"/"+key)
-	return nil
+func (m *memObjects) DeleteStatsbookTemplate(ctx context.Context, key string) error {
+	return m.DeleteStatsbookExport(ctx, key)
 }
 
 // Story: a one-period bout with a star pass and a fouled-out blocker is finalized; the worker fills the StatsBook's
