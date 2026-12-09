@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'preact/hooks';
 import { get } from '../state/api.js';
 import { boutStore, connectBout, ingest } from '../state/boutStore.js';
 import { startTicker, syncClock } from '../state/clockSync.js';
-import { Scoreboard } from '../components/Scoreboard.jsx';
+import { ClockText, Scoreboard } from '../components/Scoreboard.jsx';
 import { QrCode } from '../components/QrCode.jsx';
 import { onDialogLightDismiss } from '../components/dialogLightDismiss.js';
 import { useWakeLock } from '../components/wakeLock.js';
@@ -85,6 +85,14 @@ function PenaltiesModal({ state, teams }) {
   );
 }
 
+function resolveProjectorTheme(query) {
+  return query.has('light') || query.has('bright') || query.get('theme') === 'light' ? 'light' : 'dark';
+}
+
+function resolveProjectorProfile(query) {
+  return query.has('classic') || query.has('xga') || query.get('profile') === 'classic' ? 'classic' : 'modern';
+}
+
 // One route for every screen: container queries pick phone/tablet layouts; ?mode=arena and ?mode=overlay are opt-in.
 export function BoutView({ code, mode, query }) {
   const store = boutStore(`public:${code}`);
@@ -123,39 +131,71 @@ export function BoutView({ code, mode, query }) {
 
   if (error.value) return <main class="page"><h1>Scoreboard</h1><p class="error">{error.value}</p><a href="/">Try another code</a></main>;
   if (!snap) return <main class="page"><p class="muted">Loading…</p></main>;
-  const phase = store.state.value?.phase;
+  const s = store.state.value;
+  const phase = s?.phase;
   const overlay = mode === 'overlay';
   const led = mode === 'led';
-  const arena = mode === 'arena' || mode === 'projector';
+  const projector = mode === 'projector';
+  const arena = mode === 'arena' || projector;
+  const theme = projector ? resolveProjectorTheme(query) : undefined;
+  const projectorProfile = projector ? resolveProjectorProfile(query) : undefined;
+  const swap = query.has('swap') && query.get('swap') !== '0' ? 'true' : undefined;
   const ads = !led && (!overlay || query.get('sponsors') === '1');
   const takeover = arena && (phase === 'between_periods' || phase === 'official_timeout') && slides;
   const variant = ['lower-third', 'corner-bug', 'jam-banner'].find((v) => query.has(v)) ?? '';
+  const showStatusPill = !arena || store.final.value || (store.connection.value !== 'live' && store.connection.value !== 'polling');
 
   return (
-    <main class="scoreboard-shell" data-mode={mode} data-variant={variant}>
+    <main
+      class="scoreboard-shell"
+      data-mode={mode}
+      data-theme={theme}
+      data-projector={projectorProfile}
+      data-swap={swap}
+      data-variant={variant}
+    >
       {!overlay && !led && (
         <header class="board-head">
           <div class="board-title-group">
             <h1>{snap.title || `${snap.teams.home.name} vs ${snap.teams.away.name}`}</h1>
           </div>
           <Sponsor sponsor={presenting} class="presenting" />
-          <span class={`badge status-pill conn-${store.final.value ? 'final' : store.connection.value}`}>
-            <span class="status-dot" aria-hidden="true" />
-            {boardConnectionLabel(store.connection.value, store.final.value)}
-          </span>
+          {showStatusPill && (
+            <span class={`badge status-pill conn-${store.final.value ? 'final' : store.connection.value}`}>
+              <span class="status-dot" aria-hidden="true" />
+              {boardConnectionLabel(store.connection.value, store.final.value)}
+            </span>
+          )}
         </header>
       )}
-      <Scoreboard state={store.state} teams={snap.teams} />
-      {ads && <Sponsor sponsor={strip} class={overlay ? 'bug' : 'banner'} />}
+      <Scoreboard state={store.state} teams={snap.teams} isFinal={store.final.value} />
+      {!arena && ads && <Sponsor sponsor={strip} class={overlay ? 'bug' : 'banner'} />}
       {!overlay && !arena && !led && <PenaltiesModal state={store.state} teams={snap.teams} />}
       {arena && (
-        <div class="fan-link">
-          <QrCode value={`${location.origin}/b/${snap.short_code}`} size={58} label="Follow live scoreboard QR code" />
-          <span>Follow live: {location.host}/b/{snap.short_code}</span>
-        </div>
+        <footer class="venue-foot">
+          {ads ? <Sponsor sponsor={strip} class="banner" /> : <span />}
+          <div class="fan-link">
+            <QrCode value={`${location.origin}/b/${snap.short_code}`} size={58} label="Follow live scoreboard QR code" />
+            <span>Follow live: {location.host}/b/{snap.short_code}</span>
+          </div>
+        </footer>
       )}
       {takeover && (
         <aside class="intermission" aria-label="sponsor">
+          <div class="takeover-bar">
+            <span class="takeover-team" style={{ '--team': snap.teams.home.color_hex }}>
+              <span>{snap.teams.home.name}</span>
+              <strong>{s?.score?.home ?? 0}</strong>
+            </span>
+            <span class="takeover-clock">
+              <span class="takeover-phase">{phase === 'official_timeout' ? 'Timeout' : 'Intermission'}</span>
+              <ClockText state={store.state} clock={phase === 'official_timeout' ? 'timeout_clock' : 'period_clock'} />
+            </span>
+            <span class="takeover-team" style={{ '--team': snap.teams.away.color_hex }}>
+              <strong>{s?.score?.away ?? 0}</strong>
+              <span>{snap.teams.away.name}</span>
+            </span>
+          </div>
           <Sponsor sponsor={slides} class="full" />
         </aside>
       )}

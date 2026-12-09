@@ -165,10 +165,33 @@
       color: var(--accent-ink);
       font-weight: 700;
     }
+    &.power-jam {
+      background: var(--action);
+      border-color: color-mix(in oklch, var(--action) 78%, #fff);
+      color: var(--action-ink);
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
     &.box-badge {
       background: color-mix(in oklch, var(--warn) 18%, var(--surface-2));
       border-color: color-mix(in oklch, var(--warn) 55%, var(--line));
       color: var(--warn);
+    }
+    &.box-jammer {
+      background: color-mix(in oklch, var(--danger) 24%, var(--surface-2));
+      border-color: var(--danger);
+      color: var(--danger-ink);
+      font-weight: 800;
+    }
+    &.overtime-badge,
+    &.timeout-detail {
+      background: color-mix(in oklch, var(--warn) 22%, var(--surface-2));
+      border-color: var(--warn);
+      color: var(--warn);
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
     }
   }
 
@@ -540,6 +563,10 @@
     box-shadow: 0 0 10px var(--warn);
   }
 
+  .phase-detail {
+    justify-content: center;
+  }
+
   .clock-stack {
     display: grid;
     gap: 0.45rem;
@@ -751,9 +778,76 @@
   .intermission {
     position: fixed;
     inset: 0;
+    z-index: 20;
     display: grid;
-    place-items: center;
+    grid-template-rows: auto 1fr;
+    align-items: center;
+    justify-items: center;
+    gap: 1rem;
+    padding: 1.25rem 1.75rem;
     background: var(--bg);
+  }
+
+  .takeover-bar {
+    inline-size: 100%;
+    max-inline-size: 1400px;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.65rem 1.25rem;
+    border-radius: var(--radius);
+    background: var(--surface);
+    border: 2px solid var(--line-strong);
+  }
+
+  .takeover-team {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.75rem;
+    font-family: var(--font-display);
+    font-size: clamp(20px, 2.6cqi, 42px);
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    border-inline-start: 8px solid var(--team, var(--line));
+    padding-inline-start: 0.75rem;
+
+    &:last-child {
+      justify-content: flex-end;
+      border-inline-start: 0;
+      border-inline-end: 8px solid var(--team, var(--line));
+      padding-inline-start: 0;
+      padding-inline-end: 0.75rem;
+    }
+
+    & strong {
+      font-size: 1.25em;
+      font-variant-numeric: tabular-nums;
+    }
+  }
+
+  .takeover-clock {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.75rem;
+    padding: 0.25rem 0.9rem;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+
+    & .clock-num {
+      font-size: clamp(24px, 3cqi, 48px);
+      color: var(--warn);
+    }
+  }
+
+  .takeover-phase {
+    font-family: var(--font-display);
+    font-size: clamp(16px, 1.8cqi, 28px);
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
   }
 
   /* NSO controls: no double-tap zoom or text selection mid-jam, and every target at least 64px. */
@@ -1413,10 +1507,24 @@
     margin-block-start: 0.75rem;
   }
 
+  .venue-foot {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 1rem;
+  }
+
+  .venue-foot .sponsor.banner {
+    margin-block-start: 0;
+    justify-content: flex-start;
+  }
+
+  .venue-foot .fan-link {
+    grid-column: 2;
+    justify-self: end;
+  }
+
   .fan-link {
-    position: fixed;
-    inset-block-end: 1rem;
-    inset-inline-end: 1.25rem;
     display: inline-flex;
     align-items: center;
     gap: 0.65rem;
@@ -1470,6 +1578,12 @@
         grid-column: 3;
         grid-row: 1;
       }
+      :scope[data-swap='true'] .home {
+        grid-column: 3;
+      }
+      :scope[data-swap='true'] .away {
+        grid-column: 1;
+      }
       .score-num {
         font-size: clamp(68px, 13cqi, 196px);
       }
@@ -1486,8 +1600,8 @@
     display: grid;
     grid-template-rows: auto 1fr auto;
     align-items: stretch;
-    gap: 1.25rem;
-    padding: 1.75rem 2.25rem 4.25rem;
+    gap: 1.15rem;
+    padding: 1.5rem 2rem;
     background:
       radial-gradient(ellipse 60% 50% at 15% 20%, oklch(35% 0.12 20 / 0.16), transparent 70%),
       radial-gradient(ellipse 60% 50% at 85% 20%, oklch(45% 0.12 240 / 0.16), transparent 70%),
@@ -1544,17 +1658,251 @@
     }
   }
 
-  /* Gym Projector mode: bright #ffffff canvas + #000000 ink & borders so overhead gym lights can't wash it out. */
+  /* Projector views across projector generations:
+   *   default (?mode=projector)         -> Modern Laser 3LCD/DLP & dimmed venues (pure flat #000, zero gradients)
+   *   &light  (?mode=projector&light)   -> Older UHP lamp DLP/3LCD in bright overhead-lit gyms (pure #fff + #000 ink)
+   *   &classic (?mode=projector&classic)-> Legacy 4:3 XGA (1024x768) soft-optics projectors (top-clock + wide 2-col scores)
+   */
   .scoreboard-shell[data-mode='projector'] {
-    color-scheme: light;
-    background: #fff;
-    color: #000;
     min-block-size: 100dvh;
     overflow: hidden;
     display: grid;
     grid-template-rows: auto 1fr auto;
+    align-items: stretch;
     gap: 1rem;
-    padding: 1.5rem 2rem 4rem;
+    padding: clamp(1rem, 2.2cqi, 1.85rem) clamp(1.25rem, 2.8cqi, 2.4rem);
+
+    & .board-head {
+      margin-block-end: 0;
+      padding-block-end: 0.55rem;
+    }
+    & .board-wrap {
+      align-content: stretch;
+      grid-template-rows: 1fr;
+    }
+    & .board-grid {
+      align-items: stretch;
+      gap: 1.15rem;
+    }
+    & .team-card {
+      padding: 0 0 1.25rem;
+      gap: 0.75rem;
+      align-content: start;
+      border-block-start: 0;
+      box-shadow: none;
+    }
+    & .team-header {
+      inline-size: 100%;
+      padding: 0.85rem 1rem;
+      background-color: var(--team, #1e293b);
+      color: #fff;
+    }
+    & .team-name {
+      font-size: clamp(30px, 4cqi, 72px);
+      color: inherit;
+    }
+    & .score-num {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: center;
+      gap: 0.16em;
+      font-size: clamp(96px, 16.5cqi, 240px);
+      text-shadow: none;
+      padding-inline: 0.5rem;
+      margin-block: auto;
+    }
+    & .score-jam-pts {
+      position: static;
+      font-size: 0.28em;
+      padding: 0.12em 0.34em;
+      border-radius: 8px;
+      line-height: 1.05;
+    }
+    & .team-meta,
+    & .team-box {
+      padding-inline: 0.85rem;
+    }
+    & .clocks {
+      padding: 1.15rem 1.4rem;
+      gap: 0.85rem;
+      min-inline-size: clamp(260px, 24cqi, 440px);
+      box-shadow: none;
+    }
+    & .phase-line {
+      font-size: clamp(18px, 2.1cqi, 36px);
+      padding: 0.3rem 0.95rem;
+    }
+    & .clock-stack {
+      gap: 0.75rem;
+    }
+    & .clock-tile {
+      padding: 0.55rem 0.85rem;
+      border-radius: var(--radius-sm);
+    }
+    & .clock-label {
+      font-size: clamp(16px, 1.7cqi, 26px);
+      letter-spacing: 0.12em;
+    }
+    & .clock-num {
+      font-size: clamp(50px, 7.6cqi, 124px);
+    }
+    & .clock-bar {
+      inline-size: 100%;
+      block-size: 10px;
+    }
+    & .score-bar {
+      display: none;
+    }
+    & .badge {
+      font-size: clamp(16px, 1.65cqi, 28px);
+      padding-block: 0.25rem;
+      padding-inline: 0.75rem;
+    }
+  }
+
+  /* Dynamic WCAG text contrast on projector team color bands (RCS CIE XYZ fallback + contrast-color()). */
+  @supports (color: color(from red xyz x y z)) and (opacity: sign(1)) {
+    .scoreboard-shell[data-mode='projector'] .team-header {
+      --wcag-y-threshold: 0.17913;
+      --y: max(0, sign(var(--wcag-y-threshold) - y));
+      color: color(from var(--team, #1e293b) xyz calc(var(--y) * 0.9505) var(--y) calc(var(--y) * 1.089));
+    }
+  }
+
+  @supports (color: contrast-color(red)) {
+    .scoreboard-shell[data-mode='projector'] .team-header {
+      color: contrast-color(var(--team, #1e293b));
+    }
+  }
+
+  /* Generation 1: Modern Laser 3LCD/DLP & dimmed venues — pure flat #000 canvas, vivid flat accents. */
+  .scoreboard-shell[data-mode='projector'][data-theme='dark'] {
+    color-scheme: only dark;
+    background: #000;
+    color: #fff;
+
+    & .board-head {
+      border-block-end: 2px solid #444;
+    }
+    & .team-card {
+      background: #0a0a0a;
+      border: 3px solid #444;
+    }
+    & .team-header {
+      border-block-end: 3px solid #444;
+    }
+    & .team-card[data-lead='true'] {
+      border-color: #22c55e;
+      outline: 3px solid #22c55e;
+      outline-offset: -3px;
+    }
+    & .team-card[data-power-jam='true'] {
+      border-color: #ffb800;
+    }
+    & .team-card[data-timeout='true'] {
+      border-color: #ffd026;
+    }
+    & .score-num {
+      color: #fff;
+    }
+    & .score-jam-pts {
+      background: #1f2937;
+      color: #e5e7eb;
+      border: 2px solid #4b5563;
+    }
+    & .clocks {
+      background: #0a0a0a;
+      border: 3px solid #444;
+    }
+    & .phase-line {
+      background: #141414;
+      border: 2px solid #666;
+      color: #fff;
+    }
+    & .clock-label {
+      color: #d4d4d8;
+    }
+    & .period-tile {
+      background: #141414;
+      border: 2px solid #3f3f46;
+    }
+    & .period-tile .clock-num {
+      color: #fff;
+    }
+    & .jam-tile {
+      background: #042f3a;
+      border: 2px solid #38e8ff;
+    }
+    & .jam-tile .clock-label,
+    & .jam-tile .clock-num {
+      color: #38e8ff;
+    }
+    & .lineup-tile,
+    & .timeout-tile {
+      background: #332400;
+      border: 2px solid #ffd026;
+    }
+    & .lineup-tile .clock-label,
+    & .lineup-tile .clock-num,
+    & .timeout-tile .clock-label,
+    & .timeout-tile .clock-num {
+      color: #ffd026;
+    }
+    & .clock-bar {
+      background: #27272a;
+    }
+    & .jam-tile .clock-bar-fill {
+      background: #38e8ff;
+    }
+    & .lineup-tile .clock-bar-fill {
+      background: #ffd026;
+    }
+    & .badge {
+      background: #141414;
+      border: 2px solid #666;
+      color: #fff;
+    }
+    & .badge.lead {
+      background: #16a34a;
+      border-color: #4ade80;
+      color: #000;
+    }
+    & .badge.power-jam {
+      background: #ffb800;
+      border-color: #fde047;
+      color: #000;
+    }
+    & .badge.box-badge {
+      background: #2e2100;
+      border-color: #ffd026;
+      color: #ffd026;
+    }
+    & .badge.box-jammer {
+      background: #7f1d1d;
+      border-color: #f87171;
+      color: #fff;
+    }
+    & .fan-link {
+      background: #0a0a0a;
+      border: 2px solid #666;
+      color: #fff;
+    }
+    & .intermission {
+      background: #000;
+      color: #fff;
+    }
+    & .takeover-bar {
+      background: #0a0a0a;
+      border-color: #666;
+    }
+  }
+
+  /* Generation 2: Bright Gym / Older UHP Lamp DLP & 3LCD — pure #fff canvas + #000 ink to beat overhead lights. */
+  .scoreboard-shell[data-mode='projector'][data-theme='light'] {
+    color-scheme: only light;
+    background: #fff;
+    color: #000;
 
     & .board-head {
       border-block-end: 3px solid #000;
@@ -1562,60 +1910,91 @@
     & .team-card {
       background: #fff;
       border: 3px solid #000;
-      padding-block-start: calc(1.1rem + 18px);
-      box-shadow: inset 0 16px 0 var(--team, #000), inset 0 18px 0 #000;
+    }
+    & .team-header {
+      border-block-end: 3px solid #000;
     }
     & .team-card[data-lead='true'] {
-      box-shadow: 0 0 0 3px #15803d;
+      border-color: #15803d;
+      outline: 4px solid #15803d;
+      outline-offset: -4px;
+    }
+    & .team-card[data-power-jam='true'] {
+      outline: 4px solid #b45309;
+      outline-offset: -4px;
+    }
+    & .score-num {
+      color: #000;
+    }
+    & .score-jam-pts {
+      background: #f3f4f6;
+      color: #000;
+      border: 2px solid #000;
     }
     & .clocks {
       background: #fff;
       border: 3px solid #000;
-      box-shadow: none;
-    }
-    & .team-name {
-      font-size: clamp(32px, 4.2cqi, 78px);
-      color: #000;
     }
     & .phase-line {
       background: #f3f4f6;
       border: 2.5px solid #000;
-      font-size: clamp(22px, 2.5cqi, 46px);
       color: #000;
     }
     & .phase-dot {
       background: #000;
       box-shadow: none;
     }
-    & .clock-label {
-      color: #222;
+    & .period-tile {
+      background: #fff;
+      border: 2.5px solid #000;
     }
-    & .score-num {
-      font-size: clamp(96px, 17cqi, 240px);
+    & .period-tile .clock-label {
+      color: #111;
+    }
+    & .period-tile .clock-num {
       color: #000;
-      text-shadow: none;
     }
-    & .score-jam-pts {
-      color: #333;
+    /* Invert active sub-clock tile to solid black so Period vs. Jam/Lineup/Timeout pops even on low-contrast lamps. */
+    & .sub-tile {
+      background: #000;
+      border: 2.5px solid #000;
     }
-    & .clock-num {
-      font-size: clamp(48px, 7.8cqi, 124px);
-      color: #000;
+    & .jam-tile .clock-label,
+    & .jam-tile .clock-num {
+      color: #fff;
+    }
+    & .lineup-tile .clock-label,
+    & .lineup-tile .clock-num,
+    & .timeout-tile .clock-label,
+    & .timeout-tile .clock-num {
+      color: #fde047;
     }
     & .clock-bar {
-      background: #d1d5db;
+      background: #4b5563;
     }
-    & .clock-bar-fill {
-      background: #000;
+    & .jam-tile .clock-bar-fill {
+      background: #fff;
+    }
+    & .lineup-tile .clock-bar-fill {
+      background: #fde047;
     }
     & .badge {
       background: #fff;
-      border: 2px solid #000;
+      border: 2.5px solid #000;
       color: #000;
-      font-size: clamp(16px, 1.7cqi, 30px);
     }
     & .badge.lead {
       background: #15803d;
+      border-color: #000;
+      color: #fff;
+    }
+    & .badge.power-jam {
+      background: #fde047;
+      border-color: #000;
+      color: #000;
+    }
+    & .badge.star-pass {
+      background: #0369a1;
       border-color: #000;
       color: #fff;
     }
@@ -1624,18 +2003,25 @@
       border-color: #000;
       color: #000;
     }
+    & .badge.box-jammer {
+      background: #b91c1c;
+      border-color: #000;
+      color: #fff;
+    }
+    & .badge.overtime-badge,
+    & .badge.timeout-detail {
+      background: #000;
+      border-color: #000;
+      color: #fde047;
+    }
     & .status-pill {
       background: #fff;
-      border: 2px solid #000;
+      border: 2.5px solid #000;
       color: #000;
     }
     & .status-dot {
       background: #16a34a;
       box-shadow: none;
-    }
-    & .score-bar {
-      background: #e5e7eb;
-      border: 2px solid #000;
     }
     & .fan-link {
       background: #fff;
@@ -1644,6 +2030,87 @@
     }
     & .intermission {
       background: #fff;
+      color: #000;
+    }
+    & .takeover-bar {
+      background: #fff;
+      border: 3px solid #000;
+      color: #000;
+    }
+    & .takeover-clock {
+      background: #000;
+      color: #fde047;
+    }
+    & .takeover-phase {
+      color: #fff;
+    }
+  }
+
+  /* Generation 3: Classic 4:3 XGA (1024x768) & soft-optics projectors — top clock bar + wide 2-column scores. */
+  .scoreboard-shell[data-mode='projector'][data-projector='classic'] {
+    grid-template-rows: 1fr auto;
+    padding: clamp(1rem, 3cqi, 2rem);
+
+    & .board-head {
+      display: none;
+    }
+    & .board-grid {
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: auto 1fr;
+      gap: 1rem;
+    }
+    & .clocks {
+      grid-column: 1 / -1;
+      grid-row: 1;
+      min-inline-size: 0;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.75rem 1.25rem;
+      gap: 0.75rem 1.25rem;
+    }
+    & .phase-line {
+      margin-inline: 0;
+      font-size: clamp(20px, 2.6cqi, 36px);
+    }
+    & .clock-stack {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.85rem;
+      margin-inline-start: auto;
+    }
+    & .clock-tile {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 0.55rem;
+      padding: 0.35rem 0.9rem;
+    }
+    & .clock-num {
+      font-size: clamp(44px, 6.2cqi, 88px);
+    }
+    & .home {
+      grid-column: 1;
+      grid-row: 2;
+    }
+    & .away {
+      grid-column: 2;
+      grid-row: 2;
+    }
+    &[data-swap='true'] .home {
+      grid-column: 2;
+    }
+    &[data-swap='true'] .away {
+      grid-column: 1;
+    }
+    & .score-num {
+      font-size: clamp(112px, 20cqi, 260px);
+    }
+    /* Fine pips and 10px progress bars blur on soft 1024x768 optics; keep bold digits and text badges. */
+    & .pips,
+    & .clock-bar {
+      display: none;
     }
   }
 

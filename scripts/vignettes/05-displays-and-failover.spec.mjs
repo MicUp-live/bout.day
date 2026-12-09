@@ -46,21 +46,37 @@ test('all venue/broadcast displays, intermission sponsors, offline outbox flush,
     title: 'Venue Displays & Broadcast Overlays',
     shortTitle: 'Displays & Broadcast',
     phase: 'Venue & Fans',
-    summary: 'Every spectator, arena, and stream mode from one /b/:code URL: Arena TV, white Projector, Low-res LED, OBS Lower-Third & Corner Bug, Fan Phone + Penalties modal, and Intermission sponsors.',
+    summary: 'Every spectator, arena, projector generation, and stream mode from one /b/:code URL: Arena TV, Projector (Dark Laser, Bright Gym Lamp, and 4:3 XGA Classic), Low-res LED, OBS Lower-Third & Corner Bug, Fan Phone + Penalties modal, and Intermission sponsors.',
   });
 
-  const projector = await device(VIEWPORTS.projector, `/b/${code}?mode=projector`);
+  const projectorDark = await device(VIEWPORTS.projector, `/b/${code}?mode=projector`);
+  const projectorLight = await device(VIEWPORTS.projector, `/b/${code}?mode=projector&light`);
+  const projectorClassic = await device(VIEWPORTS.projectorXga, `/b/${code}?mode=projector&classic`);
   const led = await device(VIEWPORTS.led, `/b/${code}?mode=led`);
   const obsCorner = await device(VIEWPORTS.wide, `/b/${code}?mode=overlay&sponsors=1&corner-bug`);
-  await expect(projector.page.getByTestId('score-home')).toHaveText('4');
+  await expect(projectorDark.page.getByTestId('score-home')).toHaveText('4');
+  await expect(projectorLight.page.getByTestId('score-home')).toHaveText('4');
+  await expect(projectorClassic.page.getByTestId('score-home')).toHaveText('4');
   await expect(led.page.getByTestId('score-home')).toHaveText('4');
   await expect(obsCorner.page.getByTestId('score-home')).toHaveText('4');
 
   await wt.step(
-    'Arena TV (1080p), Gym Projector (light mode), and Low-res LED (640×360)',
-    { arena: fans.arena, projector: projector.page, led: led.page },
+    'Arena TV (1080p) and Low-res LED (640×360)',
+    { arena: fans.arena, led: led.page },
     {
-      summary: 'Open full-screen displays in any browser tab: obsidian Arena TV for 1080p/4K screens, high-contrast white Projector for bright gyms, and ad-free oversized digits for low-res LED walls.',
+      summary: 'Open full-screen displays in any browser tab: obsidian Arena TV for 1080p/4K screens and ad-free oversized digits for low-res LED walls.',
+      roles: ['displays', 'hnso'],
+    },
+  );
+  await wt.step(
+    'Projector Views Across Generations: Dark Laser, Bright Gym Lamp, and 4:3 XGA Classic',
+    {
+      'projector-dark': projectorDark.page,
+      'projector-light': projectorLight.page,
+      'projector-classic-4x3': projectorClassic.page,
+    },
+    {
+      summary: 'Match your venue hardware: flat #000 Dark for modern laser projectors and dimmed rinks, #fff Bright Gym for older lamp DLP/3LCD projectors under overhead lights, and 4:3 Classic (1024×768) for legacy soft-optics halls. Append &swap=1 on any display to flip team sides.',
       roles: ['displays', 'hnso'],
     },
   );
@@ -93,7 +109,9 @@ test('all venue/broadcast displays, intermission sponsors, offline outbox flush,
   );
   await fans.phone.getByRole('button', { name: 'Close' }).click();
 
-  await projector.context.close();
+  await projectorDark.context.close();
+  await projectorLight.context.close();
+  await projectorClassic.context.close();
   await led.context.close();
   await obsCorner.context.close();
 

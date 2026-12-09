@@ -625,7 +625,9 @@ function CrewHub({ ctx, boutId, code, search }) {
         <span class="muted">Displays</span>
         <a class="chip-link" href={`/b/${code}`} target="_blank" rel="noopener">Fans</a>
         <a class="chip-link" href={`/b/${code}?mode=arena`} target="_blank" rel="noopener">Arena TV</a>
-        <a class="chip-link" href={`/b/${code}?mode=projector`} target="_blank" rel="noopener">Projector</a>
+        <a class="chip-link" href={`/b/${code}?mode=projector`} target="_blank" rel="noopener">Projector (Dark)</a>
+        <a class="chip-link" href={`/b/${code}?mode=projector&light`} target="_blank" rel="noopener">Projector (Bright gym)</a>
+        <a class="chip-link" href={`/b/${code}?mode=projector&classic`} target="_blank" rel="noopener">Projector (4:3)</a>
         <a class="chip-link" href={`/b/${code}?mode=led`} target="_blank" rel="noopener">Low-res LED</a>
         <a class="chip-link" href={`/b/${code}?mode=overlay&sponsors=1&lower-third`} target="_blank" rel="noopener">OBS overlay</a>
       </div>

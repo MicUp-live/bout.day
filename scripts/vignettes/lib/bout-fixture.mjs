@@ -13,6 +13,7 @@ export const VIEWPORTS = {
   tallPortrait: { width: 480, height: 1000 },
   wide: { width: 1920, height: 1080 },
   projector: { width: 1280, height: 720 },
+  projectorXga: { width: 1024, height: 768 },
   led: { width: 640, height: 360 },
 };
 

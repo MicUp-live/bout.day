@@ -18,7 +18,7 @@ test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeou
   });
   const arena = (await device(VIEWPORTS.wide, `/b/${code}?mode=arena`)).page;
   const fan = (await device(VIEWPORTS.phone, `/b/${code}`)).page;
-  const projector = (await device(VIEWPORTS.projector, `/b/${code}?mode=projector`)).page;
+  const projector = (await device(VIEWPORTS.projector, `/b/${code}?mode=projector&light`)).page;
   const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
   const jt = await claim(VIEWPORTS.phone, 'jt', 'Drew');
   const sk = await claim(VIEWPORTS.tablet, 'sk', 'Casey');
