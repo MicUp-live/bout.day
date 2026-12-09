@@ -212,66 +212,72 @@ func validateTemplateArchive(data []byte) error {
 	var readBytes int64
 	hasContentTypes := false
 	for _, f := range zr.File {
-		if f.Name == "" || strings.HasPrefix(f.Name, "/") || strings.Contains(f.Name, "\\") {
-			return fmt.Errorf("%w: invalid archive entry %q", ErrUnsupportedTemplate, f.Name)
+		isCT, err := validateArchiveEntry(f, seen, &declaredBytes, &readBytes)
+		if err != nil {
+			return err
 		}
-		for seg := range strings.SplitSeq(f.Name, "/") {
-			if seg == ".." {
-				return fmt.Errorf("%w: invalid archive entry %q", ErrUnsupportedTemplate, f.Name)
-			}
-		}
-		lower := strings.ToLower(f.Name)
-		if _, dup := seen[lower]; dup {
-			return fmt.Errorf("%w: duplicate archive entry %q", ErrUnsupportedTemplate, f.Name)
-		}
-		seen[lower] = struct{}{}
-		if f.UncompressedSize64 > maxTemplateUnzipBytes || declaredBytes > maxTemplateUnzipBytes-f.UncompressedSize64 {
-			return fmt.Errorf("%w: workbook exceeds uncompressed size limit", ErrUnsupportedTemplate)
-		}
-		declaredBytes += f.UncompressedSize64
-		if hasForbiddenArchiveEntry(lower) {
-			return fmt.Errorf("%w: disallowed archive entry %q", ErrTemplateActiveContent, f.Name)
-		}
-		switch {
-		case lower == "[content_types].xml":
+		if isCT {
 			hasContentTypes = true
-			raw, err := readBoundedZipEntry(f, &readBytes)
-			if err != nil {
-				return err
-			}
-			if err := validateContentTypes(raw); err != nil {
-				return err
-			}
-		case strings.HasSuffix(lower, ".rels"):
-			raw, err := readBoundedZipEntry(f, &readBytes)
-			if err != nil {
-				return err
-			}
-			if err := validateRelationships(f.Name, raw); err != nil {
-				return err
-			}
-		case strings.HasSuffix(lower, ".vml"):
-			raw, err := readBoundedZipEntry(f, &readBytes)
-			if err != nil {
-				return err
-			}
-			if err := validateVML(f.Name, raw); err != nil {
-				return err
-			}
-		case lower == "xl/workbook.xml":
-			raw, err := readBoundedZipEntry(f, &readBytes)
-			if err != nil {
-				return err
-			}
-			if err := validateWorkbookXML(raw); err != nil {
-				return err
-			}
 		}
 	}
 	if !hasContentTypes {
 		return fmt.Errorf("%w: missing [Content_Types].xml", ErrUnsupportedTemplate)
 	}
 	return nil
+}
+
+func validateArchiveEntry(f *zip.File, seen map[string]struct{}, declaredBytes *uint64, readBytes *int64) (bool, error) {
+	if err := validateArchiveEntryPath(f.Name); err != nil {
+		return false, err
+	}
+	lower := strings.ToLower(f.Name)
+	if _, dup := seen[lower]; dup {
+		return false, fmt.Errorf("%w: duplicate archive entry %q", ErrUnsupportedTemplate, f.Name)
+	}
+	seen[lower] = struct{}{}
+	if f.UncompressedSize64 > maxTemplateUnzipBytes || *declaredBytes > maxTemplateUnzipBytes-f.UncompressedSize64 {
+		return false, fmt.Errorf("%w: workbook exceeds uncompressed size limit", ErrUnsupportedTemplate)
+	}
+	*declaredBytes += f.UncompressedSize64
+	if hasForbiddenArchiveEntry(lower) {
+		return false, fmt.Errorf("%w: disallowed archive entry %q", ErrTemplateActiveContent, f.Name)
+	}
+	return validateArchiveEntryContent(f, lower, readBytes)
+}
+
+func validateArchiveEntryPath(name string) error {
+	if name == "" || strings.HasPrefix(name, "/") || strings.Contains(name, "\\") {
+		return fmt.Errorf("%w: invalid archive entry %q", ErrUnsupportedTemplate, name)
+	}
+	for seg := range strings.SplitSeq(name, "/") {
+		if seg == ".." {
+			return fmt.Errorf("%w: invalid archive entry %q", ErrUnsupportedTemplate, name)
+		}
+	}
+	return nil
+}
+
+func validateArchiveEntryContent(f *zip.File, lower string, readBytes *int64) (bool, error) {
+	var validator func([]byte) error
+	isContentTypes := false
+	switch {
+	case lower == "[content_types].xml":
+		isContentTypes = true
+		validator = validateContentTypes
+	case strings.HasSuffix(lower, ".rels"):
+		validator = func(raw []byte) error { return validateRelationships(f.Name, raw) }
+	case strings.HasSuffix(lower, ".vml"):
+		validator = func(raw []byte) error { return validateVML(f.Name, raw) }
+	case lower == "xl/workbook.xml":
+		validator = validateWorkbookXML
+	default:
+		return false, nil
+	}
+	raw, err := readBoundedZipEntry(f, readBytes)
+	if err != nil {
+		return false, err
+	}
+	return isContentTypes, validator(raw)
 }
 
 func readBoundedZipEntry(f *zip.File, totalRead *int64) ([]byte, error) {
