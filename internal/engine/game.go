@@ -180,6 +180,12 @@ func (g *Game) startJam(serverNowMs int64) error {
 	return nil
 }
 
+func resumePeriodClock(serverNowMs int64, state *GameState) {
+	if !state.InOvertime && state.PeriodClock.BaseMs > 0 {
+		state.PeriodClock = state.PeriodClock.StartAt(serverNowMs)
+	}
+}
+
 func (g *Game) advancePhaseForJamStart(serverNowMs int64, state *GameState, continuation bool) (bool, error) {
 	switch {
 	case continuation && (state.Phase == PhaseBetweenPeriods || state.Phase == PhaseRegulationEnded):
@@ -211,20 +217,16 @@ func (g *Game) advancePhaseForJamStart(serverNowMs int64, state *GameState, cont
 		if state.Period == 0 {
 			state.Period = 1
 			state.PeriodClock = countdown(g.rules.PeriodDurationMs).StartAt(serverNowMs)
-		} else if !state.InOvertime && state.PeriodClock.BaseMs > 0 {
-			state.PeriodClock = state.PeriodClock.StartAt(serverNowMs)
+		} else {
+			resumePeriodClock(serverNowMs, state)
 		}
 		return false, nil
 	case state.Phase == PhaseAfterTimeout:
 		// The period clock stays at zero during overtime and is not restarted after the timeout.
-		if !state.InOvertime && state.PeriodClock.BaseMs > 0 {
-			state.PeriodClock = state.PeriodClock.StartAt(serverNowMs)
-		}
+		resumePeriodClock(serverNowMs, state)
 		return g.postTimeoutStartLate(serverNowMs), nil
 	case state.Phase == PhaseRegulationEnded:
-		if !state.InOvertime && state.PeriodClock.BaseMs > 0 {
-			state.PeriodClock = state.PeriodClock.StartAt(serverNowMs)
-		}
+		resumePeriodClock(serverNowMs, state)
 		return false, nil
 	default:
 		return false, ErrInvalidTransition
