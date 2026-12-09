@@ -48,7 +48,7 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
       'Head NSO sign-in',
       { login: hnso },
       {
-        summary: 'Only the Head NSO holds an account (username-only, zero PII)—volunteers never need accounts or passwords.',
+        summary: 'Only the Head NSO holds an account (username-only, no personal information required)—volunteers never need accounts or passwords.',
         roles: ['hnso'],
       },
     );
@@ -57,12 +57,12 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
     await hnso.getByRole('button', { name: 'Sign in', exact: true }).click();
   } else {
     await hnso.getByRole('button', { name: 'Create an account' }).click();
-    await expect(hnso.getByText(/We don’t want your PII/)).toBeVisible();
+    await expect(hnso.getByText(/We don’t want your Personal Information/)).toBeVisible();
     await wt.step(
       'Head NSO account creation and sign-in',
       { login: hnso },
       {
-        summary: 'We don’t want your PII: only the Head NSO creates a username-only account (no email required) to manage teams, sponsors, and bouts—volunteers join with a bout PIN.',
+        summary: 'We don’t want your Personal Information: only the Head NSO creates a username-only account (such as DerbyName@League, no email required) to manage teams, sponsors, and bouts—volunteers join with a bout PIN.',
         roles: ['hnso'],
       },
     );

@@ -211,7 +211,7 @@ export const REFERENCE_GUIDES = [
     category: 'Reference Guides',
     summary: 'Get from zero to a live arena scoreboard and connected NSO crew in under 5 minutes.',
     body: `
-      <p>bout.day runs entirely in modern browsers—no local server installs or LAN IP configuration required. <strong>We don’t want your PII:</strong> Head NSO accounts use a plain username (no email collected or sent), and volunteers never create accounts at all.</p>
+      <p>bout.day runs entirely in modern browsers—no local server installs or LAN IP configuration required. <strong>We don’t want your Personal Information:</strong> Head NSO accounts use a plain username such as <code>DerbyName@League</code> (no email collected or sent), and volunteers never create accounts at all.</p>
       <ol class="guide-list">
         <li><strong>Sign in as Head NSO:</strong> Go to <code>/login</code>, create an account with any username (or sign in with password/passkey—existing users can sign in with their previous email as their username), and open your Dashboard. Click your username in the top bar anytime to open <strong>Account &amp; Security</strong> (<code>/profile</code>) to rename your username, add passkeys, save one-time recovery codes, upload a StatsBook template, or permanently delete your account.</li>
         <li><strong>Create &amp; Edit Teams &amp; Sponsors:</strong> Add Home and Away teams with hex colors and skater rosters (<code>number name</code> per line)—use <strong>Edit roster</strong> anytime to update saved teams. Optionally upload PNG/WebP/JPEG sponsor banners or intermission slides.</li>
@@ -309,7 +309,7 @@ export const REFERENCE_GUIDES = [
       <h3>Can we run multiple bouts at the same time?</h3>
       <p>Yes. Every bout has its own short code, PIN, station leases, and real-time channel—multiple tracks can run simultaneously without interfering.</p>
       <h3>Why does bout.day ask for a username instead of an email?</h3>
-      <p><strong>We don’t want your PII.</strong> bout.day never sends or requires email—pick any handle or derby name when signing up, and save your one-time recovery codes in <strong>Account &amp; Security</strong> (<code>/profile</code>). If you created an account earlier with an email address, that email is now your username and you can switch it to a non-PII handle anytime on <code>/profile</code>.</p>
+      <p><strong>We don’t want your Personal Information.</strong> bout.day never sends or requires email—pick any handle such as <code>DerbyName@League</code> when signing up, and save your one-time recovery codes in <strong>Account &amp; Security</strong> (<code>/profile</code>). If you created an account earlier with an email address, that email is now your username and you can switch away from it anytime on <code>/profile</code>.</p>
       <h3>How do I delete a bout or delete my account (right to forget)?</h3>
       <p>Bout owners can delete any bout from the <strong>Dashboard</strong> using its <strong>Delete</strong> button—this permanently removes the bout, its scores, penalties, lineups, role locks, and any exported StatsBook while keeping saved teams and sponsors. To erase your entire profile, open <strong>Account &amp; Security</strong> (<code>/profile</code>) and use <strong>Delete account</strong> with username confirmation to permanently delete your credentials, passkeys, recovery codes, StatsBook template, teams, sponsors, owned bouts, and Co-HNSO links.</p>
     `,
