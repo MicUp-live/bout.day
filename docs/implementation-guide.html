@@ -699,6 +699,11 @@ CREATE TABLE IF NOT EXISTS statsbook_exports (
   status       TEXT NOT NULL, -- queued | ready | failed
   s3_key       TEXT,
   updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS user_statsbook_templates (
+  user_id      TEXT PRIMARY KEY,
+  s3_key       TEXT NOT NULL  -- private templates/{user_id}/statsbook.xlsx
 );</pre>
     </div>
   </section>
@@ -883,9 +888,14 @@ type Broadcaster interface {
             <td>Atomically sets <code>bouts.status = 'final'</code> and runs <code>UPDATE bout_role_leases SET lease_epoch = lease_epoch + 1 WHERE bout_id = $1</code></td>
           </tr>
           <tr>
+            <td><code>GET</code> / <code>PUT</code> / <code>DELETE /api/auth/statsbook-template</code></td>
+            <td>HNSO / Co-HNSO</td>
+            <td>Validates blank US Letter/A4 WFTDA workbook (rejects bout data, macros, active content) and stores it privately in S3 at <code>templates/{user_id}/statsbook.xlsx</code>; never served back for download</td>
+          </tr>
+          <tr>
             <td><code>POST</code> &amp; <code>GET /api/bouts/:id/statsbook</code></td>
-            <td>HNSO (<code>owner_id</code>)</td>
-            <td>Enqueues SQS <code>excelize</code> worker on bout final; <code>GET</code> returns short-lived S3 pre-signed download URL</td>
+            <td>HNSO / Co-HNSO</td>
+            <td>Enqueues SQS <code>excelize</code> worker using the requesting official's template (request-ID fenced); <code>GET</code> returns short-lived S3 pre-signed download URL for <code>statsbooks/*</code></td>
           </tr>
           <tr>
             <td><code>WSS /public/{bout_id}</code>, <code>/nso/{bout_id}</code>, <code>/hnso/{bout_id}</code></td>
@@ -919,7 +929,7 @@ type Broadcaster interface {
           <tr>
             <td><code>infra/cloudfront.tf</code>, <code>s3.tf</code>, <code>acm.tf</code>, <code>route53.tf</code></td>
             <td>CloudFront, S3 (OAC+CORS), ACM, Route 53</td>
-            <td>Ordered behaviors: (1) <code>/api/bouts/*/public-snapshot</code> 2s zero-cookie cache; (2) <code>/api/*</code> managed <code>CachingDisabled</code> + <code>AllViewerExceptHostHeader</code> (never forward <code>Host</code>); (3) <code>/sponsors/*</code> <code>immutable</code> + <code>nosniff</code>; (4) default S3 SPA behavior with <code>viewer-request</code> CloudFront Function rewriting extensionless paths to <code>/index.html</code> (never use distribution-wide <code>custom_error_response</code> 403/404-&gt;200). Separate private S3 bucket (7-day lifecycle, no CF) for StatsBooks; S3 CORS for <code>POST</code>; <code>acm.tf</code> uses <code>us-east-1</code> provider alias</td>
+            <td>Ordered behaviors: (1) <code>/api/bouts/*/public-snapshot</code> 2s zero-cookie cache; (2) <code>/api/*</code> managed <code>CachingDisabled</code> + <code>AllViewerExceptHostHeader</code> (never forward <code>Host</code>); (3) <code>/sponsors/*</code> <code>immutable</code> + <code>nosniff</code>; (4) default S3 SPA behavior with <code>viewer-request</code> CloudFront Function rewriting extensionless paths to <code>/index.html</code> (never use distribution-wide <code>custom_error_response</code> 403/404-&gt;200). Separate private S3 bucket (no CF): <code>statsbooks/</code> exports expire after 7 days (5-min presigned GET), while per-HNSO <code>templates/{user_id}/statsbook.xlsx</code> persist privately (API Put/Delete, worker Get only); S3 CORS for <code>POST</code>; <code>acm.tf</code> uses <code>us-east-1</code> provider alias</td>
           </tr>
           <tr>
             <td><code>infra/apigateway.tf</code></td>
