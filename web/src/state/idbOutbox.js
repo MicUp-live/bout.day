@@ -72,48 +72,56 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
     return flush();
   }
 
+  async function sendNext(next) {
+    try {
+      const { data } = await api(`/api/bouts/${boutId}/commands`, {
+        method: 'POST', body: next.cmd, token: token(), headers: { 'Idempotency-Key': next.key },
+      });
+      await remove(next.seq);
+      const rest = await pending(queueKey);
+      setCount(rest.length);
+      onResult?.(data, rest.length > 0);
+      return true;
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.status >= 500 || err.status === 429) {
+        // Network failure or transient server/rate-limit error: keep the queue and retry with the same Idempotency-Key.
+        if (!disposed) retryTimer = setTimeout(flush, 1500);
+        return false;
+      }
+      if (err.code === 'LEASE_STALE' || err.code === 'BOUT_FINAL' || err.status === 401) {
+        await clear(queueKey);
+        setCount(0);
+        onDemote?.(err);
+        return false;
+      }
+      await remove(next.seq);
+      if (err.code === 'DRIFT_EXCEEDED') onResync?.(err);
+      onDrop?.(next.cmd, err);
+      return true;
+    }
+  }
+
+  async function syncRemainingCount() {
+    flushing = false;
+    try {
+      const rest = await pending(queueKey);
+      if (!disposed) setCount(rest.length);
+    } catch {
+      // Ignore IDB errors during teardown.
+    }
+  }
+
   async function flush() {
     if (flushing || disposed) return;
     flushing = true;
     clearTimeout(retryTimer);
     try {
-      for (;;) {
-        if (disposed) break;
+      while (!disposed) {
         const [next] = await pending(queueKey);
-        if (!next) break;
-        try {
-          const { data } = await api(`/api/bouts/${boutId}/commands`, {
-            method: 'POST', body: next.cmd, token: token(), headers: { 'Idempotency-Key': next.key },
-          });
-          await remove(next.seq);
-          const rest = await pending(queueKey);
-          setCount(rest.length);
-          onResult?.(data, rest.length > 0);
-        } catch (err) {
-          if (!(err instanceof ApiError) || err.status >= 500 || err.status === 429) {
-            // Network failure or transient server/rate-limit error: keep the queue and retry with the same Idempotency-Key.
-            if (!disposed) retryTimer = setTimeout(flush, 1500);
-            break;
-          }
-          if (err.code === 'LEASE_STALE' || err.code === 'BOUT_FINAL' || err.status === 401) {
-            await clear(queueKey);
-            setCount(0);
-            onDemote?.(err);
-            break;
-          }
-          await remove(next.seq);
-          if (err.code === 'DRIFT_EXCEEDED') onResync?.(err);
-          onDrop?.(next.cmd, err);
-        }
+        if (!next || !(await sendNext(next))) break;
       }
     } finally {
-      flushing = false;
-      try {
-        const rest = await pending(queueKey);
-        if (!disposed) setCount(rest.length);
-      } catch {
-        // Ignore IDB errors during teardown.
-      }
+      await syncRemainingCount();
     }
   }
 

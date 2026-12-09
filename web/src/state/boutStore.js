@@ -50,31 +50,33 @@ export function ingest(store, delta) {
   if (delta.type) store.lastEvent.value = delta;
 }
 
+async function catchUpBout({ boutId, code, realtime, token, store }) {
+  try {
+    if (token) {
+      const page = await get(`/api/bouts/${boutId}/events?after_ts=${store.lastEventTs.value}`, { token });
+      for (const ev of page.events ?? []) {
+        if (ev.event_id && !rememberEvent(store.seenEvents, ev.event_id)) continue;
+        if (ev.type) store.lastEvent.value = ev;
+      }
+      ingest(store, { state: page.state, last_event_ts: page.last_event_ts });
+    } else {
+      const snap = await get(`/api/bouts/${code}/public-snapshot`);
+      store.snapshot.value = snap;
+      ingest(store, { state: snap.state, last_event_ts: snap.last_event_ts });
+      if (snap.status === 'final') store.final.value = true;
+    }
+    if (!realtime && store.connection.value === 'offline') {
+      store.connection.value = 'polling';
+    }
+  } catch {
+    store.connection.value = 'offline';
+  }
+}
+
 // connectBout keeps a store current: AppSync when the deployment has it, polling otherwise (local mode). After any
 // reconnect, spectators re-read the CDN-cached public snapshot and NSO consoles replay events after their last timestamp.
 export function connectBout({ boutId, code, realtime, token, store, isBusy }) {
-  const catchUp = async () => {
-    try {
-      if (token) {
-        const page = await get(`/api/bouts/${boutId}/events?after_ts=${store.lastEventTs.value}`, { token });
-        for (const ev of page.events ?? []) {
-          if (ev.event_id && !rememberEvent(store.seenEvents, ev.event_id)) continue;
-          if (ev.type) store.lastEvent.value = ev;
-        }
-        ingest(store, { state: page.state, last_event_ts: page.last_event_ts });
-      } else {
-        const snap = await get(`/api/bouts/${code}/public-snapshot`);
-        store.snapshot.value = snap;
-        ingest(store, { state: snap.state, last_event_ts: snap.last_event_ts });
-        if (snap.status === 'final') store.final.value = true;
-      }
-      if (!realtime && store.connection.value === 'offline') {
-        store.connection.value = 'polling';
-      }
-    } catch {
-      store.connection.value = 'offline';
-    }
-  };
+  const catchUp = () => catchUpBout({ boutId, code, realtime, token, store });
   if (!realtime) {
     store.connection.value = 'polling';
     const id = setInterval(catchUp, 2000);

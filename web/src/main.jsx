@@ -36,23 +36,30 @@ addEventListener('click', (e) => {
   navigate(url.pathname + url.search);
 });
 
+const STATIC_ROUTE_TITLES = {
+  login: 'Sign In — bout.day',
+  dashboard: 'Dashboard — bout.day',
+  profile: 'Account & Security — bout.day',
+};
+
+function boutRouteTitle(parts) {
+  const code = parts[1].toUpperCase();
+  if (parts[2] === 'coach') {
+    const label = parts[3] === 'join' || !parts[3] ? 'Join Bench Coach' : (roleNames[parts[3]] ?? 'Bench Coach');
+    return `${label} (${code}) — bout.day`;
+  }
+  if (parts[2] === 'nso') {
+    if (parts[3] === 'join' || !parts[3]) return `Join NSO Crew (${code}) — bout.day`;
+    if (parts[3] === 'hnso') return `Head NSO (${code}) — bout.day`;
+    return `${roleNames[parts[3]] ?? parts[3]} (${code}) — bout.day`;
+  }
+  return `${code} Scoreboard — bout.day`;
+}
+
 function routeTitle(parts) {
   if (parts.length === 0) return 'bout.day — Live Roller Derby Scoreboards';
-  if (parts[0] === 'login') return 'Sign In — bout.day';
-  if (parts[0] === 'dashboard') return 'Dashboard — bout.day';
-  if (parts[0] === 'profile') return 'Account & Security — bout.day';
-  if (parts[0] === 'b' && parts[1]) {
-    const code = parts[1].toUpperCase();
-    if (parts[2] === 'coach') {
-      return parts[3] === 'join' || !parts[3] ? `Join Bench Coach (${code}) — bout.day` : `${roleNames[parts[3]] ?? 'Bench Coach'} (${code}) — bout.day`;
-    }
-    if (parts[2] === 'nso') {
-      if (parts[3] === 'join' || !parts[3]) return `Join NSO Crew (${code}) — bout.day`;
-      if (parts[3] === 'hnso') return `Head NSO (${code}) — bout.day`;
-      return `${roleNames[parts[3]] ?? parts[3]} (${code}) — bout.day`;
-    }
-    return `${code} Scoreboard — bout.day`;
-  }
+  if (STATIC_ROUTE_TITLES[parts[0]]) return STATIC_ROUTE_TITLES[parts[0]];
+  if (parts[0] === 'b' && parts[1]) return boutRouteTitle(parts);
   return 'Not Found — bout.day';
 }
 
