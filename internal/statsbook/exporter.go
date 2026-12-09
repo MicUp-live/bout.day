@@ -299,31 +299,36 @@ func fillScoreTrips(w *writer, ctx scoreJamContext) {
 	}
 	var overflow [2][]string
 	for k := startK; k <= len(s.Trips); k++ {
-		before, after := tripSplitPoints(s.Trips[k-1], k, s.StarPassTrip)
-		preSP := s.StarPassTrip == 0 || k <= s.StarPassTrip
-		postSP := ctx.jamHasSP && s.StarPassTrip != 0 && k >= s.StarPassTrip
-		if k >= 10 {
-			if preSP {
-				overflow[0] = append(overflow[0], strconv.Itoa(before))
-			}
-			if postSP {
-				overflow[1] = append(overflow[1], strconv.Itoa(after))
-			}
-			continue
-		}
-		col := ctx.base + 5 + k
-		if preSP {
-			w.set(sheetScore, col, ctx.row, before)
-		}
-		if postSP {
-			w.set(sheetScore, col, ctx.row+1, after)
-		}
+		fillScoreTrip(w, ctx, k, &overflow)
 	}
 	if len(overflow[0]) > 0 {
 		w.formula(sheetScore, ctx.base+15, ctx.row, strings.Join(overflow[0], "+"))
 	}
 	if ctx.jamHasSP && s.StarPassTrip != 0 && len(overflow[1]) > 0 {
 		w.formula(sheetScore, ctx.base+15, ctx.row+1, strings.Join(overflow[1], "+"))
+	}
+}
+
+func fillScoreTrip(w *writer, ctx scoreJamContext, k int, overflow *[2][]string) {
+	s := ctx.score
+	before, after := tripSplitPoints(s.Trips[k-1], k, s.StarPassTrip)
+	preSP := s.StarPassTrip == 0 || k <= s.StarPassTrip
+	postSP := ctx.jamHasSP && s.StarPassTrip != 0 && k >= s.StarPassTrip
+	if k >= 10 {
+		if preSP {
+			overflow[0] = append(overflow[0], strconv.Itoa(before))
+		}
+		if postSP {
+			overflow[1] = append(overflow[1], strconv.Itoa(after))
+		}
+		return
+	}
+	col := ctx.base + 5 + k
+	if preSP {
+		w.set(sheetScore, col, ctx.row, before)
+	}
+	if postSP {
+		w.set(sheetScore, col, ctx.row+1, after)
 	}
 }
 
