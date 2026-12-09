@@ -810,6 +810,23 @@ func (s *Service) SponsorUploadURL(ctx context.Context, sess Session, contentTyp
 	return s.objects.PresignSponsorUpload(ctx, key, contentType, size)
 }
 
+func replacedSponsorAssetKey(ctx context.Context, tx store.Tx, userID, sponsorID, newAssetKey string) (string, error) {
+	if sponsorID == "" {
+		return "", nil
+	}
+	prev, err := tx.Sponsor(ctx, userID, sponsorID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if prev.AssetKey != "" && prev.AssetKey != newAssetKey {
+		return prev.AssetKey, nil
+	}
+	return "", nil
+}
+
 func (s *Service) UpsertSponsor(ctx context.Context, sess Session, in SponsorInput) (SponsorView, error) {
 	name, ok := cleanText(in.Name, 80)
 	if !ok || name == "" || !slices.Contains(sponsorTiers, in.Tier) || !validAssetKey(sess.UserID, in.AssetKey) || !validClickURL(in.ClickURL) ||
@@ -828,13 +845,10 @@ func (s *Service) UpsertSponsor(ctx context.Context, sess Session, in SponsorInp
 	}
 	var oldAssetKey string
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		oldAssetKey = ""
-		if in.SponsorID != "" {
-			if prev, err := tx.Sponsor(ctx, sess.UserID, in.SponsorID); err == nil && prev.AssetKey != "" && prev.AssetKey != sp.AssetKey {
-				oldAssetKey = prev.AssetKey
-			} else if err != nil && !errors.Is(err, store.ErrNotFound) {
-				return err
-			}
+		var err error
+		oldAssetKey, err = replacedSponsorAssetKey(ctx, tx, sess.UserID, in.SponsorID, sp.AssetKey)
+		if err != nil {
+			return err
 		}
 		return tx.UpsertSponsor(ctx, sp)
 	})
