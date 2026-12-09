@@ -76,26 +76,7 @@ func TestAuthCookieTransportPolicy(t *testing.T) {
 			body := map[string]string{}
 			assertCookie := func(r response, status int, name, path string, clear bool) {
 				t.Helper()
-				if r.status != status {
-					t.Fatalf("want %d, got %d %s", status, r.status, r.raw)
-				}
-				cookies := (&http.Response{Header: r.header}).Cookies()
-				if len(cookies) != 1 {
-					t.Fatalf("want one %s cookie, got %v", name, cookies)
-				}
-				cookie := cookies[0]
-				if cookie.Name != name || cookie.Path != path || cookie.Secure != tc.secure ||
-					!cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
-					t.Fatalf("want %s cookie with path %s, Secure=%t, HttpOnly and SameSite=Lax, got %s",
-						name, path, tc.secure, cookie)
-				}
-				if clear {
-					if cookie.MaxAge >= 0 || cookie.Value != "" {
-						t.Fatalf("%s cookie must be cleared", name)
-					}
-				} else if cookie.MaxAge <= 0 || cookie.Value == "" {
-					t.Fatalf("%s cookie must carry a value and a positive lifetime", name)
-				}
+				assertTransportCookie(t, r, status, name, path, tc.secure, clear)
 			}
 
 			assertCookie(browser.post("/api/auth/register", credentials), http.StatusOK, service.SessionCookie, "/", false)
@@ -113,6 +94,32 @@ func TestAuthCookieTransportPolicy(t *testing.T) {
 			assertCookie(browser.post(passkeyPath+"/login/options", body), http.StatusOK, service.WebAuthnCookie, passkeyPath, false)
 			assertCookie(browser.post(passkeyPath+"/login/verify", body), http.StatusBadRequest, service.WebAuthnCookie, passkeyPath, true)
 		})
+	}
+}
+
+func assertTransportCookie(t *testing.T, r response, status int, name, path string, secure, clear bool) {
+	t.Helper()
+	if r.status != status {
+		t.Fatalf("want %d, got %d %s", status, r.status, r.raw)
+	}
+	cookies := (&http.Response{Header: r.header}).Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("want one %s cookie, got %v", name, cookies)
+	}
+	cookie := cookies[0]
+	if cookie.Name != name || cookie.Path != path || cookie.Secure != secure ||
+		!cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("want %s cookie with path %s, Secure=%t, HttpOnly and SameSite=Lax, got %s",
+			name, path, secure, cookie)
+	}
+	if clear {
+		if cookie.MaxAge >= 0 || cookie.Value != "" {
+			t.Fatalf("%s cookie must be cleared", name)
+		}
+		return
+	}
+	if cookie.MaxAge <= 0 || cookie.Value == "" {
+		t.Fatalf("%s cookie must carry a value and a positive lifetime", name)
 	}
 }
 
