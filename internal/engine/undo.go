@@ -217,27 +217,32 @@ func (g *Game) restoreBoxServedAnchors(saved []BoxTrip, checkAtMs int64) {
 	}
 }
 
+func (g *Game) isOverflowBlockerSeat(trip *BoxTrip, checkAtMs int64) bool {
+	return !trip.Ended && !trip.InQueue && trip.Role != RoleJammer &&
+		g.occupiedBlockerSeatsExcluding(g.boxTrips, trip.Team, checkAtMs, trip.ID) >= 2
+}
+
 func (g *Game) requeueOverflowBlockers(saved []BoxTrip, checkAtMs int64, jamActive bool) {
 	// Queue overflow Blockers created during the undone transition first so prior seated Blockers keep their seats.
 	for i := len(saved); i < len(g.boxTrips); i++ {
 		trip := &g.boxTrips[i]
-		if !trip.Ended && !trip.InQueue && trip.Role != RoleJammer && g.occupiedBlockerSeatsExcluding(g.boxTrips, trip.Team, checkAtMs, trip.ID) >= 2 {
+		if g.isOverflowBlockerSeat(trip, checkAtMs) {
 			queueRewoundTrip(trip, checkAtMs, trip.RemovedFromPlay && jamActive)
 		}
 	}
 	for i := range saved {
 		trip := &g.boxTrips[i]
-		if !trip.Ended && saved[i].InQueue && !trip.InQueue && trip.Role != RoleJammer && g.occupiedBlockerSeatsExcluding(g.boxTrips, trip.Team, checkAtMs, trip.ID) >= 2 {
+		if saved[i].InQueue && g.isOverflowBlockerSeat(trip, checkAtMs) {
 			queueRewoundTrip(trip, checkAtMs, saved[i].StandingBesideBox)
 		}
 	}
 	// Enforce the 2-Blocker seat cap even when a standing trip's seat was taken and reclaimed during the undone transition.
 	for i := len(g.boxTrips) - 1; i >= 0; i-- {
 		trip := &g.boxTrips[i]
-		if trip.Ended || trip.InQueue || trip.Role == RoleJammer || (trip.Standing && trip.RemainingMs(checkAtMs) <= standingCueWindowMs) {
+		if trip.Standing && trip.RemainingMs(checkAtMs) <= standingCueWindowMs {
 			continue
 		}
-		if g.occupiedBlockerSeatsExcluding(g.boxTrips, trip.Team, checkAtMs, trip.ID) >= 2 {
+		if g.isOverflowBlockerSeat(trip, checkAtMs) {
 			queueRewoundTrip(trip, checkAtMs, trip.RemovedFromPlay && jamActive)
 		}
 	}
