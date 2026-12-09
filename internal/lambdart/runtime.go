@@ -54,15 +54,7 @@ func Serve(ctx context.Context, base string, client *http.Client, h Handler) err
 		if trace := resp.Header.Get("Lambda-Runtime-Trace-Id"); trace != "" {
 			_ = os.Setenv("_X_AMZN_TRACE_ID", trace)
 		}
-		ictx := ctx
-		var cancel context.CancelFunc
-		if ms, err := strconv.ParseInt(resp.Header.Get("Lambda-Runtime-Deadline-Ms"), 10, 64); err == nil {
-			ictx, cancel = context.WithDeadline(ctx, time.UnixMilli(ms))
-		}
-		out, herr := invoke(ictx, h, event)
-		if cancel != nil {
-			cancel()
-		}
+		out, herr := invokeWithDeadline(ctx, h, resp.Header.Get("Lambda-Runtime-Deadline-Ms"), event)
 		path, body := base+"/invocation/"+id+"/response", out
 		if herr != nil {
 			slog.Error("invocation failed", "request_id", id, "error", herr)
@@ -82,6 +74,15 @@ func Serve(ctx context.Context, base string, client *http.Client, h Handler) err
 		r.Body.Close()
 	}
 	return ctx.Err()
+}
+
+func invokeWithDeadline(ctx context.Context, h Handler, deadlineHeader string, event []byte) ([]byte, error) {
+	if ms, err := strconv.ParseInt(deadlineHeader, 10, 64); err == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, time.UnixMilli(ms))
+		defer cancel()
+	}
+	return invoke(ctx, h, event)
 }
 
 func invoke(ctx context.Context, h Handler, event json.RawMessage) (out []byte, err error) {
