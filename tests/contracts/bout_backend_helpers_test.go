@@ -79,8 +79,13 @@ func newBackendWith(t *testing.T, configure func(*service.Config, *service.Handl
 	svc, err := service.New(cfg)
 	must(t, err)
 	b.svc = svc
-	// TLS because the session cookie is Secure and cookiejar withholds Secure cookies from plain http.
-	b.api = httptest.NewTLSServer(service.NewHandler(svc, hcfg))
+	handler := service.NewHandler(svc, hcfg)
+	// The cookie jar withholds Secure cookies from plain HTTP.
+	if hcfg.InsecureCookies {
+		b.api = httptest.NewServer(handler)
+	} else {
+		b.api = httptest.NewTLSServer(handler)
+	}
 	t.Cleanup(b.api.Close)
 	return b
 }

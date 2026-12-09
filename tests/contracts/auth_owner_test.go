@@ -56,6 +56,65 @@ func TestHeadNSOPasswordOnlyAccountLifecycle(t *testing.T) {
 	}
 }
 
+func TestAuthCookieTransportPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		origin string
+		secure bool
+	}{
+		{"hosted HTTPS", "https://bout.day", true},
+		{"explicit local HTTP", "http://localhost", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newBackendWith(t, func(_ *service.Config, h *service.HandlerConfig) {
+				h.SiteOrigin = tc.origin
+				h.InsecureCookies = !tc.secure
+			})
+			browser := b.browser(t)
+			credentials := map[string]string{"email": "cookie-" + randomID() + "@example.org", "password": ownerPassword}
+			body := map[string]string{}
+			assertCookie := func(r response, status int, name, path string, clear bool) {
+				t.Helper()
+				if r.status != status {
+					t.Fatalf("want %d, got %d %s", status, r.status, r.raw)
+				}
+				cookies := (&http.Response{Header: r.header}).Cookies()
+				if len(cookies) != 1 {
+					t.Fatalf("want one %s cookie, got %v", name, cookies)
+				}
+				cookie := cookies[0]
+				if cookie.Name != name || cookie.Path != path || cookie.Secure != tc.secure ||
+					!cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
+					t.Fatalf("want %s cookie with path %s, Secure=%t, HttpOnly and SameSite=Lax, got %s",
+						name, path, tc.secure, cookie)
+				}
+				if clear {
+					if cookie.MaxAge >= 0 || cookie.Value != "" {
+						t.Fatalf("%s cookie must be cleared", name)
+					}
+				} else if cookie.MaxAge <= 0 || cookie.Value == "" {
+					t.Fatalf("%s cookie must carry a value and a positive lifetime", name)
+				}
+			}
+
+			assertCookie(browser.post("/api/auth/register", credentials), http.StatusOK, service.SessionCookie, "/", false)
+			if me := browser.get("/api/auth/me"); me.status != http.StatusOK {
+				t.Fatalf("session cookie must authenticate over %s: %d %s", tc.origin, me.status, me.raw)
+			}
+			const passkeyPath = "/api/auth/passkeys"
+			assertCookie(browser.post(passkeyPath+"/register/options", body), http.StatusOK, service.WebAuthnCookie, passkeyPath, false)
+			assertCookie(browser.post(passkeyPath+"/register/verify", body), http.StatusBadRequest, service.WebAuthnCookie, passkeyPath, true)
+
+			assertCookie(browser.post("/api/auth/logout", body), http.StatusOK, service.SessionCookie, "/", true)
+			if me := browser.get("/api/auth/me"); me.status != http.StatusUnauthorized {
+				t.Fatalf("session cookie must be cleared after logout, got %d", me.status)
+			}
+			assertCookie(browser.post(passkeyPath+"/login/options", body), http.StatusOK, service.WebAuthnCookie, passkeyPath, false)
+			assertCookie(browser.post(passkeyPath+"/login/verify", body), http.StatusBadRequest, service.WebAuthnCookie, passkeyPath, true)
+		})
+	}
+}
+
 // Story: a malicious page in another tab tries to drive the Head NSO's cookie: a cross-site Origin, a missing Origin, or a
 // form-encoded body are all refused before anything changes.
 func TestCookieMutationsRequireSameOriginJSON(t *testing.T) {

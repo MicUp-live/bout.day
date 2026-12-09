@@ -1,5 +1,10 @@
 # bout.day
 
+[![SonarCloud Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=MicUp-live_jamline&metric=alert_status)](https://sonarcloud.io/project/overview?id=MicUp-live_jamline)
+[![SonarCloud Reliability Rating](https://sonarcloud.io/api/project_badges/measure?project=MicUp-live_jamline&metric=reliability_rating)](https://sonarcloud.io/project/overview?id=MicUp-live_jamline)
+[![SonarCloud Security Rating](https://sonarcloud.io/api/project_badges/measure?project=MicUp-live_jamline&metric=security_rating)](https://sonarcloud.io/project/overview?id=MicUp-live_jamline)
+[![SonarCloud Maintainability Rating](https://sonarcloud.io/api/project_badges/measure?project=MicUp-live_jamline&metric=sqale_rating)](https://sonarcloud.io/project/overview?id=MicUp-live_jamline)
+
 bout.day (formerly JamLine) is a modern, serverless flat-track roller derby scoreboard and NSO officiating suite built with **Go 1.26**, **Preact + Signals**, **Amazon Aurora DSQL**, and **AWS AppSync Events**.
 
 Inspired by the upstream [CRG ScoreBoard (`rollerderby/scoreboard`)](https://github.com/rollerderby/scoreboard), bout.day replaces the legacy local Java/Jetty server with a zero-install browser PWA designed to run live bouts from any phone, tablet, laptop, TV, gym projector, LED matrix, or OBS broadcast overlay.
