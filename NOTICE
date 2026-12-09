@@ -1,0 +1,10 @@
+bout.day (JamLine)
+
+CRG ScoreBoard
+https://github.com/rollerderby/scoreboard
+Copyright (C) 2008-2012 Mr Temper <MrTemper@CarolinaRollergirls.com>
+Copyright (C) 2012-2022 The CRG developers
+
+bout.day adapts selected rules behavior and contract test cases from
+CRG ScoreBoard under its Apache License, Version 2.0 option.
+See LICENSE for the license text.

@@ -119,12 +119,12 @@ jobs:
             -ldflags="-s -w -buildid= -X main.version=${VERSION}" \
             -o "dist/stage/jamline${{ matrix.ext }}" \
             ./cmd/local
-          cp LICENSE README.md dist/stage/
+          cp LICENSE NOTICE README.md dist/stage/
           ASSET="jamline_${VERSION}_${GOOS}_${GOARCH}"
           if [[ "${{ matrix.archive }}" == "zip" ]]; then
-            (cd dist/stage && zip -q "../${ASSET}.zip" "jamline${{ matrix.ext }}" LICENSE README.md)
+            (cd dist/stage && zip -q "../${ASSET}.zip" "jamline${{ matrix.ext }}" LICENSE NOTICE README.md)
           else
-            tar -czf "dist/${ASSET}.tar.gz" -C dist/stage "jamline${{ matrix.ext }}" LICENSE README.md
+            tar -czf "dist/${ASSET}.tar.gz" -C dist/stage "jamline${{ matrix.ext }}" LICENSE NOTICE README.md
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

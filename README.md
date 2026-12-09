@@ -91,3 +91,4 @@ mise run infra:deploy
 bout.day's flat-track ruleset behavior and StatsBook export structure owe a huge debt to the volunteers behind [CRG ScoreBoard (`rollerderby/scoreboard`)](https://github.com/rollerderby/scoreboard).
 
 Licensed under the [Apache License, Version 2.0](LICENSE).
+See [NOTICE](NOTICE) for CRG ScoreBoard attribution.
