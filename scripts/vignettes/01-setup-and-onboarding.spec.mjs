@@ -42,29 +42,31 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
 
   await hnso.getByRole('link', { name: 'Sign in' }).click();
   await expect(hnso).toHaveURL(/\/login$/);
-  if (process.env.JAMLINE_HNSO_EMAIL && process.env.JAMLINE_HNSO_PASSWORD) {
+  const presetUser = process.env.JAMLINE_HNSO_USERNAME || process.env.JAMLINE_HNSO_EMAIL;
+  if (presetUser && process.env.JAMLINE_HNSO_PASSWORD) {
     await wt.step(
       'Head NSO sign-in',
       { login: hnso },
       {
-        summary: 'Only the Head NSO holds an account—volunteers never need passwords or email verification.',
+        summary: 'Only the Head NSO holds an account (username-only, zero PII)—volunteers never need accounts or passwords.',
         roles: ['hnso'],
       },
     );
-    await hnso.getByLabel('Email').fill(process.env.JAMLINE_HNSO_EMAIL);
+    await hnso.getByLabel('Username').fill(presetUser);
     await hnso.getByLabel('Password', { exact: true }).fill(process.env.JAMLINE_HNSO_PASSWORD);
     await hnso.getByRole('button', { name: 'Sign in', exact: true }).click();
   } else {
     await hnso.getByRole('button', { name: 'Create an account' }).click();
+    await expect(hnso.getByText(/We don’t want your PII/)).toBeVisible();
     await wt.step(
       'Head NSO account creation and sign-in',
       { login: hnso },
       {
-        summary: 'Only the Head NSO creates an account to manage teams, sponsors, and bouts—volunteers join with a bout PIN.',
+        summary: 'We don’t want your PII: only the Head NSO creates a username-only account (no email required) to manage teams, sponsors, and bouts—volunteers join with a bout PIN.',
         roles: ['hnso'],
       },
     );
-    await hnso.getByLabel('Email').fill(`hnso-${Date.now()}@example.test`);
+    await hnso.getByLabel('Username').fill(`hnso-${Date.now()}`);
     await hnso.getByLabel('Password', { exact: true }).fill('correct horse battery');
     await hnso.getByLabel('Confirm password').fill('correct horse battery');
     await hnso.getByRole('button', { name: 'Create account' }).click();
@@ -74,15 +76,16 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
   await hnso.locator('header a[href="/profile"]').click();
   await expect(hnso).toHaveURL(/\/profile$/);
   await expect(hnso.getByRole('heading', { name: 'Account & Security' })).toBeVisible();
-  if (!process.env.JAMLINE_HNSO_EMAIL) {
+  await expect(hnso.getByRole('heading', { name: 'Delete account' })).toBeVisible();
+  if (!presetUser) {
     await hnso.getByRole('button', { name: 'Generate recovery codes' }).click();
     await expect(hnso.getByRole('list', { name: 'One-time recovery codes' })).toBeVisible();
   }
   await wt.step(
-    'Account & Security: passkeys, recovery codes, and password management',
+    'Account & Security: username, passkeys, recovery codes, password, and account deletion',
     { profile: hnso },
     {
-      summary: 'Head NSOs can register passkeys (Touch ID, Face ID, Windows Hello, or security keys), generate one-time account recovery codes for password resets on /login, or change their password.',
+      summary: 'Head NSOs can update their username (including migrating away from an older email handle), register passkeys, generate one-time recovery codes for password resets on /login, upload a StatsBook template, change their password, or permanently delete their account and all owned data (right to forget).',
       roles: ['hnso'],
     },
   );
@@ -104,6 +107,17 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
 
   const boutForm = hnso.locator('form', { has: hnso.getByRole('heading', { name: 'New bout' }) });
   await boutForm.getByLabel('Away').selectOption({ label: 'Track Titans' });
+  await boutForm.getByLabel('Title').fill('Scratch Bout');
+  await boutForm.getByRole('button', { name: 'Create bout' }).click();
+  const scratchRow = hnso.getByRole('listitem').filter({ hasText: 'Scratch Bout' });
+  await expect(scratchRow).toBeVisible();
+  await scratchRow.getByRole('button', { name: 'Delete' }).click();
+  const deleteBoutDlg = hnso.getByRole('dialog', { name: /Delete bout Scratch Bout/ });
+  await expect(deleteBoutDlg).toBeVisible();
+  await deleteBoutDlg.getByRole('button', { name: 'Delete bout' }).click();
+  await expect(scratchRow).toHaveCount(0);
+
+  await boutForm.getByLabel('Away').selectOption({ label: 'Track Titans' });
   await boutForm.getByLabel('Title').fill('Season Opener');
   await boutForm.getByLabel('Venue').fill('Roller Dome');
   await boutForm.getByLabel('Sanctioning body').fill('WFTDA');
@@ -112,13 +126,14 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
   await boutForm.getByRole('button', { name: 'Create bout' }).click();
   const boutRow = hnso.getByRole('listitem').filter({ hasText: 'Season Opener' });
   await expect(boutRow).toBeVisible();
+  await expect(boutRow.getByRole('button', { name: 'Delete' })).toBeVisible();
   const code = (await boutRow.locator('.badge').first().textContent()).trim();
   expect(code).toMatch(/^[2-9A-HJ-NP-Z]{6}$/);
   await wt.step(
     'Dashboard with teams, sponsors, and newly created bout',
     { dashboard: hnso },
     {
-      summary: 'Create reusable teams (hex jersey colors + pasteable rosters), upload optional fan/intermission sponsor graphics, and launch a bout with a unique 6-character code.',
+      summary: 'Create reusable teams (hex jersey colors + pasteable rosters), upload optional fan/intermission sponsor graphics, launch a bout with a unique 6-character code, or delete unneeded bouts you own.',
       roles: ['hnso'],
     },
   );
@@ -162,28 +177,28 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
   const shareDlg = hnso.getByRole('dialog', { name: 'Share Head NSO Access' });
   await hnso.getByRole('button', { name: 'Share HNSO' }).click();
   await expect(shareDlg).toBeVisible();
-  if (!process.env.JAMLINE_HNSO_EMAIL) {
-    const coEmail = `co-hnso-${Date.now()}@example.test`;
+  if (!presetUser) {
+    const coUser = `co-hnso-${Date.now()}`;
     const coCtx = await browser.newContext();
     try {
       const origin = new URL(hnso.url()).origin;
       const regRes = await coCtx.request.post(`${origin}/api/auth/register`, {
         headers: { Origin: origin },
-        data: { email: coEmail, password: 'correct horse battery', password_confirm: 'correct horse battery' },
+        data: { username: coUser, password: 'correct horse battery', password_confirm: 'correct horse battery' },
       });
       expect(regRes.ok()).toBe(true);
     } finally {
       await coCtx.close();
     }
-    await shareDlg.getByLabel('Co-HNSO email').fill(coEmail);
+    await shareDlg.getByLabel('Co-HNSO username').fill(coUser);
     await shareDlg.getByRole('button', { name: 'Add Co-HNSO' }).click();
-    await expect(shareDlg.getByText(coEmail)).toBeVisible();
+    await expect(shareDlg.getByText(coUser)).toBeVisible();
   }
   await wt.step(
     'Share Head NSO access with a Co-HNSO',
     { 'hnso-share': hnso },
     {
-      summary: 'Add another bout.day account by email as a Co-HNSO so they see the bout on their Dashboard and can approve crew, run Master Control, finalize, and export the StatsBook.',
+      summary: 'Add another bout.day account by username as a Co-HNSO so they see the bout on their Dashboard and can approve crew, run Master Control, finalize, and export the StatsBook.',
       roles: ['hnso'],
     },
   );
@@ -347,4 +362,27 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
   await masterTake.getByRole('button', { name: 'Take control' }).click();
   await expect(scoring.getByText('Open · Ready')).toBeVisible();
   expect(revokeRequests).toEqual(['sk1', 'sk2', 'sk2']);
+
+  if (!presetUser) {
+    const temp = await device(VIEWPORTS.tablet, '/login');
+    const tp = temp.page;
+    const tempUser = `forget-${Date.now()}`;
+    await tp.getByRole('button', { name: 'Create an account' }).click();
+    await tp.getByLabel('Username').fill(tempUser);
+    await tp.getByLabel('Password', { exact: true }).fill('correct horse battery');
+    await tp.getByLabel('Confirm password').fill('correct horse battery');
+    await tp.getByRole('button', { name: 'Create account' }).click();
+    await expect(tp).toHaveURL(/\/dashboard$/);
+    await tp.locator('header a[href="/profile"]').click();
+    await expect(tp).toHaveURL(/\/profile$/);
+    await tp.getByRole('button', { name: 'Delete account' }).click();
+    const deleteAcctDlg = tp.getByRole('dialog', { name: /Delete your account permanently/ });
+    await expect(deleteAcctDlg).toBeVisible();
+    const confirmBtn = deleteAcctDlg.getByRole('button', { name: 'Permanently delete account' });
+    await expect(confirmBtn).toBeDisabled();
+    await deleteAcctDlg.getByLabel(/Type your username/).fill(tempUser);
+    await expect(confirmBtn).toBeEnabled();
+    await confirmBtn.click();
+    await expect(tp).toHaveURL(/\/login$/);
+  }
 });

@@ -46,18 +46,18 @@ export const ROLE_GUIDES = [
     'Laptop (Master Control, multi-monitor desk, roster edits & StatsBook export) or Tablet (roaming Crew Hub & QR onboarding). Phone works great for quick approvals and peeks.',
     'Pre-bout setup, account security (passkeys & recovery codes), Co-HNSO bout sharing, QR crew onboarding, safe read-only peek & takeover, laptop Master Control for understaffed bouts, live edits, and StatsBook export.',
     [
-      'Only the Head NSO signs in (password, passkey, or one-time recovery codes managed in Account & Security at /profile)—volunteers join via QR code or 6-digit PIN with zero account creation.',
+      'Only the Head NSO signs in (password, passkey, or one-time recovery codes managed in Account & Security at /profile, where you can also permanently delete your account)—volunteers join via QR code or 6-digit PIN with zero account creation.',
       'Use Share HNSO to grant full Co-HNSO access to another bout.day account so a second official can approve crew, run Master Control, finalize, or export the StatsBook from their own Dashboard.',
       'Tap any station to inspect it read-only without interrupting the active NSO, or open Master Control on a laptop to run Clocks, Scoring, and any unfilled stations side-by-side.',
       'All Penalties, Edit rosters, Remove skater, Finalize bout, read-only post-bout stats review, and Export StatsBook live in one zero-scroll Mission Control Hub.',
     ],
     [
       'Sign in at /login (password or passkey), optionally add a passkey and save your recovery codes under /profile, then create Home and Away teams with rosters and create the bout.',
-      'In the HNSO Hub, click Show QR (or share the join link + 6-digit PIN) so volunteers can request their stations; click Share HNSO to add a Co-HNSO by email if co-managing the bout.',
+      'In the HNSO Hub, click Show QR (or share the join link + 6-digit PIN) so volunteers can request their stations; click Share HNSO to add a Co-HNSO by username if co-managing the bout.',
       'Click Approve on each incoming crew request; click any station card to Peek read-only, or click Take control to operate it yourself.',
       'Running short-staffed? Click Master Control and toggle the station panels you want side-by-side.',
       'Use Edit rosters, All Penalties, or Remove skater anytime during or after regulation for live fixes or post-bout cleanup.',
-      'After the final whistle and score/penalty check, click Finalize bout, then click Export StatsBook to download the .xlsx file (finalized bouts stay open in read-only stats mode via your Dashboard).',
+      'After the final whistle and score/penalty check, click Finalize bout, then click Export StatsBook to download the .xlsx file (finalized bouts stay open in read-only stats mode via your Dashboard, and bout owners can delete unneeded bouts anytime without affecting saved teams).',
     ],
   ),
   roleGuide(
@@ -211,11 +211,11 @@ export const REFERENCE_GUIDES = [
     category: 'Reference Guides',
     summary: 'Get from zero to a live arena scoreboard and connected NSO crew in under 5 minutes.',
     body: `
-      <p>bout.day runs entirely in modern browsers—no local server installs or LAN IP configuration required.</p>
+      <p>bout.day runs entirely in modern browsers—no local server installs or LAN IP configuration required. <strong>We don’t want your PII:</strong> Head NSO accounts use a plain username (no email collected or sent), and volunteers never create accounts at all.</p>
       <ol class="guide-list">
-        <li><strong>Sign in as Head NSO:</strong> Go to <code>/login</code>, create an account or sign in (password or passkey), and open your Dashboard. Click your email in the top bar anytime to open <strong>Account &amp; Security</strong> (<code>/profile</code>) for passkeys and one-time recovery codes.</li>
+        <li><strong>Sign in as Head NSO:</strong> Go to <code>/login</code>, create an account with any username (or sign in with password/passkey—existing users can sign in with their previous email as their username), and open your Dashboard. Click your username in the top bar anytime to open <strong>Account &amp; Security</strong> (<code>/profile</code>) to rename your username, add passkeys, save one-time recovery codes, upload a StatsBook template, or permanently delete your account.</li>
         <li><strong>Create &amp; Edit Teams &amp; Sponsors:</strong> Add Home and Away teams with hex colors and skater rosters (<code>number name</code> per line)—use <strong>Edit roster</strong> anytime to update saved teams. Optionally upload PNG/WebP/JPEG sponsor banners or intermission slides.</li>
-        <li><strong>Create the Bout:</strong> Pick Home/Away, venue, and sanctioning body, then open the <strong>Head NSO Hub</strong> (use <strong>← Dashboard</strong> anytime to return). Need a second Head NSO? Tap <strong>Share HNSO</strong> to add a Co-HNSO by email, or tap <strong>Edit rosters</strong> for last-minute skater changes.</li>
+        <li><strong>Create the Bout:</strong> Pick Home/Away, venue, and sanctioning body, then open the <strong>Head NSO Hub</strong> (use <strong>← Dashboard</strong> anytime to return). Need a second Head NSO? Tap <strong>Share HNSO</strong> to add a Co-HNSO by username, or tap <strong>Edit rosters</strong> for last-minute skater changes.</li>
         <li><strong>Onboard Your Crew:</strong> Tap <strong>Show QR</strong> or share the join link and 6-digit PIN from the HNSO Hub. Volunteers pick their station—no accounts needed—and tap <em>Request station</em>. Approve them in one tap.</li>
         <li><strong>Launch Venue Displays:</strong> Click any Display chip (<strong>Arena TV</strong>, <strong>Projector</strong>, <strong>Low-res LED</strong>, or <strong>OBS overlay</strong>) to open full-screen displays in a new tab.</li>
       </ol>
@@ -308,6 +308,10 @@ export const REFERENCE_GUIDES = [
       <p>Never. All <code>/b/:code/nso/*</code> routes and <code>?mode=led</code> are strictly ad-free.</p>
       <h3>Can we run multiple bouts at the same time?</h3>
       <p>Yes. Every bout has its own short code, PIN, station leases, and real-time channel—multiple tracks can run simultaneously without interfering.</p>
+      <h3>Why does bout.day ask for a username instead of an email?</h3>
+      <p><strong>We don’t want your PII.</strong> bout.day never sends or requires email—pick any handle or derby name when signing up, and save your one-time recovery codes in <strong>Account &amp; Security</strong> (<code>/profile</code>). If you created an account earlier with an email address, that email is now your username and you can switch it to a non-PII handle anytime on <code>/profile</code>.</p>
+      <h3>How do I delete a bout or delete my account (right to forget)?</h3>
+      <p>Bout owners can delete any bout from the <strong>Dashboard</strong> using its <strong>Delete</strong> button—this permanently removes the bout, its scores, penalties, lineups, role locks, and any exported StatsBook while keeping saved teams and sponsors. To erase your entire profile, open <strong>Account &amp; Security</strong> (<code>/profile</code>) and use <strong>Delete account</strong> with username confirmation to permanently delete your credentials, passkeys, recovery codes, StatsBook template, teams, sponsors, owned bouts, and Co-HNSO links.</p>
     `,
   },
 ];

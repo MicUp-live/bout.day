@@ -833,14 +833,14 @@ type Broadcaster interface {
         </thead>
         <tbody>
           <tr>
-            <td><code>POST /api/auth/register</code> &amp; <code>/login</code></td>
+            <td><code>POST /api/auth/register</code>, <code>/login</code>, <code>PUT /username</code> &amp; <code>DELETE /api/auth/me</code></td>
             <td>Public -&gt; HNSO Cookie</td>
-            <td>Password-only HNSO account auth (password-only); sets <code>HttpOnly; Secure; SameSite=Lax</code> cookie; cookie mutations require <code>Origin</code>/<code>Sec-Fetch-Site: same-origin</code> + <code>application/json</code> (<code>GET /me</code>, <code>POST /logout</code>)</td>
+            <td><strong>We don't want your PII:</strong> username-only HNSO auth (no email collected or sent; legacy email-registered accounts keep their email as their initial username and can rename via <code>PUT /api/auth/username</code>); supports password, passkeys, and one-time recovery codes; sets <code>HttpOnly; Secure; SameSite=Lax</code> cookie; cookie mutations require <code>Origin</code>/<code>Sec-Fetch-Site: same-origin</code> + <code>application/json</code> (<code>GET /me</code>, <code>POST /logout</code>); <code>DELETE /api/auth/me</code> requires <code>confirm_username</code> and erases the user, auth credentials, template, teams/rosters, sponsors, owned bouts, co-HNSO links, and backing S3 objects (right to forget)</td>
           </tr>
           <tr>
-            <td><code>POST /api/bouts</code> &amp; <code>/api/teams</code></td>
+            <td><code>POST</code> / <code>DELETE /api/bouts</code> &amp; <code>POST /api/teams</code></td>
             <td>HNSO (<code>owner_id</code>)</td>
-            <td>Creates/lists owner-scoped teams, rosters, rulesets, and parallel bouts (<code>/b/:code</code> + <code>join_pin</code>, atomically pre-seeding all 7 <code>bout_role_leases</code> rows with <code>active_device_id = NULL, lease_epoch = 1</code>)</td>
+            <td>Creates/lists owner-scoped teams, rosters, rulesets, and parallel bouts (<code>/b/:code</code> + <code>join_pin</code>, atomically pre-seeding all 7 <code>bout_role_leases</code> rows with <code>active_device_id = NULL, lease_epoch = 1</code>); <code>DELETE /api/bouts/:id</code> (owner-only) purges all 19 bout-scoped tables and any exported StatsBook object while keeping saved teams and sponsors</td>
           </tr>
           <tr>
             <td><code>GET /api/time</code></td>
@@ -929,7 +929,7 @@ type Broadcaster interface {
           <tr>
             <td><code>infra/cloudfront.tf</code>, <code>s3.tf</code>, <code>acm.tf</code>, <code>route53.tf</code></td>
             <td>CloudFront, S3 (OAC+CORS), ACM, Route 53</td>
-            <td>Ordered behaviors: (1) <code>/api/bouts/*/public-snapshot</code> 2s zero-cookie cache; (2) <code>/api/*</code> managed <code>CachingDisabled</code> + <code>AllViewerExceptHostHeader</code> (never forward <code>Host</code>); (3) <code>/sponsors/*</code> <code>immutable</code> + <code>nosniff</code>; (4) default S3 SPA behavior with <code>viewer-request</code> CloudFront Function rewriting extensionless paths to <code>/index.html</code> (never use distribution-wide <code>custom_error_response</code> 403/404-&gt;200). Separate private S3 bucket (no CF): <code>statsbooks/</code> exports expire after 7 days (5-min presigned GET), while per-HNSO <code>templates/{user_id}/statsbook.xlsx</code> persist privately (API Put/Delete, worker Get only); S3 CORS for <code>POST</code>; <code>acm.tf</code> uses <code>us-east-1</code> provider alias</td>
+            <td>Ordered behaviors: (1) <code>/api/bouts/*/public-snapshot</code> 2s zero-cookie cache; (2) <code>/api/*</code> managed <code>CachingDisabled</code> + <code>AllViewerExceptHostHeader</code> (never forward <code>Host</code>); (3) <code>/sponsors/*</code> <code>immutable</code> + <code>nosniff</code> (API Lambda has <code>PutObject</code>/<code>DeleteObject</code>); (4) default S3 SPA behavior with <code>viewer-request</code> CloudFront Function rewriting extensionless paths to <code>/index.html</code> (never use distribution-wide <code>custom_error_response</code> 403/404-&gt;200). Separate private S3 bucket (no CF): <code>statsbooks/</code> exports expire after 7 days (5-min presigned GET, API <code>DeleteObject</code> on bout/account deletion), while per-HNSO <code>templates/{user_id}/statsbook.xlsx</code> persist privately (API Put/Delete, worker Get only); S3 CORS for <code>POST</code>; <code>acm.tf</code> uses <code>us-east-1</code> provider alias</td>
           </tr>
           <tr>
             <td><code>infra/apigateway.tf</code></td>

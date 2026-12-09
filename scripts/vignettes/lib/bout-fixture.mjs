@@ -125,13 +125,14 @@ export async function setupBout(
 
   const owner = await device(VIEWPORTS.tablet, '/login');
   const hnso = owner.page;
-  if (process.env.JAMLINE_HNSO_EMAIL && process.env.JAMLINE_HNSO_PASSWORD) {
-    await hnso.getByLabel('Email').fill(process.env.JAMLINE_HNSO_EMAIL);
+  const presetUser = process.env.JAMLINE_HNSO_USERNAME || process.env.JAMLINE_HNSO_EMAIL;
+  if (presetUser && process.env.JAMLINE_HNSO_PASSWORD) {
+    await hnso.getByLabel('Username').fill(presetUser);
     await hnso.getByLabel('Password', { exact: true }).fill(process.env.JAMLINE_HNSO_PASSWORD);
     await hnso.getByRole('button', { name: 'Sign in', exact: true }).click();
   } else {
     await hnso.getByRole('button', { name: 'Create an account' }).click();
-    await hnso.getByLabel('Email').fill(`hnso-${Date.now()}-${randomInt(1e4)}@example.test`);
+    await hnso.getByLabel('Username').fill(`hnso-${Date.now()}-${randomInt(1e4)}`);
     await hnso.getByLabel('Password', { exact: true }).fill('correct horse battery');
     await hnso.getByLabel('Confirm password').fill('correct horse battery');
     await hnso.getByRole('button', { name: 'Create account' }).click();

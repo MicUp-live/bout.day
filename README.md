@@ -9,11 +9,13 @@ bout.day (formerly JamLine) is a modern, serverless flat-track roller derby scor
 
 Inspired by the upstream [CRG ScoreBoard (`rollerderby/scoreboard`)](https://github.com/rollerderby/scoreboard), bout.day replaces the legacy local Java/Jetty server with a zero-install browser PWA designed to run live bouts from any phone, tablet, laptop, TV, gym projector, LED matrix, or OBS broadcast overlay.
 
+> **We don't want your PII:** bout.day never collects, verifies, or sends email. Head NSO accounts use a plain **username** (handle or derby name)—existing accounts created with an email address keep that email as their username and can rename it anytime in **Account & Security** (`/profile`). Volunteer NSOs and coaches never create accounts at all.
+
 > **Note:** This repository is open-sourced under the Apache-2.0 License primarily for reference and community transparency. The production Terraform/OpenTofu backend is configured for `bout.day`.
 
 ## Key Features
 
-* **Zero-Account Volunteer Onboarding:** Only the Head NSO signs in (password, passkey, or one-time recovery codes via `/profile`) to manage teams (with reusable **Edit roster**), sponsors, and bouts, and can add **Co-HNSOs** via **Share HNSO**. Volunteer NSOs and Bench Coaches scan the HNSO Hub's inline QR code or join link, enter their name and 6-digit PIN, pick a station, and wait for 1-tap HNSO approval—sessions persist across accidental tab closes in `localStorage`.
+* **Zero-PII Volunteer Onboarding & Data Control:** Only the Head NSO signs in (username + password, passkey, or one-time recovery codes via `/profile`—no email required) to manage teams (with reusable **Edit roster**), sponsors, and bouts (including owner-only bout deletion and right-to-forget account erasure), and can add **Co-HNSOs** by username via **Share HNSO**. Volunteer NSOs and Bench Coaches scan the HNSO Hub's inline QR code or join link, enter their name and 6-digit PIN, pick a station, and wait for 1-tap HNSO approval—sessions persist across accidental tab closes in `localStorage`.
 * **Flexible Crew Staffing:** Supports both full officiating crews and small-league solo operators across phone, tablet, and laptop layouts:
   * **Score & Clocks:** Scoreboard Operator (`sbo`, with Overtime, Additional Jam & timeout start guard), configurable Jam Timer (`jt`: default Read-only with 5-second lineup cues or opt-in Active eJT), Solo Both-Teams Scorekeeper (`sk`), Home/Away Scorekeepers (`sk1`, `sk2`) with a live left-to-right scoring trips table.
   * **Penalties & Lineup:** Zero-scroll 3-tab Penalty Trackers (`pt`, `pt1`, `pt2`) supporting ref-call-order entry (**By Team**, **By Number**, or **By Penalty**) with `?` Unknown quick-resolve and a 20-second quick **Edit/Undo** bar, plus Solo Both-Teams (`plt`) and Home/Away (`plt1`, `plt2`) Lineup Trackers with an auto-advancing `Jammer → Pivot → Blocker` selector, **Injury (Sit 3)**, and forfeit warnings.
