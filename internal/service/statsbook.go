@@ -133,7 +133,8 @@ func (s *Service) Statsbook(ctx context.Context, sess Session, boutID string) (S
 		var err error
 		exp, err = tx.StatsbookExport(ctx, boutID)
 		if errors.Is(err, store.ErrNotFound) {
-			return ErrNotFound
+			exp.Status = "none"
+			return nil
 		}
 		return err
 	})

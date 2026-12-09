@@ -140,6 +140,8 @@
   }
 
   :where(input, select, textarea) {
+    max-inline-size: 100%;
+    min-inline-size: 0;
     background: oklch(13.5% 0.016 255);
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-sm);
@@ -150,6 +152,10 @@
     &:user-invalid {
       border-color: var(--danger);
     }
+  }
+
+  :where(input[type='file']) {
+    inline-size: 100%;
   }
 
   :where(label:has(input[type='checkbox'], input[type='radio'])) {
