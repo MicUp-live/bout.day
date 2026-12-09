@@ -224,10 +224,11 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
 
   const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
   const sk1 = await claim(VIEWPORTS.phone, 'sk1', 'Sam');
+  const sk2 = await claim(VIEWPORTS.phone, 'sk2', 'Riley');
   const pt = await claim(VIEWPORTS.tablet, 'pt', 'Pat');
   const plt1 = await claim(VIEWPORTS.phone, 'plt1', 'Taylor');
   const pbt = await claim(VIEWPORTS.tablet, 'pbt', 'Bo');
-  for (const nso of [sbo, sk1, pt, plt1, pbt]) {
+  for (const nso of [sbo, sk1, sk2, pt, plt1, pbt]) {
     await expect(nso.page.locator('.sponsor')).toHaveCount(0);
   }
   // Confirm the late-added #99 skater is visible on PLT1
@@ -316,4 +317,34 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
 
   wt.write();
   assertNoQaFindings(wt);
+
+  await hnso.addInitScript(() => {
+    const schedule = window.setInterval.bind(window);
+    // Keep the regular role poll from satisfying the explicit-refresh assertion.
+    window.setInterval = (callback, delay, ...args) => schedule(callback, delay === 3000 ? 2 ** 31 - 1 : delay, ...args);
+  });
+  await hnso.reload();
+  const scoring = hnso.getByRole('region', { name: 'master Scoring' });
+  await expect(scoring.getByText('Held by Sam, Riley')).toBeVisible();
+  const revokeRequests = [];
+  await hnso.route('**/role-locks/revoke', async (route) => {
+    const { role } = route.request().postDataJSON();
+    revokeRequests.push(role);
+    if (revokeRequests.length === 2) {
+      await route.fulfill({ status: 503, json: { error: 'TEST_UNAVAILABLE', message: 'Try again' } });
+    } else {
+      await route.continue();
+    }
+  });
+  const masterTake = hnso.getByRole('dialog', { name: 'confirm master take control' });
+  await scoring.getByRole('button', { name: 'Take control' }).click();
+  await masterTake.getByRole('button', { name: 'Take control' }).click();
+  await expect(hnso.getByRole('alert')).toContainText('Try again');
+  await expect(scoring.getByText('Held by Riley', { exact: true })).toBeVisible();
+  await expect(scoring.getByRole('button', { name: 'Lead' }).first()).toBeDisabled();
+  await scoring.getByRole('button', { name: 'Take control' }).click();
+  await expect(masterTake).toContainText('Riley will be moved');
+  await masterTake.getByRole('button', { name: 'Take control' }).click();
+  await expect(scoring.getByText('Open · Ready')).toBeVisible();
+  expect(revokeRequests).toEqual(['sk1', 'sk2', 'sk2']);
 });

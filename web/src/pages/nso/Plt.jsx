@@ -1,7 +1,8 @@
-import { useRef } from 'preact/hooks';
+import { useId, useRef } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
 import { pinnedTeam } from './roles.js';
 import { onDialogLightDismiss } from '../../components/dialogLightDismiss.js';
+import { useResponsiveTablist } from './useResponsiveTablist.js';
 
 export function lineupTarget(s) {
   if (s.phase === 'scheduled') return { period: 1, jam: 1 };
@@ -29,6 +30,8 @@ function TeamLineupPanel({
   onOpenInjury,
   canRecordInjury,
   dual,
+  tabId,
+  panelId,
 }) {
   const teamInfo = nso.teams[team];
   const roster = teamInfo?.roster ?? [];
@@ -49,8 +52,9 @@ function TeamLineupPanel({
 
   return (
     <div
-      role={dual ? 'tabpanel' : undefined}
-      aria-labelledby={dual ? `plt-tab-${team}` : undefined}
+      id={panelId}
+      role={tabId ? 'tabpanel' : undefined}
+      aria-labelledby={tabId}
       class={dual ? `card plt-team-card ${team} stack` : 'stack'}
       style={dual ? { '--team': teamInfo?.color_hex } : undefined}
     >
@@ -142,6 +146,8 @@ export function Plt({ ctx, role }) {
 
   const s = ctx.store.state.value;
   const nso = ctx.nso.value;
+  const id = useId();
+  const tabs = useResponsiveTablist(Boolean(s && nso && !lockedTeam));
   if (!s || !nso) return null;
 
   const target = lineupTarget(s);
@@ -214,6 +220,7 @@ export function Plt({ ctx, role }) {
       ) : (
         <div class="dual-plt stack" data-active-team={activeTeam.value}>
           <div
+            ref={tabs.ref}
             class="plt-team-tabs"
             role="tablist"
             aria-label="lineup team"
@@ -234,10 +241,11 @@ export function Plt({ ctx, role }) {
             {['home', 'away'].map((t) => (
               <button
                 key={t}
-                id={`plt-tab-${t}`}
+                id={`${id}-tab-${t}`}
                 type="button"
                 role="tab"
                 aria-selected={activeTeam.value === t}
+                aria-controls={`${id}-panel-${t}`}
                 tabIndex={activeTeam.value === t ? 0 : -1}
                 class="plt-team-tab"
                 style={{ '--team': nso.teams[t].color_hex }}
@@ -264,6 +272,8 @@ export function Plt({ ctx, role }) {
                 onSubmit={(j, p, b) => submitTeam(t, j, p, b)}
                 onOpenInjury={openInjury}
                 canRecordInjury={canRecordInjury}
+                panelId={`${id}-panel-${t}`}
+                tabId={tabs.visible ? `${id}-tab-${t}` : undefined}
                 dual
               />
             ))}

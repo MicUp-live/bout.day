@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useId, useRef } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
 import { pinnedTeam } from './roles.js';
+import { useResponsiveTablist } from './useResponsiveTablist.js';
 
 function formatTripCell(t, tripNum, tripsLen, starPassTrip, immediate) {
   const before = t.before_star_pass ?? 0;
@@ -71,11 +72,18 @@ function TripTable({ s, teams, team }) {
   );
 }
 
-function TeamScorer({ ctx, s, team, info, compact }) {
+function TeamScorer({ ctx, s, team, info, compact, tabId, panelId }) {
   const jam = s.teams?.[team]?.jam;
   if (!jam || s.jam === 0) {
     return (
-      <div class={`card scorer-card ${team}`} style={{ '--team': info?.color_hex }}>
+      <div
+        id={panelId}
+        role={tabId ? 'tabpanel' : undefined}
+        aria-labelledby={tabId}
+        tabIndex={tabId ? 0 : undefined}
+        class={`card scorer-card ${team}`}
+        style={{ '--team': info?.color_hex }}
+      >
         <div class="scorer-head row">
           <h2>{info?.name ?? team}</h2>
           <span class="muted">Waiting for the first jam.</span>
@@ -101,8 +109,9 @@ function TeamScorer({ ctx, s, team, info, compact }) {
 
   return (
     <div
-      role={compact ? 'tabpanel' : undefined}
-      aria-labelledby={compact ? `sk-tab-${team}` : undefined}
+      id={panelId}
+      role={tabId ? 'tabpanel' : undefined}
+      aria-labelledby={tabId}
       class={compact ? `card scorer-card ${team}` : 'stack'}
       style={compact ? { '--team': info?.color_hex } : undefined}
     >
@@ -142,9 +151,11 @@ function TeamScorer({ ctx, s, team, info, compact }) {
 export function Sk({ ctx, role }) {
   const activeTeam = useSignal('home');
   const s = ctx.store.state.value;
+  const team = pinnedTeam[role];
+  const id = useId();
+  const tabs = useResponsiveTablist(Boolean(s && !team));
   if (!s) return null;
   const teams = ctx.nso.value?.teams;
-  const team = pinnedTeam[role];
   if (team) {
     const jam = s.teams?.[team]?.jam;
     if (!jam || s.jam === 0) return <p class="muted">Waiting for the first jam.</p>;
@@ -172,16 +183,17 @@ export function Sk({ ctx, role }) {
     <div class="stack">
       <TripTable s={s} teams={teams} />
       <section class="dual-scorer" aria-label="scoring" data-active-team={activeTeam.value}>
-      <div class="sk-team-tabs" role="tablist" aria-label="scorekeeper team" onKeyDown={onTabKeyDown}>
+      <div ref={tabs.ref} class="sk-team-tabs" role="tablist" aria-label="scorekeeper team" onKeyDown={onTabKeyDown}>
         {sideOrder.map((t) => (
           <button
             key={t}
-            id={`sk-tab-${t}`}
+            id={`${id}-tab-${t}`}
             type="button"
             role="tab"
             class="sk-team-tab"
             style={{ '--team': teams?.[t]?.color_hex }}
             aria-selected={activeTeam.value === t}
+            aria-controls={`${id}-panel-${t}`}
             tabIndex={activeTeam.value === t ? 0 : -1}
             onClick={() => {
               activeTeam.value = t;
@@ -192,8 +204,10 @@ export function Sk({ ctx, role }) {
           </button>
         ))}
       </div>
-      <TeamScorer ctx={ctx} s={s} team="home" info={teams?.home} compact />
-      <TeamScorer ctx={ctx} s={s} team="away" info={teams?.away} compact />
+      {sideOrder.map((t) => (
+        <TeamScorer key={t} ctx={ctx} s={s} team={t} info={teams?.[t]} compact
+          panelId={`${id}-panel-${t}`} tabId={tabs.visible ? `${id}-tab-${t}` : undefined} />
+      ))}
       </section>
     </div>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useId, useRef } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
 import { pinnedTeam } from './roles.js';
 import { onDialogLightDismiss } from '../../components/dialogLightDismiss.js';
@@ -12,6 +12,7 @@ export const penaltyCodes = [
 ];
 
 const EDIT_WINDOW_MS = 20_000;
+const tabLabels = { team: 'By Team', number: 'By Number', penalty: 'By Penalty' };
 
 function resolveStep(isResolving, currentTab, activeTeam, pickedNumber, pickedCode) {
   if (isResolving) return 'penalty';
@@ -148,6 +149,8 @@ function PtPendingUnknown({ pendingUnknown, nso, resolvingId, numberOf, onPickPe
 // an explicit '?' (Unknown) code with a persistent Needs-Code resolver list, plus a 20-second quick Undo / Edit window.
 export function Pt({ ctx, role }) {
   const lockedTeam = pinnedTeam[role] ?? null;
+  const id = useId();
+  const panelId = `${id}-panel`;
   const tab = useSignal(lockedTeam ? 'number' : 'team');
   const pickedTeam = useSignal(lockedTeam);
   const pickedNumber = useSignal(null);
@@ -326,17 +329,19 @@ export function Pt({ ctx, role }) {
     e.preventDefault();
     const nextTab = tabIds[nextIdx];
     switchTab(nextTab);
-    e.currentTarget.querySelector(`#pt-tab-${nextTab}`)?.focus();
+    e.currentTarget.querySelectorAll('[role="tab"]')[nextIdx]?.focus();
   };
 
   return (
     <section class="stack pt-console" aria-label="penalties">
       <div class="pt-tabs" role="tablist" aria-label="penalty entry order" onKeyDown={onTabKeyDown}>
-        {!lockedTeam && (
-          <button id="pt-tab-team" type="button" role="tab" aria-selected={tab.value === 'team'} tabIndex={tab.value === 'team' ? 0 : -1} onClick={() => switchTab('team')}>By Team</button>
-        )}
-        <button id="pt-tab-number" type="button" role="tab" aria-selected={tab.value === 'number'} tabIndex={tab.value === 'number' ? 0 : -1} onClick={() => switchTab('number')}>By Number</button>
-        <button id="pt-tab-penalty" type="button" role="tab" aria-selected={tab.value === 'penalty'} tabIndex={tab.value === 'penalty' ? 0 : -1} onClick={() => switchTab('penalty')}>By Penalty</button>
+        {tabIds.map((mode) => (
+          <button key={mode} id={`${id}-tab-${mode}`} type="button" role="tab"
+            aria-selected={tab.value === mode} aria-controls={panelId}
+            tabIndex={tab.value === mode ? 0 : -1} onClick={() => switchTab(mode)}>
+            {tabLabels[mode]}
+          </button>
+        ))}
       </div>
 
       {resolving.value ? (
@@ -371,7 +376,7 @@ export function Pt({ ctx, role }) {
         </div>
       )}
 
-      <div id="pt-panel" role="tabpanel" aria-labelledby={`pt-tab-${tab.value}`} class="stack dual-pt">
+      <div id={panelId} role="tabpanel" aria-labelledby={`${id}-tab-${tab.value}`} class="stack dual-pt">
         {step === 'team' && (
           <PtTeamStep
             nso={nso}

@@ -329,10 +329,10 @@ function MasterControl({ ctx, byRole, boutId, search, onBack, onRefresh }) {
       for (const st of holdersOf(p)) {
         await post(`/api/bouts/${boutId}/role-locks/revoke`, { role: st.role });
       }
-      await onRefresh();
-      overrides.value = { ...overrides.value, [p.id]: true };
+      if (await onRefresh()) overrides.value = { ...overrides.value, [p.id]: true };
     } catch (err) {
       ctx.notice.value = `${err.code ?? 'ERROR'}: ${err.message}`;
+      await onRefresh();
     } finally {
       busy.value = false;
       pendingTake.value = null;
@@ -488,8 +488,10 @@ function CrewHub({ ctx, boutId, code, search }) {
         get(`/api/bouts/${boutId}/statsbook`).then((sb) => { statsbook.value = sb; }).catch(() => {});
       }
       ctx.refresh?.();
+      return true;
     } catch (err) {
       error.value = err.message;
+      return false;
     }
   };
   useSignalEffect(() => {

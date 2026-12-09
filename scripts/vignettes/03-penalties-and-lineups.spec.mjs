@@ -32,6 +32,18 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
     root.locator('.plt-skater-btn').filter({ hasText: new RegExp(`^${num}\\b`) }).click();
   // Starts in Jammer mode -> tap #3 (auto-advances to Pivot) -> tap #21 (auto-advances to Blocker) -> tap #7 & #12
   const pltHome = plt.page.locator('.plt-team-card.home');
+  const pltAway = plt.page.locator('.plt-team-card.away');
+  const pltTabs = plt.page.getByRole('tablist', { name: 'lineup team' });
+  const pltHomeTab = pltTabs.getByRole('tab').first();
+  const pltAwayTab = pltTabs.getByRole('tab').nth(1);
+  await pltHomeTab.press('ArrowRight');
+  await expect(pltAwayTab).toBeFocused();
+  await expect(pltAway).toHaveAttribute('role', 'tabpanel');
+  await expect(pltAway).toHaveAttribute('id', await pltAwayTab.getAttribute('aria-controls'));
+  await expect(pltAway).toHaveAttribute('aria-labelledby', await pltAwayTab.getAttribute('id'));
+  await expect(pltHome).toBeHidden();
+  await pltAwayTab.press('ArrowLeft');
+  await expect(pltHomeTab).toBeFocused();
   await expect(pltHome.getByRole('radio', { name: /Jammer/ })).toHaveAttribute('aria-checked', 'true');
   await tapSkater(pltHome, '3');
   await expect(pltHome.getByRole('radio', { name: /Pivot/ })).toHaveAttribute('aria-checked', 'true');
@@ -48,10 +60,10 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
     },
   );
   // Resize solo plt to tall portrait (stacked) and tablet (side-by-side) to showcase both dedicated-team layouts
-  const pltAway = plt.page.locator('.plt-team-card.away');
   await plt.page.setViewportSize(VIEWPORTS.tallPortrait);
   await expect(pltHome).toBeVisible();
   await expect(pltAway).toBeVisible();
+  await expect(plt.page.getByRole('tabpanel')).toHaveCount(0);
   await tapSkater(pltAway, '3');
   await wt.step(
     'Lineup Tracker (Both Teams) on tall portrait: dedicated stacked team panels',
@@ -152,7 +164,11 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
     },
   );
   await pt.page.keyboard.press('ArrowRight');
-  await expect(pt.page.getByRole('tab', { name: 'By Penalty' })).toHaveAttribute('aria-selected', 'true');
+  const byPenalty = pt.page.getByRole('tab', { name: 'By Penalty' });
+  const ptPanel = pt.page.getByRole('tabpanel', { name: 'By Penalty' });
+  await expect(byPenalty).toHaveAttribute('aria-selected', 'true');
+  await expect(byPenalty).toBeFocused();
+  await expect(ptPanel).toHaveAttribute('id', await byPenalty.getAttribute('aria-controls'));
   await wt.step(
     'Penalty Tracker alternate entry: By Penalty tab',
     { 'pt-by-penalty': pt.page },

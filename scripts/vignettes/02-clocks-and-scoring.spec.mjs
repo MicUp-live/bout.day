@@ -77,6 +77,10 @@ test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeou
   await homeTab.focus();
   await sk.page.keyboard.press('ArrowRight');
   await expect(awayTab).toHaveAttribute('aria-selected', 'true');
+  await expect(awayTab).toBeFocused();
+  await expect(awayCard).toHaveAttribute('id', await awayTab.getAttribute('aria-controls'));
+  await expect(awayCard).toHaveAttribute('aria-labelledby', await awayTab.getAttribute('id'));
+  await expect(awayCard).toHaveAttribute('role', 'tabpanel');
   await expect(awayCard).toBeVisible();
   await expect(homeCard).toBeHidden();
   await sk.page.keyboard.press('ArrowLeft');
@@ -92,6 +96,7 @@ test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeou
   );
   // Tall portrait viewport: both Home & Away scorekeeper cards stack vertically without tabs
   await sk.page.setViewportSize(VIEWPORTS.tallPortrait);
+  await expect(sk.page.getByRole('tabpanel')).toHaveCount(0);
   await expect(skTablist).toBeHidden();
   await expect(homeCard).toBeVisible();
   await expect(awayCard).toBeVisible();

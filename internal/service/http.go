@@ -160,6 +160,13 @@ func (a apiRouter) clearWebAuthnCookie(w http.ResponseWriter) {
 }
 
 func (a apiRouter) registerAuthRoutes(mux *http.ServeMux) {
+	a.registerPasswordAndSessionRoutes(mux)
+	a.registerRecoveryRoutes(mux)
+	a.registerPasskeyManagementRoutes(mux)
+	a.registerPasskeyLoginRoutes(mux)
+}
+
+func (a apiRouter) registerPasswordAndSessionRoutes(mux *http.ServeMux) {
 	type credentials struct {
 		Email           string `json:"email"`
 		Password        string `json:"password"`
@@ -213,6 +220,9 @@ func (a apiRouter) registerAuthRoutes(mux *http.ServeMux) {
 		err := a.s.ChangePassword(r.Context(), sess, req.CurrentPassword, req.NewPassword)
 		respond(w, r, http.StatusOK, map[string]bool{"updated": true}, err)
 	}))
+}
+
+func (a apiRouter) registerRecoveryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/auth/recovery-codes", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
 		w.Header().Set(headerCacheControl, cacheNoStore)
 		n, err := a.s.RecoveryCodeCount(r.Context(), sess)
@@ -240,8 +250,9 @@ func (a apiRouter) registerAuthRoutes(mux *http.ServeMux) {
 		u, err := a.s.RecoverAccount(r.Context(), req.Email, req.RecoveryCode, req.NewPassword)
 		a.authed(w, r, u, err)
 	})
+}
 
-	// Passkeys (WebAuthn)
+func (a apiRouter) registerPasskeyManagementRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/auth/passkeys", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
 		w.Header().Set(headerCacheControl, cacheNoStore)
 		list, err := a.s.ListPasskeys(r.Context(), sess, a.webAuthnRP(r).RPID)
@@ -289,6 +300,9 @@ func (a apiRouter) registerAuthRoutes(mux *http.ServeMux) {
 		err := a.s.DeletePasskey(r.Context(), sess, r.PathValue("id"))
 		respond(w, r, http.StatusOK, map[string]bool{"deleted": true}, err)
 	}))
+}
+
+func (a apiRouter) registerPasskeyLoginRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/auth/passkeys/login/options", func(w http.ResponseWriter, r *http.Request) {
 		if !sameOriginOrReject(w, r, a.cfg.SiteOrigin) {
 			return
