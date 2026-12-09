@@ -317,14 +317,7 @@ func (g *Game) endJamWithSnapshot(serverNowMs int64, snapshot undoSnapshot) {
 	if timeExpired {
 		jamEndMs = g.state.JamClock.StartedAtServerMs + g.state.JamClock.BaseMs
 	}
-	if jam := g.jamScores[g.currentJamID()]; !timeExpired && !jam.teams[0].Injury && !jam.teams[1].Injury {
-		// Mirrors CRG Team.stopJam: a jam stopped early while a team holds lead is recorded as that team's call-off.
-		for i := range jam.teams {
-			if jam.teams[i].DisplayLead() {
-				jam.teams[i].Calloff = true
-			}
-		}
-	}
+	// JamLine delta from CRG Team.stopJam: ending a jam only controls clocks and never auto-records Calloff on the scorekeeper's sheet.
 	g.lastJamEndedAtMs = jamEndMs
 	g.state.JamClock = g.state.JamClock.StopAt(jamEndMs)
 	g.stopBoxTimers(jamEndMs)

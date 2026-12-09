@@ -69,15 +69,19 @@ func TestScoreboardShowsLeadUntilItIsLost(t *testing.T) {
 	}
 }
 
-// Ported from CRG ScoreBoard TeamImplTests.testCalloffAndInjuryUnsetEachOther.
+// Ported from CRG ScoreBoard TeamImplTests.testCalloffAndInjuryUnsetEachOther. JamLine delta: EndJam does not auto-record Calloff; scorekeepers record Calloff and Injury independently of clock transitions.
 func TestCalloffAndInjuryUnsetEachOther(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())
 	jam := engine.JamID{Period: 1, Number: 1}
 	must(t, game.StartJam(1_000))
 	must(t, game.SetLead(jam, engine.Home, true))
 	must(t, game.EndJam(16_000))
+	if home := scorecard(t, game, jam, engine.Home); home.Calloff || home.Injury {
+		t.Fatalf("stopping the jam should not auto-record call-off or injury, got %+v", home)
+	}
+	must(t, game.SetCalloff(16_500, jam, engine.Home, true))
 	if home := scorecard(t, game, jam, engine.Home); !home.Calloff || home.Injury {
-		t.Fatalf("stopping the jam with lead should record a call-off, got %+v", home)
+		t.Fatalf("SetCalloff should record a call-off, got %+v", home)
 	}
 	must(t, game.SetInjury(17_000, jam, engine.Home, true))
 	if home := scorecard(t, game, jam, engine.Home); !home.Injury || home.Calloff {
@@ -94,20 +98,25 @@ func TestCalloffAndInjuryUnsetEachOther(t *testing.T) {
 	}
 }
 
-// Ported from CRG ScoreBoard TeamImplTests.testNoCalloffOnInj. Injury ends the jam like a call-off for the clocks: the period clock keeps running and no official timeout starts.
-func TestInjuryEndsTheJamWithoutACalloff(t *testing.T) {
+// JamLine delta from CRG ScoreBoard TeamImplTests.testNoCalloffOnInj: recording Injury marks both teams' scoresheets without stopping the jam clock; SBO/JT ends the jam separately.
+func TestInjuryRecordsScoresheetWithoutEndingJam(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())
 	jam := engine.JamID{Period: 1, Number: 1}
 	must(t, game.StartJam(1_000))
 	must(t, game.SetLead(jam, engine.Home, true))
 	must(t, game.SetInjury(18_000, jam, engine.Home, true))
 	state := game.State()
-	if state.Phase != engine.PhaseLineup || state.JamClock.Running || state.JamClock.BaseMs != 103_000 || !state.PeriodClock.Running || state.TimeoutClock.Running {
-		t.Fatalf("injury should end the jam and leave the period clock running, got %+v", state)
+	if state.Phase != engine.PhaseJam || !state.JamClock.Running || !state.PeriodClock.Running || state.TimeoutClock.Running {
+		t.Fatalf("recording injury must not stop the running jam clock, got %+v", state)
 	}
 	home, away := scorecard(t, game, jam, engine.Home), scorecard(t, game, jam, engine.Away)
 	if !home.Injury || home.Calloff || !away.Injury {
 		t.Fatalf("injury is a jam-wide call with no call-off, got home %+v away %+v", home, away)
+	}
+	must(t, game.EndJam(19_000))
+	state = game.State()
+	if state.Phase != engine.PhaseLineup || state.JamClock.Running || state.JamClock.BaseMs != 102_000 || !state.PeriodClock.Running {
+		t.Fatalf("EndJam should stop the jam clock separately, got %+v", state)
 	}
 
 	must(t, game.StartJam(48_000))
@@ -119,45 +128,51 @@ func TestInjuryEndsTheJamWithoutACalloff(t *testing.T) {
 	}
 }
 
-// Mirrors CRG ScoreBoard Team.restoreSnapshot: once undo restarts the jam, its jam-end flags are gone. JamLine delta: CRG also restores Lead and Lost from the snapshot.
-func TestUndoingAnInjuryRestartsTheJamWithoutJamEndFlags(t *testing.T) {
+// JamLine delta from CRG ScoreBoard Team.restoreSnapshot: clock undo of EndJam restarts the jam without rewinding any scorekeeper entries (Lead, Lost, Calloff, Injury).
+func TestUndoingEndJamPreservesScorekeeperFlags(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())
 	jam := engine.JamID{Period: 1, Number: 1}
 	must(t, game.StartJam(1_000))
 	must(t, game.SetLead(jam, engine.Home, true))
 	must(t, game.SetInjury(6_000, jam, engine.Home, true))
+	must(t, game.EndJam(7_000))
 	if got := game.UndoableTransitions()[0]; got != engine.TransitionEndJam {
-		t.Fatalf("an injury stop should be undoable as a jam end, got %v", got)
+		t.Fatalf("EndJam should be undoable, got %v", got)
 	}
-	must(t, game.ClockUndo(7_000))
+	must(t, game.ClockUndo(8_000))
 	home, away := scorecard(t, game, jam, engine.Home), scorecard(t, game, jam, engine.Away)
-	if state := game.State(); state.Phase != engine.PhaseJam || home.Injury || away.Injury || home.Calloff || !home.DisplayLead() {
-		t.Fatalf("undo should resume the jam without jam-end flags, got %+v home %+v away %+v", state, home, away)
+	if state := game.State(); state.Phase != engine.PhaseJam || !home.Injury || !away.Injury || home.Calloff || !home.DisplayLead() {
+		t.Fatalf("clock undo should resume the jam while preserving scorekeeper flags, got %+v home %+v away %+v", state, home, away)
 	}
 	must(t, game.EndJam(16_000))
-	if home := scorecard(t, game, jam, engine.Home); !home.Calloff || home.Injury {
-		t.Fatalf("a plain stop should then record the call-off, got %+v", home)
+	if home := scorecard(t, game, jam, engine.Home); home.Calloff || !home.Injury {
+		t.Fatalf("a plain stop should leave scorekeeper flags untouched, got %+v", home)
 	}
 }
 
-// Match CRG ScoreBoard: allow recording Calloff even if Lead was not tapped first so NSOs are never blocked mid-jam.
+// Match CRG ScoreBoard: allow recording Calloff even if Lead was not tapped first so NSOs are never blocked mid-jam. JamLine delta: SetCalloff only records the scoresheet flag and does not end the jam.
 func TestScorekeeperCanRecordCalloffEvenWithoutLeadTappedFirst(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())
 	jam := engine.JamID{Period: 1, Number: 1}
 	must(t, game.StartJam(1_000))
 	must(t, game.SetCalloff(5_000, jam, engine.Home, true))
-	if game.State().Phase != engine.PhaseLineup {
-		t.Fatalf("calloff should end the jam even when Lead was not tapped first, got %v", game.State().Phase)
+	if game.State().Phase != engine.PhaseJam {
+		t.Fatalf("calloff must not end the running jam, got %v", game.State().Phase)
 	}
 	if home := scorecard(t, game, jam, engine.Home); !home.Calloff {
 		t.Fatalf("expected call-off to be recorded, got %+v", home)
 	}
+	must(t, game.EndJam(6_000))
 	must(t, game.StartJam(37_000))
 	next := engine.JamID{Period: 1, Number: 2}
 	must(t, game.SetLead(next, engine.Away, true))
 	must(t, game.SetCalloff(40_000, next, engine.Away, true))
-	if state, away := game.State(), scorecard(t, game, next, engine.Away); state.Phase != engine.PhaseLineup || state.JamClock.BaseMs != 117_000 || !away.Calloff {
-		t.Fatalf("the lead jammer's call-off should end the jam, got %+v and %+v", state, away)
+	if state, away := game.State(), scorecard(t, game, next, engine.Away); state.Phase != engine.PhaseJam || !away.Calloff {
+		t.Fatalf("recording call-off should keep the jam running until SBO ends it, got %+v and %+v", state, away)
+	}
+	must(t, game.EndJam(40_500))
+	if state := game.State(); state.Phase != engine.PhaseLineup || state.JamClock.BaseMs != 116_500 {
+		t.Fatalf("EndJam should stop the jam clock cleanly, got %+v", state)
 	}
 	must(t, game.SetCalloff(41_000, next, engine.Away, false))
 	if away := scorecard(t, game, next, engine.Away); away.Calloff {
@@ -177,8 +192,8 @@ func TestAJamThatRunsOutIsNotACalloff(t *testing.T) {
 	}
 }
 
-// Ported from CRG ScoreBoard TeamImplTests.testUnStop without the fielding checks, which need skaters.
-func TestUndoingACalloffRestartsTheJamWithLead(t *testing.T) {
+// Ported from CRG ScoreBoard TeamImplTests.testUnStop without the fielding checks, which need skaters. JamLine delta: EndJam does not auto-set Calloff and ClockUndo preserves scorekeeper flags.
+func TestUndoingEndJamRestartsTheJamWithLead(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())
 	jam := engine.JamID{Period: 1, Number: 1}
 	must(t, game.StartJam(1_000))
@@ -187,8 +202,8 @@ func TestUndoingACalloffRestartsTheJamWithLead(t *testing.T) {
 		t.Fatalf("a running jam has no call-off, got %+v", home)
 	}
 	must(t, game.EndJam(16_000))
-	if home := scorecard(t, game, jam, engine.Home); !home.Calloff {
-		t.Fatalf("stopping the jam while holding lead records the call-off, got %+v", home)
+	if home := scorecard(t, game, jam, engine.Home); home.Calloff {
+		t.Fatalf("stopping the jam must not auto-record call-off, got %+v", home)
 	}
 	must(t, game.ClockUndo(17_000))
 	if state, home := game.State(), scorecard(t, game, jam, engine.Home); state.Phase != engine.PhaseJam || home.Calloff || !home.DisplayLead() {
@@ -205,6 +220,7 @@ func TestSetCalloffAllowsExpiredJamAndReconciliationAndGuardsStaleTime(t *testin
 	if home := scorecard(t, game, jam1, engine.Home); !home.Calloff {
 		t.Fatalf("expected calloff to be recorded even at clock expiry, got %+v", home)
 	}
+	must(t, game.EndJam(121_500))
 	// Stale timestamp rejection on SetInjury after SetCalloff (ENG-E01).
 	must(t, game.SetCalloff(123_000, jam1, engine.Home, false))
 	if err := game.SetInjury(122_500, jam1, engine.Home, false); !errors.Is(err, engine.ErrStaleTransition) {

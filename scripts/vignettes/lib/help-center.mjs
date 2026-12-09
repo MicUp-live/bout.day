@@ -101,7 +101,7 @@ export const ROLE_GUIDES = [
         'Scoring Passes (2-tap rhythm): when the Jam Ref holds up points (0–4), tap that number (0, 1, 2, 3, or 4) to fill the highlighted trip — then tap Next trip as the Jammer starts their next pass so the next score lands in T3, T4, etc. instead of overwriting T2.',
         'Fixing a point count: tap a different number (0–4) while still on that trip to update it; if you tapped Next trip by mistake, tap Remove trip to step back.',
         'Star Pass: tap Star pass on the trip where the Pivot takes the star (the trip cell shows ★ and points entered afterward credit the Pivot-turned-Jammer). Tap Clear star pass to undo.',
-        'Jam End: tap Call off or Injury if signaled by the Jam Ref; you can also finish entering late points after the whistle.',
+        'Jam End: tap Call off or Injury to mark the scoresheet when signaled by the Jam Ref (Clocks ends the jam separately); you can also finish entering late points after the whistle.',
       ],
     },
   ),

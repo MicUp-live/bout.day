@@ -124,17 +124,20 @@ test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeou
     },
   );
 
-  // 5. Clear illegal Star Pass, Remove Trip, and Lead Jammer Call-Off
+  // 5. Clear illegal Star Pass, Remove Trip, Scorekeeper records Call-Off, and SBO ends the jam
   await homeCard.getByRole('button', { name: 'Clear star pass' }).click();
   await homeCard.getByRole('button', { name: 'Remove trip' }).click();
   await expect(arena.getByTestId('score-home')).toHaveText('4');
   await homeCard.getByRole('button', { name: 'Call off' }).click();
+  await expect(homeCard.getByRole('button', { name: 'Call off' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(arena.getByText(/Period 1 · Jam 1 · Jam/)).toBeVisible();
+  await sbo.page.getByRole('button', { name: 'End jam' }).click();
   await expect(arena.locator('.phase-line')).toContainText('Lineup');
   await wt.step(
     'Clear Star Pass, Remove Trip, and Lead Jammer Call-Off',
     { sk: sk.page, arena, phone: fan },
     {
-      summary: 'Scorekeepers can unwind an illegal star pass, remove an extra trip, and record Lead Jammer Call-Off cleanly—all updates propagate immediately to venue displays.',
+      summary: 'Scorekeepers unwind an illegal star pass, remove an extra trip, and mark Call off on the scoresheet while Clocks ends the jam separately—two roles, zero cross-station clock surprises.',
       roles: ['scorekeeper', 'sbo-jt'],
     },
   );

@@ -1,5 +1,6 @@
 package engine
 
+// JamLine delta from CRG ScoreBoard: Calloff and Injury are scoresheet recordings only and never stop the jam clock; SBO/JT owns EndJam.
 // Match CRG ScoreBoard: allow recording Calloff even if Lead was not tapped first so NSOs are never blocked mid-jam.
 func (g *Game) SetCalloff(serverNowMs int64, jam JamID, team TeamSide, calloff bool) error {
 	score, err := g.jamEndScore(serverNowMs, jam, team)
@@ -13,9 +14,6 @@ func (g *Game) SetCalloff(serverNowMs int64, jam JamID, team TeamSide, calloff b
 	}
 	g.setInjury(jam, false)
 	score.Calloff = true
-	if jam == g.currentJamID() && g.state.Phase == PhaseJam {
-		g.endJam(serverNowMs)
-	}
 	g.lastCommandMs = serverNowMs
 	return nil
 }
@@ -42,10 +40,6 @@ func (g *Game) SetScoresheetInjury(serverNowMs int64, jam JamID, team TeamSide, 
 
 func (g *Game) recordInjury(serverNowMs int64, jam JamID, injury bool) error {
 	g.setInjury(jam, injury)
-	// Officials stop the jam for the injury; the period clock keeps running and no official timeout is implied.
-	if injury && jam == g.currentJamID() && g.state.Phase == PhaseJam {
-		g.endJam(serverNowMs)
-	}
 	g.lastCommandMs = serverNowMs
 	return nil
 }

@@ -175,7 +175,7 @@ func TestScoreboardOperatorRepeatsAStartOrStopToNoEffect(t *testing.T) {
 	}
 }
 
-// Ported from CRG ScoreBoard GameImplTests.testStopJam_duringPeriod, TeamImplTests.testStopJam, and TeamImplTests.testStartJam. CRG's lead team is also recorded as calling off the stopped jam, as in Team.stopJam.
+// Ported from CRG ScoreBoard GameImplTests.testStopJam_duringPeriod, TeamImplTests.testStopJam, and TeamImplTests.testStartJam. JamLine delta: EndJam only ends the jam and never auto-records Calloff on the scorekeeper's sheet.
 func TestScoreboardOperatorEndsAJamAndItsScorecardsKeepLeadAndStarPass(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())
 	first := engine.JamID{Period: 1, Number: 1}
@@ -189,8 +189,8 @@ func TestScoreboardOperatorEndsAJamAndItsScorecardsKeepLeadAndStarPass(t *testin
 		t.Fatalf("the period clock should keep running into a fresh lineup, got %+v", state)
 	}
 	home, away := scorecard(t, game, first, engine.Home), scorecard(t, game, first, engine.Away)
-	if home.StarPassTrip != 1 || !away.Lead || !away.Calloff {
-		t.Fatalf("the ended jam should keep its star pass and lead, got home %+v away %+v", home, away)
+	if home.StarPassTrip != 1 || !away.Lead || away.Calloff {
+		t.Fatalf("the ended jam should keep its star pass and lead without auto-recording call-off, got home %+v away %+v", home, away)
 	}
 	must(t, game.StartJam(46_000))
 	second := engine.JamID{Period: 1, Number: 2}

@@ -342,7 +342,7 @@ func TestTimeoutProjectionPreservesHistoryAndUndoesRetainedReview(t *testing.T) 
 	}
 }
 
-// Story: when a non-clock station ends an active jam (such as SK1 calling off the jam), bouts.in_jam updates immediately.
+// Story: SK1 recording Calloff does not end the jam; when a non-clock station ends an active jam (such as PLT1 recording a jam-stopping skater injury), bouts.in_jam updates immediately.
 func TestNonClockJamEndingUpdatesBoutSummary(t *testing.T) {
 	b := newBackend(t)
 	o := b.newOwner(t)
@@ -355,6 +355,10 @@ func TestNonClockJamEndingUpdatesBoutSummary(t *testing.T) {
 	}
 	b.command(t, c.sk1, bout.ID, service.Command{Type: "set_lead", Period: 1, Jam: 1, Value: yes})
 	b.command(t, c.sk1, bout.ID, service.Command{Type: "set_calloff", Period: 1, Jam: 1, Value: yes})
+	if b.count(t, `SELECT COUNT(*) FROM bouts WHERE bout_id = $1 AND in_jam`, bout.ID) != 1 {
+		t.Fatal("scorekeeper set_calloff must only record the flag and leave bouts.in_jam = true")
+	}
+	b.command(t, c.plt1, bout.ID, service.Command{Type: "record_skater_injury", Period: 1, Jam: 1, SkaterID: "h-1", Value: yes})
 	if b.count(t, `SELECT COUNT(*) FROM bouts WHERE bout_id = $1 AND NOT in_jam`, bout.ID) != 1 {
 		t.Fatal("non-clock command ending a jam must clear bouts.in_jam")
 	}
