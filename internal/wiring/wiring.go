@@ -185,10 +185,8 @@ type sqsQueue struct {
 	url string
 }
 
-func (q sqsQueue) EnqueueStatsbook(ctx context.Context, boutID string) error {
-	body, err := json.Marshal(struct {
-		BoutID string `json:"bout_id"`
-	}{BoutID: boutID})
+func (q sqsQueue) EnqueueStatsbook(ctx context.Context, job service.StatsbookJob) error {
+	body, err := json.Marshal(job)
 	if err != nil {
 		return err
 	}

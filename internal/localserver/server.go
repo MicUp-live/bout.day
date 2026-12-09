@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -67,13 +68,18 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	})
 	queue := NewLocalQueue()
 	hub := pubsub.NewSSEHub()
+	template, err := loadTemplate(cfg.StatsbookTemplate)
+	if err != nil && !errors.Is(err, statsbook.ErrNoTemplate) {
+		slog.Warn("configured local StatsBook template rejected", "error", err)
+	}
 
 	svc, err = service.New(service.Config{
-		Repo:        repo,
-		Broadcaster: hub,
-		TokenKey:    tokenKey,
-		Objects:     objects,
-		Statsbooks:  queue,
+		Repo:                      repo,
+		Broadcaster:               hub,
+		TokenKey:                  tokenKey,
+		Objects:                   objects,
+		Statsbooks:                queue,
+		StatsbookTemplateFallback: len(template) > 0,
 		Realtime: func(context.Context) (*service.RealtimeInfo, error) {
 			return &service.RealtimeInfo{SSEURL: "/_local/events"}, nil
 		},
@@ -83,10 +89,6 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		return nil, err
 	}
 
-	template, err := loadTemplate(cfg.StatsbookTemplate)
-	if err != nil {
-		slog.Warn("StatsBook .xlsx export disabled until a blank WFTDA template is provided", "error", err)
-	}
 	queue.Worker = &statsbook.Worker{Service: svc, Objects: objects, Template: template}
 
 	webFS, err := resolveWebFS(cfg.WebDir, cfg.WebFS)
@@ -96,7 +98,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/api/", service.NewHandler(svc, service.HandlerConfig{InsecureCookies: !cfg.SecureCookies}))
+	mux.Handle("/api/", service.NewHandler(svc, service.HandlerConfig{InsecureCookies: !cfg.SecureCookies, ValidateStatsbookTemplate: statsbook.ValidateTemplate}))
 	mux.Handle("GET /_local/events", hub)
 	objects.RegisterRoutes(mux)
 	mux.Handle("/", SPAHandler(webFS))
@@ -136,7 +138,7 @@ func loadOrCreateTokenKey(keyPath string) ([]byte, error) {
 
 func loadTemplate(override string) ([]byte, error) {
 	if override != "" {
-		return os.ReadFile(override)
+		return statsbook.ReadTemplate(override)
 	}
 	return statsbook.LoadTemplate()
 }
@@ -208,7 +210,7 @@ func NewLocalQueue() *LocalQueue {
 	return &LocalQueue{}
 }
 
-func (q *LocalQueue) EnqueueStatsbook(_ context.Context, boutID string) error {
+func (q *LocalQueue) EnqueueStatsbook(_ context.Context, job service.StatsbookJob) error {
 	q.mu.Lock()
 	if q.closed || q.Worker == nil {
 		q.mu.Unlock()
@@ -218,8 +220,8 @@ func (q *LocalQueue) EnqueueStatsbook(_ context.Context, boutID string) error {
 	q.mu.Unlock()
 	go func() {
 		defer q.wg.Done()
-		if err := q.Worker.Export(context.Background(), boutID); err != nil {
-			slog.Error("local StatsBook export failed", "bout_id", boutID, "error", err)
+		if err := q.Worker.Export(context.Background(), job); err != nil {
+			slog.Error("local StatsBook export failed", "bout_id", job.BoutID, "error", err)
 		}
 	}()
 	return nil

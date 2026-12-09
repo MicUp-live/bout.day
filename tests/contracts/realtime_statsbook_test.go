@@ -48,10 +48,10 @@ func TestRealtimeAuthorizerBindsChannelsToTheTokensBout(t *testing.T) {
 	}
 }
 
-type fakeQueue struct{ bouts []string }
+type fakeQueue struct{ jobs []service.StatsbookJob }
 
-func (f *fakeQueue) EnqueueStatsbook(_ context.Context, boutID string) error {
-	f.bouts = append(f.bouts, boutID)
+func (f *fakeQueue) EnqueueStatsbook(_ context.Context, job service.StatsbookJob) error {
+	f.jobs = append(f.jobs, job)
 	return nil
 }
 
@@ -62,6 +62,7 @@ func TestStatsbookExportIsQueuedOnFinalizeAndServedPrivately(t *testing.T) {
 	q, objs := &fakeQueue{}, &fakeObjects{}
 	b := newBackendWith(t, func(c *service.Config, _ *service.HandlerConfig) {
 		c.Now, c.Statsbooks, c.Objects = clock.Now, q, objs
+		c.StatsbookTemplateFallback = true
 	})
 	o := b.newOwner(t)
 	var bout service.BoutView
@@ -77,8 +78,8 @@ func TestStatsbookExportIsQueuedOnFinalizeAndServedPrivately(t *testing.T) {
 	if r := o.post("/api/bouts/"+bout.ID+"/finalize", map[string]string{}); r.status != http.StatusOK {
 		t.Fatalf("finalize: %d %s", r.status, r.raw)
 	}
-	if len(q.bouts) != 1 || q.bouts[0] != bout.ID {
-		t.Fatalf("finalize must enqueue the export, got %v", q.bouts)
+	if len(q.jobs) != 1 || q.jobs[0].BoutID != bout.ID || q.jobs[0].RequestID == "" {
+		t.Fatalf("finalize must enqueue the export, got %v", q.jobs)
 	}
 	var st service.StatsbookStatus
 	o.into(o.get("/api/bouts/"+bout.ID+"/statsbook"), &st)
@@ -90,7 +91,7 @@ func TestStatsbookExportIsQueuedOnFinalizeAndServedPrivately(t *testing.T) {
 	if len(data.Officials) != 1 || data.Officials[0].Name != "Alex" || data.Teams.Home.Name != "Home Rollers" {
 		t.Fatalf("exporter input: officials %+v teams %+v", data.Officials, data.Teams)
 	}
-	must(t, b.svc.MarkStatsbook(context.Background(), bout.ID, "ready", "statsbooks/"+bout.ID+".xlsx"))
+	must(t, b.svc.FinishStatsbook(context.Background(), q.jobs[0], "ready", "statsbooks/"+bout.ID+".xlsx"))
 	o.into(o.get("/api/bouts/"+bout.ID+"/statsbook"), &st)
 	if st.Status != "ready" || st.URL != "https://private.example/statsbooks/"+bout.ID+".xlsx?sig" {
 		t.Fatalf("ready export: %+v", st)

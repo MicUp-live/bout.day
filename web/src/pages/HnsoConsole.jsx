@@ -747,6 +747,7 @@ function CrewHub({ ctx, boutId, code, search }) {
         {l.status === 'final' && (
           <button class="btn-compact primary" type="button" onClick={act(async () => (statsbook.value = await post(`/api/bouts/${boutId}/statsbook`)))}>Export StatsBook</button>
         )}
+        {l.status === 'final' && <a class="chip-link" href="/profile#statsbook-template">Manage StatsBook template</a>}
         {statsbook.value && <span class="badge">StatsBook {statsbook.value.status}</span>}
         {statsbook.value?.url && <a class="chip-link" href={statsbook.value.url}>Download StatsBook</a>}
       </div>

@@ -4,11 +4,7 @@ package statsbook
 
 import (
 	"bytes"
-	_ "embed"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,35 +15,6 @@ import (
 	"jamline/internal/engine"
 	"jamline/internal/service"
 )
-
-//go:embed templates/statsbook-blank.xlsx
-var embeddedTemplate []byte
-
-// TemplatePath is where the worker zip and local mode look for an external blank WFTDA workbook override.
-const TemplatePath = "internal/statsbook/templates/statsbook-blank.xlsx"
-
-var ErrNoTemplate = errors.New("blank WFTDA StatsBook template is missing; place it at " + TemplatePath)
-
-// LoadTemplate reads the blank workbook from STATSBOOK_TEMPLATE, then from beside the binary or repo path, falling back to the embedded WFTDA template.
-func LoadTemplate() ([]byte, error) {
-	paths := []string{os.Getenv("STATSBOOK_TEMPLATE")}
-	if exe, err := os.Executable(); err == nil {
-		paths = append(paths, filepath.Join(filepath.Dir(exe), "statsbook-blank.xlsx"))
-	}
-	paths = append(paths, "statsbook-blank.xlsx", TemplatePath)
-	for _, p := range paths {
-		if p == "" {
-			continue
-		}
-		if b, err := os.ReadFile(p); err == nil {
-			return b, nil
-		}
-	}
-	if len(embeddedTemplate) > 0 {
-		return slices.Clone(embeddedTemplate), nil
-	}
-	return nil, ErrNoTemplate
-}
 
 const (
 	jamRowsPerPeriod = 38
@@ -129,7 +96,7 @@ func (w *writer) formula(sheet string, col, row int, f string) {
 
 // Export writes the bout into a copy of template and returns the .xlsx bytes.
 func Export(template []byte, d service.StatsbookData) ([]byte, error) {
-	f, err := excelize.OpenReader(bytes.NewReader(template))
+	f, err := excelize.OpenReader(bytes.NewReader(template), excelize.Options{UnzipSizeLimit: maxTemplateUnzipBytes})
 	if err != nil {
 		return nil, fmt.Errorf("open StatsBook template: %w", err)
 	}

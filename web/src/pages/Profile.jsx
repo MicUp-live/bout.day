@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
 import { api, get, post, put } from '../state/api.js';
 import { navigate } from '../main.jsx';
+import { StatsbookTemplateSettings } from '../components/StatsbookTemplateSettings.jsx';
 import { attachFormValidationAria, syncFieldAria } from '../state/formAria.js';
 import {
   aaguidProviderName,
@@ -362,6 +363,8 @@ export function Profile() {
           </button>
         </div>
       </section>
+
+      <StatsbookTemplateSettings />
 
       <section class="card stack">
         <h2>Change password</h2>

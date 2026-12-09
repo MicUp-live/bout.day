@@ -9,6 +9,7 @@ import (
 
 	"jamline/internal/lambdart"
 	"jamline/internal/service"
+	"jamline/internal/statsbook"
 	"jamline/internal/wiring"
 )
 
@@ -19,6 +20,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "api:", err)
 		os.Exit(1)
 	}
+	env.Handler.ValidateStatsbookTemplate = statsbook.ValidateTemplate
 	if !wiring.InLambda() {
 		if err := serveLocal(ctx, env); err != nil {
 			fmt.Fprintln(os.Stderr, "api:", err)

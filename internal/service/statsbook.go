@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"log/slog"
 
@@ -10,6 +11,15 @@ import (
 )
 
 var ErrBoutNotFinal = errors.New("StatsBook export needs a finalized bout")
+var ErrStatsbookTemplateRequired = errors.New("upload a blank StatsBook template in Account & Security before exporting")
+
+const MaxStatsbookTemplateBytes = 1 << 20
+
+type StatsbookJob struct {
+	BoutID    string `json:"bout_id"`
+	UserID    string `json:"user_id,omitempty"`
+	RequestID string `json:"request_id,omitempty"`
+}
 
 type StatsbookOfficial struct {
 	Role string
@@ -76,6 +86,7 @@ func (s *Service) RequestStatsbook(ctx context.Context, sess Session, boutID str
 	if s.statsbooks == nil {
 		return StatsbookStatus{}, ErrUnavailable
 	}
+	job := StatsbookJob{BoutID: boutID, UserID: sess.UserID, RequestID: rand.Text()}
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		bout, err := ownedBout(ctx, tx, sess, boutID, false)
 		if err != nil {
@@ -84,20 +95,32 @@ func (s *Service) RequestStatsbook(ctx context.Context, sess Session, boutID str
 		if bout.Status != store.BoutFinal {
 			return ErrBoutNotFinal
 		}
-		return tx.UpsertStatsbookExport(ctx, store.StatsbookExport{BoutID: boutID, Status: store.ExportQueued})
+		return s.queueStatsbook(ctx, tx, job)
 	})
 	if err != nil {
 		return StatsbookStatus{}, err
 	}
-	if err := s.statsbooks.EnqueueStatsbook(ctx, boutID); err != nil {
+	if err := s.statsbooks.EnqueueStatsbook(ctx, job); err != nil {
 		return StatsbookStatus{}, err
 	}
 	return StatsbookStatus{Status: store.ExportQueued}, nil
 }
 
-func (s *Service) enqueueStatsbook(ctx context.Context, boutID string) {
-	if err := s.statsbooks.EnqueueStatsbook(ctx, boutID); err != nil {
-		slog.WarnContext(ctx, "statsbook enqueue failed after finalize; POST /statsbook retries it", "bout_id", boutID, "error", err)
+func (s *Service) queueStatsbook(ctx context.Context, tx store.Tx, job StatsbookJob) error {
+	configured, err := tx.HasStatsbookTemplate(ctx, job.UserID)
+	if err != nil {
+		return err
+	}
+	if !configured && !s.statsbookTemplateFallback {
+		return ErrStatsbookTemplateRequired
+	}
+	// While queued, the key fences the worker against a newer request for the same bout.
+	return tx.UpsertStatsbookExport(ctx, store.StatsbookExport{BoutID: job.BoutID, Status: store.ExportQueued, S3Key: job.RequestID})
+}
+
+func (s *Service) enqueueStatsbook(ctx context.Context, job StatsbookJob) {
+	if err := s.statsbooks.EnqueueStatsbook(ctx, job); err != nil {
+		slog.WarnContext(ctx, "statsbook enqueue failed after finalize; POST /statsbook retries it", "bout_id", job.BoutID, "error", err)
 	}
 }
 
@@ -129,9 +152,43 @@ func (s *Service) Statsbook(ctx context.Context, sess Session, boutID string) (S
 	return st, nil
 }
 
-// MarkStatsbook is the worker's write-back once the .xlsx is stored (or failed).
-func (s *Service) MarkStatsbook(ctx context.Context, boutID, status, key string) error {
+func (s *Service) FinishStatsbook(ctx context.Context, job StatsbookJob, status, key string) error {
 	return s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		return tx.UpsertStatsbookExport(ctx, store.StatsbookExport{BoutID: boutID, Status: status, S3Key: key})
+		return tx.FinishStatsbookExport(ctx, store.StatsbookExport{BoutID: job.BoutID, Status: status, S3Key: key}, job.RequestID)
 	})
+}
+
+func (s *Service) HasStatsbookTemplate(ctx context.Context, sess Session) (bool, error) {
+	var configured bool
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		configured, err = tx.HasStatsbookTemplate(ctx, sess.UserID)
+		return err
+	})
+	return configured, err
+}
+
+func (s *Service) SaveStatsbookTemplate(ctx context.Context, sess Session, workbook []byte) error {
+	if len(workbook) == 0 || len(workbook) > MaxStatsbookTemplateBytes {
+		return ErrInvalidInput
+	}
+	return s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		return tx.SaveStatsbookTemplate(ctx, sess.UserID, workbook)
+	})
+}
+
+func (s *Service) DeleteStatsbookTemplate(ctx context.Context, sess Session) error {
+	return s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		return tx.DeleteStatsbookTemplate(ctx, sess.UserID)
+	})
+}
+
+func (s *Service) StatsbookTemplate(ctx context.Context, userID string) ([]byte, error) {
+	var workbook []byte
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		workbook, err = tx.StatsbookTemplate(ctx, userID)
+		return err
+	})
+	return workbook, err
 }

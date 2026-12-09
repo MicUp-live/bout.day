@@ -21,11 +21,10 @@ export const WALKTHROUGH_DIR =
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 
-export const STATSBOOK_TEMPLATE_AVAILABLE = [
-  process.env.STATSBOOK_TEMPLATE,
+export const STATSBOOK_TEMPLATE_AVAILABLE = (process.env.STATSBOOK_TEMPLATE ? [process.env.STATSBOOK_TEMPLATE] : [
   `${root}statsbook-blank.xlsx`,
   `${root}internal/statsbook/templates/statsbook-blank.xlsx`,
-]
+])
   .filter(Boolean)
   .some((p) => {
     try {

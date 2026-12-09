@@ -20,7 +20,8 @@ type HandlerConfig struct {
 	// the viewer Host header, so the request's own Host cannot stand in for it in AWS; empty means compare against Host.
 	SiteOrigin string
 	// InsecureCookies omits the Secure attribute on session cookies for plain-HTTP local LAN operation (cmd/local).
-	InsecureCookies bool
+	InsecureCookies           bool
+	ValidateStatsbookTemplate func([]byte) error
 }
 
 const (
@@ -86,6 +87,7 @@ func NewHandler(s *Service, cfg HandlerConfig) http.Handler {
 	})
 
 	a.registerAuthRoutes(mux)
+	a.registerStatsbookTemplateRoutes(mux)
 	a.registerTeamRoutes(mux)
 	a.registerBoutRoutes(mux)
 	a.registerLiveRoutes(mux)
@@ -617,7 +619,11 @@ func bearerToken(r *http.Request) (string, bool) {
 
 // decode accepts exactly one JSON object and reports only which rule the body broke, never decoder internals.
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	return decodeLimited(w, r, v, maxBodyBytes, "body exceeds 16 KiB")
+}
+
+func decodeLimited(w http.ResponseWriter, r *http.Request, v any, limit int64, limitMessage string) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(v)
 	if err == nil {
@@ -629,7 +635,7 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 		var tooLarge *http.MaxBytesError
 		msg := "body must be one JSON object with only the documented fields"
 		if errors.As(err, &tooLarge) {
-			msg = "body exceeds 16 KiB"
+			msg = limitMessage
 		}
 		writeJSON(w, r, http.StatusBadRequest, errorBody{Error: "INVALID_REQUEST", Message: msg})
 		return false
@@ -663,6 +669,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		status, code = http.StatusForbidden, "REGISTRATION_CLOSED"
 	case errors.Is(err, ErrEmailTaken):
 		status, code = http.StatusConflict, "EMAIL_TAKEN"
+	case errors.Is(err, ErrStatsbookTemplateRequired):
+		status, code = http.StatusConflict, "STATSBOOK_TEMPLATE_REQUIRED"
 	case errors.Is(err, ErrBoutNotOver), errors.Is(err, ErrBoutNotFinal), errors.Is(err, ErrRoleRequestRevoked):
 		status, code = http.StatusConflict, "CONFLICT"
 	case errors.Is(err, ErrTooManyRoleRequests), errors.Is(err, ErrTooManyOpenBouts), errors.Is(err, ErrTooManyPINAttempts), errors.Is(err, ErrTooManyRecoveryAttempts):

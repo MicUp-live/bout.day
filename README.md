@@ -36,7 +36,7 @@ Inspired by the upstream [CRG ScoreBoard (`rollerderby/scoreboard`)](https://git
 
 ## Offline Local Binary (No Cloud Required)
 
-For venues without internet access or self-hosted single-machine operation, JamLine also builds into a single self-contained `jamline` executable (`cmd/local`) with the web UI, Help Center, blank WFTDA StatsBook template, pure-Go SQLite database, local disk object storage, in-process StatsBook export, and Server-Sent Events (SSE) live updates baked in — requiring **zero cloud resources** or external databases.
+For offline or single-machine operation, JamLine builds into a single `jamline` executable (`cmd/local`) with the web UI, Help Center, SQLite database, local object storage, in-process StatsBook export, and Server-Sent Events (SSE) live updates. Configure a blank workbook before using StatsBook export.
 
 Download a prebuilt archive from [GitHub Releases](../../releases) (Linux `amd64`/`arm64`, macOS `amd64`/`arm64`, Windows `amd64`), or build locally:
 
@@ -50,7 +50,7 @@ On startup, `jamline` prints both the `http://localhost:8080` URL and any detect
 Common flags:
 * `-listen :8080` (`JAMLINE_LISTEN`): HTTP bind address (`:8080` for venue LAN, `127.0.0.1:8080` for localhost only)
 * `-data-dir <path>` (`JAMLINE_DATA_DIR`): directory for `jamline.db`, auto-generated `token.key`, and local sponsor/StatsBook files
-* `-statsbook-template <path>` (`STATSBOOK_TEMPLATE`): optional override path for a custom blank StatsBook `.xlsx` workbook (overrides the bundled WFTDA template; also auto-detected if placed beside the `jamline` binary as `statsbook-blank.xlsx`)
+* `-statsbook-template <path>` (`STATSBOOK_TEMPLATE`): path to a blank StatsBook `.xlsx` workbook. JamLine also checks for `statsbook-blank.xlsx` beside the executable.
 * `-secure-cookies`: set when serving behind a local HTTPS reverse proxy
 
 ## Local Development
@@ -76,7 +76,9 @@ mise run docs:publish
 
 ### StatsBook Export Template
 
-The blank WFTDA StatsBook `.xlsx` template is bundled at `internal/statsbook/templates/statsbook-blank.xlsx` and embedded directly in the Go binaries so `.xlsx` export works out of the box locally, in CI, and in offline releases. Set `STATSBOOK_TEMPLATE` (or `-statsbook-template`) only if you want to override it with a custom workbook.
+* Download a fresh blank US Letter or A4 workbook from [WFTDA StatsBook resources](https://resources.wftda.org/competition/statsbook/).
+* Upload the workbook once in **Account & Security**. JamLine checks the layout and rejects workbooks with existing entries. Each Head NSO or Co-HNSO uses their own template when requesting an export.
+* For offline installations, optionally set `STATSBOOK_TEMPLATE` or place `statsbook-blank.xlsx` beside `jamline` before startup to provide a fallback for accounts without an uploaded workbook.
 
 ## Deployment
 

@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"os"
 
 	"jamline/internal/lambdart"
@@ -28,10 +27,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, "worker:", err)
 		os.Exit(1)
 	}
-	template, err := statsbook.LoadTemplate()
-	if err != nil {
-		slog.Error("statsbook exports will be marked failed", "error", err)
-	}
-	w := &statsbook.Worker{Service: svc, Objects: env.AWS, Bucket: os.Getenv("STATSBOOK_BUCKET"), Template: template}
+	w := &statsbook.Worker{Service: svc, Objects: env.AWS, Bucket: os.Getenv("STATSBOOK_BUCKET")}
 	lambdart.Start(w.HandleSQS)
 }

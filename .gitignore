@@ -12,6 +12,8 @@ coverage.out
 web/playwright-report/
 web/test-results/
 web/public/docs/help/
+/statsbook-blank.xlsx
+/internal/statsbook/templates/statsbook-blank.xlsx
 
 # Secrets and OS noise
 .env

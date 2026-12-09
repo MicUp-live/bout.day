@@ -33,14 +33,14 @@ func serveLocal(ctx context.Context, env *wiring.Env) error {
 	if env.Config.Statsbooks == nil {
 		env.Config.Statsbooks = queue
 	}
-	var err error
+	template, err := statsbook.LoadTemplate()
+	if err != nil && !errors.Is(err, statsbook.ErrNoTemplate) {
+		slog.Warn("configured local StatsBook template rejected", "error", err)
+	}
+	env.Config.StatsbookTemplateFallback = len(template) > 0
 	svc, err = service.New(env.Config)
 	if err != nil {
 		return err
-	}
-	template, err := statsbook.LoadTemplate()
-	if err != nil {
-		slog.Warn("local StatsBook exports will be marked failed", "error", err)
 	}
 	queue.Worker = &statsbook.Worker{Service: svc, Objects: objects, Template: template}
 	mux := http.NewServeMux()

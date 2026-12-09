@@ -116,10 +116,23 @@ test('tied Period 2 overtime tiebreaker, HNSO finalize lock, and StatsBook .xlsx
   await homeCard.getByRole('button', { name: 'Next trip' }).click();
   await expect(sk.page.getByText(/This bout is final/)).toBeVisible();
 
-  await hnso.getByRole('button', { name: 'Export StatsBook' }).click();
-  const expected = STATSBOOK_TEMPLATE_AVAILABLE || process.env.JAMLINE_BASE_URL ? 'ready' : 'failed';
-  await expect(hnso.getByText(`StatsBook ${expected}`)).toBeVisible({ timeout: 15_000 });
-  if (STATSBOOK_TEMPLATE_AVAILABLE) {
+  const uploadPath = process.env.JAMLINE_TEST_STATSBOOK_TEMPLATE;
+  const templateLink = hnso.getByRole('link', { name: 'Manage StatsBook template' });
+  await expect(templateLink).toBeVisible();
+  if (uploadPath) {
+    const finalizedURL = hnso.url();
+    await templateLink.click();
+    await hnso.getByLabel(/Blank workbook/).setInputFiles(uploadPath);
+    await hnso.getByRole('button', { name: 'Upload template' }).click();
+    await expect(hnso.getByText('Blank StatsBook saved.')).toBeVisible();
+    await hnso.reload();
+    await expect(hnso.getByRole('button', { name: 'Replace template' })).toBeVisible();
+    await hnso.goto(finalizedURL);
+  }
+  const configured = !!uploadPath || STATSBOOK_TEMPLATE_AVAILABLE;
+  if (configured) {
+    await hnso.getByRole('button', { name: 'Export StatsBook' }).click();
+    await expect(hnso.getByText('StatsBook ready')).toBeVisible({ timeout: 15_000 });
     const dl = hnso.getByRole('link', { name: 'Download StatsBook' });
     await expect(dl).toBeVisible();
     const res = await hnso.request.get(await dl.getAttribute('href'));
@@ -127,14 +140,18 @@ test('tied Period 2 overtime tiebreaker, HNSO finalize lock, and StatsBook .xlsx
     expect((await res.body()).subarray(0, 2).toString('ascii')).toBe('PK');
   }
   await wt.step(
-    `Bout finalized, stations locked, and StatsBook export ${expected}`,
+    configured ? 'Bout finalized, stations locked, and StatsBook ready' : 'Bout finalized with the StatsBook setup link',
     { hnso, 'sk-locked': sk.page, arena, phone: fan },
     {
-      summary: 'Finalizing the bout locks every NSO station against accidental post-bout edits and unlocks one-click StatsBook .xlsx generation for sanctioning submission.',
+      summary: 'Finalizing the bout locks every NSO station against post-bout edits. Installations with a configured workbook can export a StatsBook for sanctioning submission.',
       roles: ['hnso', 'scorekeeper', 'displays'],
     },
   );
 
   wt.write();
   assertNoQaFindings(wt);
+  if (!configured && !process.env.JAMLINE_BASE_URL) {
+    await hnso.getByRole('button', { name: 'Export StatsBook' }).click();
+    await expect(hnso.getByRole('alert')).toContainText('upload a blank StatsBook template');
+  }
 });

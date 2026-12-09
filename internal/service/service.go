@@ -54,7 +54,7 @@ type ObjectStore interface {
 }
 
 type StatsbookQueue interface {
-	EnqueueStatsbook(ctx context.Context, boutID string) error
+	EnqueueStatsbook(ctx context.Context, job StatsbookJob) error
 }
 
 type Config struct {
@@ -64,30 +64,32 @@ type Config struct {
 	// PreviousTokenKeys still verify tokens and sessions minted before a key rotation; only TokenKey signs.
 	PreviousTokenKeys [][]byte
 	// MaxPastDrift and MaxFutureDrift bound client_occurred_at_server_ms; zero means 45 s and 2 s.
-	MaxPastDrift   time.Duration
-	MaxFutureDrift time.Duration
-	Now            func() time.Time
-	Realtime       func(ctx context.Context) (*RealtimeInfo, error)
-	Objects        ObjectStore
-	Statsbooks     StatsbookQueue
+	MaxPastDrift              time.Duration
+	MaxFutureDrift            time.Duration
+	Now                       func() time.Time
+	Realtime                  func(ctx context.Context) (*RealtimeInfo, error)
+	Objects                   ObjectStore
+	Statsbooks                StatsbookQueue
+	StatsbookTemplateFallback bool
 	// DisableRegistration closes POST /api/auth/register once the deployment's Head NSO accounts exist.
 	DisableRegistration bool
 }
 
 type Service struct {
-	repo           store.Repository
-	pub            pubsub.Broadcaster
-	tokens         tokenSigner
-	sessionKeys    [][]byte
-	maxPast        time.Duration
-	maxFuture      time.Duration
-	now            func() time.Time
-	realtime       func(ctx context.Context) (*RealtimeInfo, error)
-	objects        ObjectStore
-	statsbooks     StatsbookQueue
-	noRegister     bool
-	pinLimiter     pinTracker
-	recoverLimiter pinTracker
+	repo                      store.Repository
+	pub                       pubsub.Broadcaster
+	tokens                    tokenSigner
+	sessionKeys               [][]byte
+	maxPast                   time.Duration
+	maxFuture                 time.Duration
+	now                       func() time.Time
+	realtime                  func(ctx context.Context) (*RealtimeInfo, error)
+	objects                   ObjectStore
+	statsbooks                StatsbookQueue
+	statsbookTemplateFallback bool
+	noRegister                bool
+	pinLimiter                pinTracker
+	recoverLimiter            pinTracker
 }
 
 func New(cfg Config) (*Service, error) {
@@ -101,6 +103,7 @@ func New(cfg Config) (*Service, error) {
 	s := &Service{
 		repo: cfg.Repo, pub: cfg.Broadcaster, tokens: tokens, maxPast: cfg.MaxPastDrift, maxFuture: cfg.MaxFutureDrift, now: cfg.Now,
 		realtime: cfg.Realtime, objects: cfg.Objects, statsbooks: cfg.Statsbooks, noRegister: cfg.DisableRegistration,
+		statsbookTemplateFallback: cfg.StatsbookTemplateFallback,
 	}
 	// Session cookies get their own derived key so a role JWT can never be replayed as a cookie or the reverse.
 	for _, k := range append([][]byte{cfg.TokenKey}, cfg.PreviousTokenKeys...) {

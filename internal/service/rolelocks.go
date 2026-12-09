@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"errors"
 	"strings"
@@ -550,7 +551,10 @@ type BoutFinalDelta struct {
 // so no NSO command that read the old epoch can commit after it.
 func (s *Service) FinalizeBout(ctx context.Context, sess Session, boutID string) (BoutFinalDelta, error) {
 	var delta BoutFinalDelta
+	job := StatsbookJob{BoutID: boutID, UserID: sess.UserID, RequestID: rand.Text()}
+	queued := false
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		queued = false
 		bout, err := ownedBout(ctx, tx, sess, boutID, true)
 		if err != nil {
 			return err
@@ -572,9 +576,11 @@ func (s *Service) FinalizeBout(ctx context.Context, sess Session, boutID string)
 			return err
 		}
 		if s.statsbooks != nil {
-			if err := tx.UpsertStatsbookExport(ctx, store.StatsbookExport{BoutID: boutID, Status: store.ExportQueued}); err != nil {
+			err := s.queueStatsbook(ctx, tx, job)
+			if err != nil && !errors.Is(err, ErrStatsbookTemplateRequired) {
 				return err
 			}
+			queued = err == nil
 		}
 		return tx.UpdateBoutSummary(ctx, boutID, store.BoutSummary{
 			Status: store.BoutFinal, CurrentPeriod: st.Period, CurrentJam: st.Jam, InOvertime: st.InOvertime, InSuddenScore: st.InSuddenScoring,
@@ -585,8 +591,8 @@ func (s *Service) FinalizeBout(ctx context.Context, sess Session, boutID string)
 	}
 	s.publish(ctx, PublicChannel(boutID), delta)
 	s.publish(ctx, NSOChannel(boutID), delta)
-	if s.statsbooks != nil {
-		s.enqueueStatsbook(ctx, boutID)
+	if queued {
+		s.enqueueStatsbook(ctx, job)
 	}
 	return delta, nil
 }

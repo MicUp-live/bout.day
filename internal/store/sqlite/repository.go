@@ -79,7 +79,7 @@ func Open(ctx context.Context, path string) (*Repository, error) {
 	return &Repository{db: db}, nil
 }
 
-const currentSchemaVersion = 2
+const currentSchemaVersion = 3
 
 // applySchema tracks schema evolution via PRAGMA user_version while safely upgrading existing unversioned jamline.db files.
 func applySchema(ctx context.Context, db *sql.DB) error {
@@ -587,6 +587,32 @@ func (t txn) UpsertStatsbookExport(ctx context.Context, e store.StatsbookExport)
 	return t.exec(ctx, `INSERT INTO statsbook_exports (bout_id, status, s3_key, updated_at) VALUES (?, ?, NULLIF(?, ''), ?)
 		ON CONFLICT (bout_id) DO UPDATE SET status = EXCLUDED.status, s3_key = EXCLUDED.s3_key, updated_at = EXCLUDED.updated_at`,
 		e.BoutID, e.Status, e.S3Key, nowStr())
+}
+
+func (t txn) FinishStatsbookExport(ctx context.Context, e store.StatsbookExport, requestID string) error {
+	return t.exec(ctx, `UPDATE statsbook_exports SET status = ?, s3_key = NULLIF(?, ''), updated_at = ?
+		WHERE bout_id = ? AND status = 'queued' AND COALESCE(s3_key, '') = ?`, e.Status, e.S3Key, nowStr(), e.BoutID, requestID)
+}
+
+func (t txn) SaveStatsbookTemplate(ctx context.Context, userID string, workbook []byte) error {
+	return t.exec(ctx, `INSERT INTO user_statsbook_templates (user_id, workbook) VALUES (?, ?)
+		ON CONFLICT (user_id) DO UPDATE SET workbook = EXCLUDED.workbook`, userID, workbook)
+}
+
+func (t txn) HasStatsbookTemplate(ctx context.Context, userID string) (bool, error) {
+	var exists bool
+	err := t.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM user_statsbook_templates WHERE user_id = ?)`, userID).Scan(&exists)
+	return exists, err
+}
+
+func (t txn) StatsbookTemplate(ctx context.Context, userID string) ([]byte, error) {
+	var workbook []byte
+	err := t.tx.QueryRowContext(ctx, `SELECT workbook FROM user_statsbook_templates WHERE user_id = ?`, userID).Scan(&workbook)
+	return workbook, notFound(err)
+}
+
+func (t txn) DeleteStatsbookTemplate(ctx context.Context, userID string) error {
+	return t.exec(ctx, `DELETE FROM user_statsbook_templates WHERE user_id = ?`, userID)
 }
 
 func (t txn) StatsbookExport(ctx context.Context, boutID string) (store.StatsbookExport, error) {

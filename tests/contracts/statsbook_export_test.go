@@ -1,11 +1,15 @@
 package contracts
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +41,285 @@ func blankTemplate(t *testing.T) []byte {
 	return buf.Bytes()
 }
 
+func TestStatsbookTemplateRejectsUnknownLayout(t *testing.T) {
+	if err := statsbook.ValidateTemplate(blankTemplate(t)); !errors.Is(err, statsbook.ErrUnsupportedTemplate) {
+		t.Fatalf("expected an unsupported layout error, got %v", err)
+	}
+}
+
+func TestStatsbookTemplateRejectsMacrosAndActiveContent(t *testing.T) {
+	base := blankTemplate(t)
+	mutateZip := func(t *testing.T, add map[string][]byte, replace map[string]func([]byte) []byte, dupName string) []byte {
+		t.Helper()
+		zr, err := zip.NewReader(bytes.NewReader(base), int64(len(base)))
+		must(t, err)
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		for _, f := range zr.File {
+			rc, err := f.Open()
+			must(t, err)
+			var raw bytes.Buffer
+			_, err = raw.ReadFrom(rc)
+			must(t, err)
+			must(t, rc.Close())
+			body := raw.Bytes()
+			if fn, ok := replace[f.Name]; ok {
+				body = fn(body)
+			}
+			w, err := zw.Create(f.Name)
+			must(t, err)
+			_, err = w.Write(body)
+			must(t, err)
+			if dupName != "" && f.Name == dupName {
+				w2, err := zw.Create(f.Name)
+				must(t, err)
+				_, err = w2.Write(body)
+				must(t, err)
+			}
+		}
+		for name, body := range add {
+			w, err := zw.Create(name)
+			must(t, err)
+			_, err = w.Write(body)
+			must(t, err)
+		}
+		must(t, zw.Close())
+		return buf.Bytes()
+	}
+
+	for _, tc := range []struct {
+		name    string
+		data    []byte
+		wantErr error
+	}{
+		{
+			name:    "vba project binary",
+			data:    mutateZip(t, map[string][]byte{"xl/vbaProject.bin": []byte("vba")}, nil, ""),
+			wantErr: statsbook.ErrTemplateActiveContent,
+		},
+		{
+			name:    "embedded ole object",
+			data:    mutateZip(t, map[string][]byte{"xl/embeddings/oleObject1.bin": []byte("ole")}, nil, ""),
+			wantErr: statsbook.ErrTemplateActiveContent,
+		},
+		{
+			name:    "activex control",
+			data:    mutateZip(t, map[string][]byte{"xl/activeX/activeX1.xml": []byte("<ax/>")}, nil, ""),
+			wantErr: statsbook.ErrTemplateActiveContent,
+		},
+		{
+			name: "macro-enabled content type",
+			data: mutateZip(t, nil, map[string]func([]byte) []byte{
+				"[Content_Types].xml": func(b []byte) []byte {
+					return bytes.ReplaceAll(b,
+						[]byte("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"),
+						[]byte("application/vnd.ms-excel.sheet.macroEnabled.main+xml"))
+				},
+			}, ""),
+			wantErr: statsbook.ErrTemplateActiveContent,
+		},
+		{
+			name: "external file hyperlink relationship",
+			data: mutateZip(t, map[string][]byte{
+				"xl/worksheets/_rels/sheet1.xml.rels": []byte(`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="file:///etc/passwd" TargetMode="External"/></Relationships>`),
+			}, nil, ""),
+			wantErr: statsbook.ErrTemplateActiveContent,
+		},
+		{
+			name:    "vml macro binding",
+			data:    mutateZip(t, map[string][]byte{"xl/drawings/vmlDrawing99.vml": []byte(`<xml><x:ClientData><x:FmlaMacro>Module1.Run</x:FmlaMacro></x:ClientData></xml>`)}, nil, ""),
+			wantErr: statsbook.ErrTemplateActiveContent,
+		},
+		{
+			name: "xlm auto_open defined name",
+			data: mutateZip(t, nil, map[string]func([]byte) []byte{
+				"xl/workbook.xml": func(b []byte) []byte {
+					return bytes.Replace(b, []byte("</workbook>"),
+						[]byte(`<definedNames><definedName name="_xlnm.Auto_Open">Sheet1!$A$1</definedName></definedNames></workbook>`), 1)
+				},
+			}, ""),
+			wantErr: statsbook.ErrTemplateActiveContent,
+		},
+		{
+			name:    "duplicate archive entry",
+			data:    mutateZip(t, nil, nil, "xl/workbook.xml"),
+			wantErr: statsbook.ErrUnsupportedTemplate,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := statsbook.ValidateTemplate(tc.data); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("ValidateTemplate: got %v, want %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestStatsbookTemplateRejectsExistingBoutData(t *testing.T) {
+	path := os.Getenv("JAMLINE_TEST_STATSBOOK_TEMPLATE")
+	if path == "" {
+		t.Skip("set JAMLINE_TEST_STATSBOOK_TEMPLATE to an official blank WFTDA workbook")
+	}
+	t.Setenv("STATSBOOK_TEMPLATE", path)
+	data, err := statsbook.LoadTemplate()
+	must(t, err)
+
+	for _, tc := range []struct {
+		name      string
+		edit      func(*excelize.File) error
+		wantError error
+		worksheet string
+	}{
+		{"resaved workbook", func(f *excelize.File) error {
+			return f.SetDocProps(&excelize.DocProperties{Title: "Local blank copy"})
+		}, nil, ""},
+		{"rostered skater", func(f *excelize.File) error {
+			return f.SetCellValue("IGRF", "C14", "Example Skater")
+		}, statsbook.ErrTemplateNotBlank, "IGRF"},
+		{"official review", func(f *excelize.File) error {
+			return f.SetCellValue("Official Reviews", "D10", "Previous bout")
+		}, statsbook.ErrTemplateNotBlank, "Official Reviews"},
+		{"changed workbook notes", func(f *excelize.File) error {
+			return f.DeleteComment("Score", "B4")
+		}, statsbook.ErrTemplateNotBlank, "Score"},
+		{"moved score header", func(f *excelize.File) error {
+			return f.SetCellValue("Score", "H3", "Unexpected header")
+		}, statsbook.ErrUnsupportedTemplate, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := excelize.OpenReader(bytes.NewReader(data))
+			must(t, err)
+			defer f.Close()
+			must(t, tc.edit(f))
+			path := filepath.Join(t.TempDir(), "statsbook.xlsx")
+			must(t, f.SaveAs(path))
+			t.Setenv("STATSBOOK_TEMPLATE", path)
+			_, err = statsbook.LoadTemplate()
+			if !errors.Is(err, tc.wantError) {
+				t.Fatalf("load template: got %v, want %v", err, tc.wantError)
+			}
+			if tc.worksheet != "" && !strings.Contains(err.Error(), tc.worksheet) {
+				t.Fatalf("error must identify worksheet %q: %v", tc.worksheet, err)
+			}
+		})
+	}
+}
+
+func TestHeadNSOStatsbookTemplatesArePrivateAndReusable(t *testing.T) {
+	const path = "/api/auth/statsbook-template"
+	clock := newTestClock()
+	q := &fakeQueue{}
+	ownerBook := statsbookTemplateWithMarker(t, "owner")
+	coBook := statsbookTemplateWithMarker(t, "co-hnso")
+	b := newBackendWith(t, func(c *service.Config, h *service.HandlerConfig) {
+		c.Now, c.Statsbooks, c.Objects = clock.Now, q, &fakeObjects{}
+		h.ValidateStatsbookTemplate = func(data []byte) error {
+			if bytes.Equal(data, ownerBook) || bytes.Equal(data, coBook) {
+				return nil
+			}
+			return statsbook.ErrTemplateNotBlank
+		}
+	})
+	o, co := b.newOwner(t), b.newOwner(t)
+	if r := b.browser(t).get(path); r.status != http.StatusUnauthorized {
+		t.Fatalf("anonymous template access returned %d", r.status)
+	}
+	var bout service.BoutView
+	o.into(o.post("/api/bouts", map[string]any{
+		"home_team_id": o.home.ID, "away_team_id": o.away.ID,
+		"ruleset_overrides": map[string]any{"Periods": 1, "PeriodDurationMs": 60000},
+	}), &bout)
+	base := "/api/bouts/" + bout.ID
+	if r := o.post(base+"/co-hnsos", map[string]string{"email": co.email}); r.status != http.StatusCreated {
+		t.Fatalf("add Co-HNSO: %d %s", r.status, r.raw)
+	}
+	sbo := o.claim(t, bout, "sbo", "desk", "Alex")
+	b.command(t, sbo, bout.ID, service.Command{Type: "start_jam"})
+	clock.advance(70 * time.Second)
+	b.command(t, sbo, bout.ID, service.Command{Type: "end_jam"})
+	if r := o.post(base+"/finalize", map[string]string{}); r.status != http.StatusOK || len(q.jobs) != 0 {
+		t.Fatalf("finalize without a template: %d, jobs %v", r.status, q.jobs)
+	}
+
+	save := func(account *owner, workbook []byte) response {
+		return account.do(http.MethodPut, path, nil, map[string][]byte{"workbook": workbook})
+	}
+	assertConfigured := func(account *owner, want bool) {
+		t.Helper()
+		r := account.get(path)
+		if r.status != http.StatusOK || r.body["configured"] != want || r.body["workbook"] != nil {
+			t.Fatalf("template status: %d %s", r.status, r.raw)
+		}
+	}
+	if r := save(o, ownerBook); r.status != http.StatusOK {
+		t.Fatalf("save owner template: %d %s", r.status, r.raw)
+	}
+	assertConfigured(o, true)
+	assertConfigured(co, false)
+	if r := co.post(base+"/statsbook", map[string]string{}); r.code() != "STATSBOOK_TEMPLATE_REQUIRED" {
+		t.Fatalf("Co-HNSO without their own template: %d %s", r.status, r.raw)
+	}
+	if r := co.do(http.MethodPut, path, map[string]string{"Sec-Fetch-Site": "cross-site"}, map[string][]byte{"workbook": coBook}); r.status != http.StatusForbidden {
+		t.Fatalf("cross-site template upload: %d %s", r.status, r.raw)
+	}
+	if r := save(co, coBook); r.status != http.StatusOK {
+		t.Fatalf("save Co-HNSO template: %d %s", r.status, r.raw)
+	}
+	if r := save(co, []byte("previous bout")); r.code() != "INVALID_STATSBOOK_TEMPLATE" {
+		t.Fatalf("invalid replacement: %d %s", r.status, r.raw)
+	}
+	assertConfigured(co, true)
+
+	for _, account := range []*owner{o, co} {
+		if r := account.post(base+"/statsbook", map[string]string{}); r.status != http.StatusAccepted {
+			t.Fatalf("request export: %d %s", r.status, r.raw)
+		}
+	}
+	if len(q.jobs) != 2 || q.jobs[0].UserID == q.jobs[1].UserID || q.jobs[0].RequestID == q.jobs[1].RequestID {
+		t.Fatalf("requests must select independently: %+v", q.jobs)
+	}
+	objects := &memObjects{puts: make(map[string][]byte)}
+	worker := statsbook.Worker{Service: b.svc, Objects: objects, Bucket: "books"}
+	must(t, worker.Export(context.Background(), q.jobs[1]))
+	must(t, worker.Export(context.Background(), q.jobs[0]))
+	assertExport := func(want string) {
+		t.Helper()
+		var status service.StatsbookStatus
+		co.into(co.get(base+"/statsbook"), &status)
+		key := strings.TrimSuffix(strings.TrimPrefix(status.URL, "https://private.example/"), "?sig")
+		data := objects.puts["books/"+key]
+		f, err := excelize.OpenReader(bytes.NewReader(data))
+		must(t, err)
+		defer f.Close()
+		marker, err := f.GetCellValue("Sheet1", "A1")
+		must(t, err)
+		if marker != want {
+			t.Fatalf("export used %q template, want %q", marker, want)
+		}
+	}
+	assertExport("co-hnso")
+	if r := o.post(base+"/statsbook", map[string]string{}); r.status != http.StatusAccepted {
+		t.Fatalf("reuse saved workbook: %d %s", r.status, r.raw)
+	}
+	must(t, worker.Export(context.Background(), q.jobs[2]))
+	assertExport("owner")
+	if r := co.do(http.MethodDelete, path, nil, nil); r.status != http.StatusOK {
+		t.Fatalf("remove Co-HNSO template: %d %s", r.status, r.raw)
+	}
+	assertConfigured(co, false)
+	assertConfigured(o, true)
+}
+
+func statsbookTemplateWithMarker(t *testing.T, marker string) []byte {
+	t.Helper()
+	f, err := excelize.OpenReader(bytes.NewReader(blankTemplate(t)))
+	must(t, err)
+	defer f.Close()
+	must(t, f.SetCellValue("Sheet1", "A1", marker))
+	var buf bytes.Buffer
+	must(t, f.Write(&buf))
+	return buf.Bytes()
+}
+
 type memObjects struct {
 	puts map[string][]byte
 	fail error
@@ -58,7 +341,11 @@ func (m *memObjects) PutObject(_ context.Context, bucket, key, contentType strin
 // (codes, jam numbers, FO; skaters in WFTDA character order), stores it under statsbooks/{bout_id}/, and the owner's export flips to ready.
 func TestStatsbookWorkerFillsTheWFTDAWorkbook(t *testing.T) {
 	clock := newTestClock()
-	b := newBackendWith(t, func(c *service.Config, _ *service.HandlerConfig) { c.Now, c.Objects = clock.Now, &fakeObjects{} })
+	q := &fakeQueue{}
+	b := newBackendWith(t, func(c *service.Config, _ *service.HandlerConfig) {
+		c.Now, c.Objects, c.Statsbooks = clock.Now, &fakeObjects{}, q
+		c.StatsbookTemplateFallback = true
+	})
 	o := b.newOwner(t)
 	var bout service.BoutView
 	o.into(o.post("/api/bouts", map[string]any{"home_team_id": o.home.ID, "away_team_id": o.away.ID, "venue": "Rink 9",
@@ -87,12 +374,13 @@ func TestStatsbookWorkerFillsTheWFTDAWorkbook(t *testing.T) {
 
 	objs := &memObjects{puts: map[string][]byte{}}
 	w := &statsbook.Worker{Service: b.svc, Objects: objs, Bucket: "books", Template: blankTemplate(t)}
-	must(t, w.Export(context.Background(), bout.ID))
-	key := "books/statsbooks/" + bout.ID + "/STATS-2026-12-05_HomeRollers_vs_AwayJammers.xlsx"
-	xlsx, ok := objs.puts[key]
-	if !ok {
+	must(t, w.Export(context.Background(), q.jobs[0]))
+	stored := keys(objs.puts)
+	if len(stored) != 1 || !strings.HasPrefix(stored[0], "books/statsbooks/"+bout.ID+"/") ||
+		!strings.HasSuffix(stored[0], "/STATS-2026-12-05_HomeRollers_vs_AwayJammers.xlsx") {
 		t.Fatalf("stored keys %v", keys(objs.puts))
 	}
+	xlsx := objs.puts[stored[0]]
 	f, err := excelize.OpenReader(bytes.NewReader(xlsx))
 	must(t, err)
 	want := map[string]string{
@@ -148,6 +436,9 @@ func TestStatsbookWorkerRetriesOnlyTransientFailures(t *testing.T) {
 	if r := o.post("/api/bouts/"+final.ID+"/finalize", map[string]string{}); r.status != 200 {
 		t.Fatalf("finalize: %d %s", r.status, r.raw)
 	}
+	must(t, b.repo.WithTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
+		return tx.UpsertStatsbookExport(ctx, store.StatsbookExport{BoutID: final.ID, Status: store.ExportQueued})
+	}))
 	event := `{"Records":[{"messageId":"m1","body":"not json"},{"messageId":"m2","body":"{\"bout_id\":\"` + live.ID +
 		`\"}"},{"messageId":"m3","body":"{\"bout_id\":\"` + final.ID + `\"}"}]}`
 	w := &statsbook.Worker{Service: b.svc, Objects: &memObjects{fail: errors.New("s3 503")}, Bucket: "books", Template: blankTemplate(t)}
@@ -183,6 +474,9 @@ func TestStatsbookWorkerRetriesOnlyTransientFailures(t *testing.T) {
 	if r := o.post("/api/bouts/"+tooMany.ID+"/finalize", map[string]string{}); r.status != 200 {
 		t.Fatalf("finalize tooMany: %d %s", r.status, r.raw)
 	}
+	must(t, b.repo.WithTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
+		return tx.UpsertStatsbookExport(ctx, store.StatsbookExport{BoutID: tooMany.ID, Status: store.ExportQueued})
+	}))
 	w.Template = blankTemplate(t)
 	permEvent := `{"Records":[{"messageId":"m4","body":"{\"bout_id\":\"` + tooMany.ID + `\"}"}]}`
 	out, err = w.HandleSQS(context.Background(), json.RawMessage(permEvent))
@@ -194,13 +488,6 @@ func TestStatsbookWorkerRetriesOnlyTransientFailures(t *testing.T) {
 	if b.count(t, `SELECT COUNT(*) FROM statsbook_exports WHERE bout_id = $1 AND status = 'failed'`, tooMany.ID) != 1 {
 		t.Fatal("permanent row-overflow export error must mark the export failed")
 	}
-}
-
-func loadRealTemplate(t *testing.T) []byte {
-	t.Helper()
-	b, err := statsbook.LoadTemplate()
-	must(t, err)
-	return b
 }
 
 func makeStatsbookData(g *engine.Game, officials []service.StatsbookOfficial) service.StatsbookData {
@@ -223,7 +510,7 @@ func makeStatsbookData(g *engine.Game, officials []service.StatsbookOfficial) se
 // Story: Overtime and Sudden Scoring jams preserve Trip 1 points in Trip 2 (not NI), >=10 trips without a Star Pass
 // never overwrite the next jam's overflow cell, RolePLT/RoleJT map to IGRF + Lineups, and >38 jams returns an error.
 func TestStatsbookExportOvertimeOverflowAndCombinedRoles(t *testing.T) {
-	tpl := loadRealTemplate(t)
+	tpl := blankTemplate(t)
 	verifyOvertimeStatsbookExport(t, tpl)
 	verifySuddenScoringStarPassExport(t, tpl)
 	verifyOverflowWithoutStarPassExport(t, tpl)

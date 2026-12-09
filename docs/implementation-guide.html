@@ -977,7 +977,7 @@ type Broadcaster interface {
       </p>
       <h3>Standardized StatsBook Worker (.xlsx)</h3>
       <p>
-        Implement <code>internal/statsbook/exporter.go</code> using Go's <code>excelize</code> library against a bundled blank flat-track StatsBook template (<code>internal/statsbook/templates/statsbook-blank.xlsx</code> via <code>//go:embed</code>). Populate the IGRF Officials Roster automatically from <code>bout_role_locks.official_name</code> and populate event header metadata from <code>bouts.sanctioning_body</code>.
+        Use Go's <code>excelize</code> library with an operator-provided blank StatsBook template. Populate the IGRF Officials Roster from <code>bout_role_locks.official_name</code> and event header metadata from <code>bouts.sanctioning_body</code>.
       </p>
     </div>
   </section>
@@ -1295,7 +1295,7 @@ mise-tasks/
         <li><strong>Engine parity gate:</strong> Committed Go tests live only in <code>tests/contracts/</code>, so <code>test:engine</code> runs the CRG parity stories there (game, clock, box trip, team timeout, undo, scoring, overtime, injury) without a database instead of <code>./internal/engine/...</code>; there is no <code>engine_test.go</code> or <code>schemas/*.json</code>.</li>
         <li><strong>Check gate:</strong> <code>check</code> also runs <code>lint:go</code>, <code>lint:shell</code>, and <code>web:vignettes</code>. <code>web:legacy-scan</code> parses <code>--json</code> and fails when <code>totalFindings &gt; 0</code> or nothing was scanned.</li>
         <li><strong>Dev and vignette servers:</strong> <code>mise run dev</code> runs <code>db:up</code> and <code>db:migrate</code>, then the Go API on <code>127.0.0.1:8080</code> and the Vite dev server on <code>127.0.0.1:5173</code> (proxying <code>/api</code>) until Ctrl-C, and stops both on exit. <code>check</code> never depends on it: the vignette run starts <code>go run ./cmd/api</code> on <code>127.0.0.1:18080</code> through Playwright <code>webServer</code> and stops it when the run ends. Local API mode does not migrate; run <code>db:migrate</code> first.</li>
-        <li><strong>StatsBook template:</strong> The blank WFTDA template is not committed or embedded; the exporter reads <code>STATSBOOK_TEMPLATE</code>, then <code>statsbook-blank.xlsx</code> beside the binary, then <code>internal/statsbook/templates/statsbook-blank.xlsx</code>. Without it the export is marked <code>failed</code>. <code>sanctioning_body</code> goes into the workbook Subject; lineup box symbols, the HNSO IGRF row, and FO/EXP are not exported yet.</li>
+        <li><strong>StatsBook template:</strong> Upload a blank workbook once in Account &amp; Security. For offline installations, optionally supply a fallback through <code>STATSBOOK_TEMPLATE</code> or place <code>statsbook-blank.xlsx</code> beside the executable.</li>
         <li><strong>Join and realtime:</strong> The join screen shows the join URL and PIN instead of a QR image (no QR dependency). NSO consoles subscribe to <code>/public/{bout_id}</code> state; the <code>/nso</code> and <code>/hnso</code> deltas are published but the SPA does not consume them yet. <code>GET /api/bouts/:id/events?after_ts=</code> returns the events and the current state.</li>
         <li><strong>Accounts:</strong> Sessions are stateless signed cookies. Registration is open unless <code>DISABLE_REGISTRATION=true</code>.</li>
         <li><strong>Local adapters:</strong> <code>cmd/local</code> (SQLite + embedded WebSocket hub) is not built; local development uses PG16 and polling.</li>
@@ -1343,7 +1343,7 @@ mise-tasks/
           <tr>
             <td>4. StatsBook Worker (+ Optional Local CLI)</td>
             <td><code>cmd/worker/main.go</code>, <code>internal/statsbook/exporter.go</code> (optional post-v1: <code>cmd/local/main.go</code>)</td>
-            <td>With blank template committed at <code>internal/statsbook/templates/statsbook-blank.xlsx</code>, exported <code>.xlsx</code> validates populated IGRF official names, jam scores, lineups, and penalties; deterministic Playwright offline/reconnect + <code>lease_epoch</code> transfer failover test passes with 0 lost taps</td>
+            <td>Validate IGRF official names, jam scores, lineups, and penalties with the contract test workbook. Verify offline reconnect and <code>lease_epoch</code> transfer in the Playwright failover story.</td>
           </tr>
         </tbody>
       </table>

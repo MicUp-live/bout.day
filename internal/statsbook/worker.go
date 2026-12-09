@@ -2,6 +2,7 @@ package statsbook
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,28 +29,45 @@ type Worker struct {
 }
 
 // Export is idempotent: a redelivered message rewrites the same key and marks the same row ready.
-func (w *Worker) Export(ctx context.Context, boutID string) error {
-	data, err := w.Service.StatsbookData(ctx, boutID)
+func (w *Worker) Export(ctx context.Context, job service.StatsbookJob) error {
+	data, err := w.Service.StatsbookData(ctx, job.BoutID)
 	if err != nil {
 		return err
 	}
 	if data.Bout.Status != store.BoutFinal {
 		return service.ErrBoutNotFinal
 	}
-	if len(w.Template) == 0 {
-		_ = w.Service.MarkStatsbook(ctx, boutID, store.ExportFailed, "")
-		return ErrNoTemplate
+	userID := job.UserID
+	if userID == "" {
+		userID = data.Bout.OwnerID
 	}
-	xlsx, err := Export(w.Template, data)
+	template, err := w.Service.StatsbookTemplate(ctx, userID)
+	if errors.Is(err, store.ErrNotFound) {
+		template, err = w.Template, nil
+	}
 	if err != nil {
-		_ = w.Service.MarkStatsbook(ctx, boutID, store.ExportFailed, "")
-		return fmt.Errorf("%w: %w", errPermanentExport, err)
+		return err
 	}
-	key := "statsbooks/" + boutID + "/" + Filename(data)
+	if len(template) == 0 {
+		return w.failExport(ctx, job, ErrNoTemplate)
+	}
+	xlsx, err := Export(template, data)
+	if err != nil {
+		return w.failExport(ctx, job, fmt.Errorf("%w: %w", errPermanentExport, err))
+	}
+	// A duplicate may finish after a template replacement. Only the winning object becomes downloadable.
+	key := "statsbooks/" + job.BoutID + "/" + rand.Text() + "/" + Filename(data)
 	if err := w.Objects.PutObject(ctx, w.Bucket, key, xlsxType, xlsx); err != nil {
 		return err
 	}
-	return w.Service.MarkStatsbook(ctx, boutID, store.ExportReady, key)
+	return w.Service.FinishStatsbook(ctx, job, store.ExportReady, key)
+}
+
+func (w *Worker) failExport(ctx context.Context, job service.StatsbookJob, cause error) error {
+	if err := w.Service.FinishStatsbook(ctx, job, store.ExportFailed, ""); err != nil {
+		return err
+	}
+	return cause
 }
 
 type sqsEvent struct {
@@ -76,14 +94,12 @@ func (w *Worker) HandleSQS(ctx context.Context, raw json.RawMessage) (any, error
 	}
 	resp := SQSBatchResponse{BatchItemFailures: []batchItemFailure{}}
 	for _, r := range ev.Records {
-		var msg struct {
-			BoutID string `json:"bout_id"`
-		}
+		var msg service.StatsbookJob
 		if err := json.Unmarshal([]byte(r.Body), &msg); err != nil || msg.BoutID == "" {
 			slog.ErrorContext(ctx, "dropping malformed statsbook message", "message_id", r.MessageID)
 			continue
 		}
-		err := w.Export(ctx, msg.BoutID)
+		err := w.Export(ctx, msg)
 		switch {
 		case err == nil:
 		case errors.Is(err, ErrNoTemplate), errors.Is(err, errPermanentExport), errors.Is(err, service.ErrBoutNotFound), errors.Is(err, service.ErrBoutNotFinal):

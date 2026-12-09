@@ -234,6 +234,11 @@ CREATE TABLE IF NOT EXISTS statsbook_exports (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS user_statsbook_templates (
+  user_id TEXT PRIMARY KEY,
+  workbook BLOB NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS bout_coach_plans (
   bout_id TEXT NOT NULL,
   side TEXT NOT NULL,

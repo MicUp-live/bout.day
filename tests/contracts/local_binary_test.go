@@ -149,8 +149,8 @@ func TestLocalSQLiteBoutLifecycleAndPersistence(t *testing.T) {
 	defer rawDB.Close()
 	var uv int
 	must(t, rawDB.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&uv))
-	if uv != 2 {
-		t.Fatalf("expected sqlite PRAGMA user_version = 2, got %d", uv)
+	if uv != 3 {
+		t.Fatalf("expected sqlite PRAGMA user_version = 3, got %d", uv)
 	}
 	// Simulate an existing unversioned jamline.db (user_version=0) and confirm reopen preserves data.
 	_, err = rawDB.ExecContext(ctx, "PRAGMA user_version = 0;")
