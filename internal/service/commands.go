@@ -234,23 +234,22 @@ func validArgBounds(cmd *Command) bool {
 }
 
 func validArgs(p permission, cmd *Command) bool {
-	if p.args&argValue != 0 && cmd.Value == nil || p.args&argRemaining != 0 && cmd.RemainingMs == nil {
-		return false
+	checks := []struct {
+		flag arg
+		ok   bool
+	}{
+		{argValue, cmd.Value != nil},
+		{argRemaining, cmd.RemainingMs != nil},
+		{argJam, cmd.Period > 0 && cmd.Jam > 0},
+		{argExpected, cmd.ExpectedPeriod > 0 && cmd.ExpectedJam >= 0},
+		{argBoxTrip, validPositiveInt(cmd.BoxTripID)},
+		{argPenalty, validPositiveInt(cmd.PenaltyID)},
+		{argSkater, cmd.SkaterID != ""},
 	}
-	if p.args&argJam != 0 && (cmd.Period <= 0 || cmd.Jam <= 0) {
-		return false
-	}
-	if p.args&argExpected != 0 && (cmd.ExpectedPeriod <= 0 || cmd.ExpectedJam < 0) {
-		return false
-	}
-	if p.args&argBoxTrip != 0 && !validPositiveInt(cmd.BoxTripID) {
-		return false
-	}
-	if p.args&argPenalty != 0 && !validPositiveInt(cmd.PenaltyID) {
-		return false
-	}
-	if p.args&argSkater != 0 && cmd.SkaterID == "" {
-		return false
+	for _, c := range checks {
+		if p.args&c.flag != 0 && !c.ok {
+			return false
+		}
 	}
 	return validArgBounds(cmd)
 }
