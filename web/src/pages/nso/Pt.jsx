@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
 import { pinnedTeam } from './roles.js';
-import { onDialogLightDismiss } from '../../components/dialogLightDismiss.js';
+import { bindDialogLightDismiss } from '../../components/dialogLightDismiss.js';
 import { usePenaltyCountSync } from './usePenaltyCountSync.js';
 
 export const penaltyCodes = [
@@ -334,7 +334,7 @@ export function Pt({ ctx, role }) {
 
   return (
     <section class="stack pt-console" aria-label="penalties">
-      <div class="pt-tabs" role="tablist" aria-label="penalty entry order" onKeyDown={onTabKeyDown}>
+      <div class="pt-tabs" role="tablist" tabIndex={-1} aria-label="penalty entry order" onKeyDown={onTabKeyDown}>
         {tabIds.map((mode) => (
           <button key={mode} id={`${id}-tab-${mode}`} type="button" role="tab"
             aria-selected={tab.value === mode} aria-controls={panelId}
@@ -443,7 +443,7 @@ export function Pt({ ctx, role }) {
         </output>
       )}
 
-      <dialog ref={editDialog} aria-label="edit recent penalty" closedby="any" onClick={onDialogLightDismiss}>
+      <dialog ref={bindDialogLightDismiss(editDialog)} aria-label="edit recent penalty" closedby="any">
         {recent && (
           <form key={recent.at} class="stack" onSubmit={saveEdit}>
             <h2>Edit Penalty</h2>

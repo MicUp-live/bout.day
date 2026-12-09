@@ -6,7 +6,7 @@ import { panels, StationFrame, useStation } from './nso/Station.jsx';
 import { penaltyCodes } from './nso/Pt.jsx';
 import { roleNames, stationGroups } from './nso/roles.js';
 import { QrCode } from '../components/QrCode.jsx';
-import { onDialogLightDismiss } from '../components/dialogLightDismiss.js';
+import { bindDialogLightDismiss } from '../components/dialogLightDismiss.js';
 
 function PenaltyAudit({ ctx, onBack }) {
   const filter = useSignal('all');
@@ -85,7 +85,7 @@ function PenaltyAudit({ ctx, onBack }) {
         </ul>
       )}
 
-      <dialog ref={dialog} aria-label="edit penalty" closedby="any" onClick={onDialogLightDismiss}>
+      <dialog ref={bindDialogLightDismiss(dialog)} aria-label="edit penalty" closedby="any">
         {editing.value && (
           <form class="stack" onSubmit={saveEdit}>
             <h2>Edit Penalty</h2>
@@ -754,7 +754,7 @@ function CrewHub({ ctx, boutId, code, search }) {
         {statsbook.value?.url && <a class="chip-link" href={statsbook.value.url}>Download StatsBook</a>}
       </div>
       {error.value && <p class="error" role="alert">{error.value}</p>}
-      <dialog ref={qrDialog} class="qr-dialog" aria-label="crew join qr" closedby="any" onClick={onDialogLightDismiss}>
+      <dialog ref={bindDialogLightDismiss(qrDialog)} class="qr-dialog" aria-label="crew join qr" closedby="any">
         <div class="stack qr-dialog-body">
           <h2>Join NSO Crew</h2>
           <QrCode value={joinUrl} size={240} label="NSO crew join QR code" />
@@ -763,7 +763,7 @@ function CrewHub({ ctx, boutId, code, search }) {
           <button class="primary" type="button" onClick={() => qrDialog.current?.close()}>Done</button>
         </div>
       </dialog>
-      <dialog ref={coachQrDialog} class="qr-dialog" aria-labelledby="coach-qr-title" closedby="any" onClick={onDialogLightDismiss}>
+      <dialog ref={bindDialogLightDismiss(coachQrDialog)} class="qr-dialog" aria-labelledby="coach-qr-title" closedby="any">
         <div class="stack qr-dialog-body">
           <h2 id="coach-qr-title">Join as Bench Coach</h2>
           <QrCode value={coachJoinUrl} size={240} label="Bench coach join QR code" />
@@ -794,7 +794,7 @@ function CrewHub({ ctx, boutId, code, search }) {
           </form>
         )}
       </dialog>
-      <dialog ref={rosterDialog} aria-label="edit bout rosters" closedby="any" onClick={onDialogLightDismiss}>
+      <dialog ref={bindDialogLightDismiss(rosterDialog)} aria-label="edit bout rosters" closedby="any">
         {ctx.nso.value && (
           <form
             class="stack"
@@ -935,7 +935,7 @@ function CrewHub({ ctx, boutId, code, search }) {
           </div>
         </form>
       </dialog>
-      <dialog ref={shareDialog} aria-labelledby="share-hnso-title" closedby="any" onClick={onDialogLightDismiss}>
+      <dialog ref={bindDialogLightDismiss(shareDialog)} aria-labelledby="share-hnso-title" closedby="any">
         <div class="stack">
           <h2 id="share-hnso-title">Share Head NSO Access</h2>
           <p class="muted">

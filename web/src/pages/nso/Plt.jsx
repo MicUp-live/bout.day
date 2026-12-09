@@ -1,7 +1,7 @@
 import { useId, useRef } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
 import { pinnedTeam } from './roles.js';
-import { onDialogLightDismiss } from '../../components/dialogLightDismiss.js';
+import { bindDialogLightDismiss } from '../../components/dialogLightDismiss.js';
 import { useResponsiveTablist } from './useResponsiveTablist.js';
 
 export function lineupTarget(s) {
@@ -223,6 +223,7 @@ export function Plt({ ctx, role }) {
             ref={tabs.ref}
             class="plt-team-tabs"
             role="tablist"
+            tabIndex={-1}
             aria-label="lineup team"
             onKeyDown={(e) => {
               const teamIds = ['home', 'away'];
@@ -281,7 +282,7 @@ export function Plt({ ctx, role }) {
         </div>
       )}
 
-      <dialog ref={injuryDialog} aria-label="record skater injury" closedby="any" onClick={onDialogLightDismiss}>
+      <dialog ref={bindDialogLightDismiss(injuryDialog)} aria-label="record skater injury" closedby="any">
         <form class="stack" onSubmit={recordInjury}>
           <h2>Record Injury (3-Jam Sit-Out)</h2>
           <p class="muted">

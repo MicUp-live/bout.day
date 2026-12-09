@@ -689,7 +689,7 @@ export function CoachView({ code, role }) {
         {planError.value && <p class="error" role="alert">{planError.value}</p>}
 
         <output class="visually-hidden">{sortAnnouncement.value}</output>
-        <section tabIndex={0} aria-labelledby="coach-roster-heading" class="coach-table-wrap">
+        <section aria-labelledby="coach-roster-heading" class="coach-table-wrap">
           <table class="coach-table" data-testid="coach-roster-table">
             <thead>
               <tr>

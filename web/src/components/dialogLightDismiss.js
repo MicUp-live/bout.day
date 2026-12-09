@@ -10,3 +10,13 @@ export function onDialogLightDismiss(event) {
     event.clientX <= rect.left + rect.width;
   if (!inside) dialog.close();
 }
+
+export function bindDialogLightDismiss(ref) {
+  return (el) => {
+    if (ref.current && ref.current !== el) {
+      ref.current.removeEventListener('click', onDialogLightDismiss);
+    }
+    ref.current = el;
+    if (el) el.addEventListener('click', onDialogLightDismiss);
+  };
+}

@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'preact/hooks';
 import { useComputed, useSignal } from '@preact/signals';
 import { now } from '../../state/clockSync.js';
 import { formatClock } from '../../state/optimisticReducer.js';
-import { onDialogLightDismiss } from '../../components/dialogLightDismiss.js';
+import { bindDialogLightDismiss } from '../../components/dialogLightDismiss.js';
 import { usePenaltyCountSync } from './usePenaltyCountSync.js';
 
 let audio;
@@ -207,7 +207,7 @@ export function Pbt({ ctx }) {
         )}
       </section>
 
-      <dialog ref={subDialog} aria-label="substitute box skater" closedby="any" onClick={onDialogLightDismiss}>
+      <dialog ref={bindDialogLightDismiss(subDialog)} aria-label="substitute box skater" closedby="any">
         {subTrip.value && (
           <form class="stack" onSubmit={confirmSub}>
             <h2>Substitute #{number(subTrip.value.team, subTrip.value.trip.skater_id)}</h2>

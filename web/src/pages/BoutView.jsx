@@ -5,7 +5,7 @@ import { boutStore, connectBout, ingest } from '../state/boutStore.js';
 import { startTicker, syncClock } from '../state/clockSync.js';
 import { ClockText, Scoreboard } from '../components/Scoreboard.jsx';
 import { QrCode } from '../components/QrCode.jsx';
-import { onDialogLightDismiss } from '../components/dialogLightDismiss.js';
+import { bindDialogLightDismiss } from '../components/dialogLightDismiss.js';
 import { useWakeLock } from '../components/wakeLock.js';
 
 function useRotation(list, fallbackMs = 8000) {
@@ -59,7 +59,7 @@ function PenaltiesModal({ state, teams }) {
       <button type="button" class="btn-compact" onClick={() => dialog.current?.showModal()}>
         Penalties{totalPenalties > 0 ? ` (${totalPenalties})` : ''}
       </button>
-      <dialog ref={dialog} aria-label="penalties" closedby="any" onClick={onDialogLightDismiss}>
+      <dialog ref={bindDialogLightDismiss(dialog)} aria-label="penalties" closedby="any">
         <div class="stack">
           <div class="row crew-head">
             <h2>Penalties</h2>
