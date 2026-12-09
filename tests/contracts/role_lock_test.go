@@ -78,16 +78,7 @@ func TestRoleRequestsNeedTheJoinPINAndPendingClaimsAreCapped(t *testing.T) {
 	if r := c.post(path, service.RoleRequest{Role: "sk2", DeviceID: "one-more", OfficialName: "Late", JoinPIN: bout.JoinPIN}); r.status != http.StatusTooManyRequests {
 		t.Fatalf("the 26th pending request must be 429, got %d", r.status)
 	}
-	var pin map[string]string
-	for range 5 {
-		o.into(o.post("/api/bouts/"+bout.ID+"/rotate-pin", map[string]string{}), &pin)
-		if pin["join_pin"] != "" && pin["join_pin"] != bout.JoinPIN {
-			break
-		}
-	}
-	if pin["join_pin"] == "" || pin["join_pin"] == bout.JoinPIN {
-		t.Fatalf("rotate-pin failed to produce a distinct non-empty PIN: %+v", pin)
-	}
+	newPIN := rotateDistinctJoinPIN(t, o, bout.ID, bout.JoinPIN)
 	var locks service.RoleLocksView
 	o.into(o.get("/api/bouts/"+bout.ID+"/role-locks"), &locks)
 	if err := o.post("/api/bouts/"+bout.ID+"/role-locks/revoke", map[string]string{"request_id": locks.Requests[0].RequestID}); err.status != http.StatusOK {
@@ -96,9 +87,22 @@ func TestRoleRequestsNeedTheJoinPINAndPendingClaimsAreCapped(t *testing.T) {
 	if r := c.post(path, service.RoleRequest{Role: "sk2", DeviceID: "old-pin", OfficialName: "Late", JoinPIN: bout.JoinPIN}); r.status != http.StatusForbidden {
 		t.Fatalf("the rotated-out PIN must stop working, got %d", r.status)
 	}
-	if r := c.post(path, service.RoleRequest{Role: "sk2", DeviceID: "new-pin", OfficialName: "Late", JoinPIN: pin["join_pin"]}); r.status != http.StatusCreated {
+	if r := c.post(path, service.RoleRequest{Role: "sk2", DeviceID: "new-pin", OfficialName: "Late", JoinPIN: newPIN}); r.status != http.StatusCreated {
 		t.Fatalf("the new PIN must work once a slot frees, got %d %s", r.status, r.raw)
 	}
+}
+
+func rotateDistinctJoinPIN(t *testing.T, o *owner, boutID, oldPIN string) string {
+	t.Helper()
+	var pin map[string]string
+	for range 5 {
+		o.into(o.post("/api/bouts/"+boutID+"/rotate-pin", map[string]string{}), &pin)
+		if pin["join_pin"] != "" && pin["join_pin"] != oldPIN {
+			return pin["join_pin"]
+		}
+	}
+	t.Fatalf("rotate-pin failed to produce a distinct non-empty PIN: %+v", pin)
+	return ""
 }
 
 // Story: the SBO laptop dies mid-bout. The Head NSO approves a spare laptop for SBO (Transfer Master Clock); the old
