@@ -366,34 +366,42 @@ func TestOwnerCanShareHNSOAccessWithCoHNSO(t *testing.T) {
 		t.Fatalf("expected 1 co-HNSO, got %+v", list.CoHNSOs)
 	}
 
-	var coBouts struct {
-		Bouts []service.BoutView `json:"bouts"`
-	}
-	co.into(co.get("/api/bouts"), &coBouts)
-	foundShared := false
-	for _, bv := range coBouts.Bouts {
-		if bv.ID == bout.ID && bv.Shared {
-			foundShared = true
-		}
-	}
-	if !foundShared {
-		t.Fatalf("co-HNSO must see shared bout on Dashboard with shared=true, got %+v", coBouts.Bouts)
-	}
-	if r := co.get("/api/bouts/" + bout.ID + "/role-locks"); r.status != http.StatusOK {
-		t.Fatalf("co-HNSO must access role-locks, got %d %s", r.status, r.raw)
-	}
-	if r := co.post("/api/bouts/"+bout.ID+"/hnso-token", map[string]any{}); r.status != http.StatusOK {
-		t.Fatalf("co-HNSO must mint hnso-token, got %d %s", r.status, r.raw)
-	}
-	if r := co.post("/api/bouts/"+bout.ID+"/rotate-pin", map[string]any{}); r.status != http.StatusOK {
-		t.Fatalf("co-HNSO must rotate PIN, got %d %s", r.status, r.raw)
-	}
+	assertCoHNSOBoutAccess(t, co, bout.ID)
 
 	if r := owner.do(http.MethodDelete, "/api/bouts/"+bout.ID+"/co-hnsos/"+added.UserID, nil, nil); r.status != http.StatusOK {
 		t.Fatalf("owner must remove co-HNSO, got %d %s", r.status, r.raw)
 	}
 	if r := co.get("/api/bouts/" + bout.ID + "/role-locks"); r.status != http.StatusNotFound {
 		t.Fatalf("removed co-HNSO must lose access, got %d %s", r.status, r.raw)
+	}
+}
+
+func assertCoHNSOBoutAccess(t *testing.T, co *owner, boutID string) {
+	t.Helper()
+	var coBouts struct {
+		Bouts []service.BoutView `json:"bouts"`
+	}
+	co.into(co.get("/api/bouts"), &coBouts)
+	foundShared := false
+	for _, bv := range coBouts.Bouts {
+		if bv.ID == boutID && bv.Shared {
+			foundShared = true
+		}
+	}
+	if !foundShared {
+		t.Fatalf("co-HNSO must see shared bout on Dashboard with shared=true, got %+v", coBouts.Bouts)
+	}
+	assertDoStatus(t, co, http.MethodGet, "/api/bouts/"+boutID+"/role-locks", nil, http.StatusOK)
+	assertDoStatus(t, co, http.MethodPost, "/api/bouts/"+boutID+"/hnso-token", map[string]any{}, http.StatusOK)
+	assertDoStatus(t, co, http.MethodPost, "/api/bouts/"+boutID+"/rotate-pin", map[string]any{}, http.StatusOK)
+}
+
+func assertDoStatus(t *testing.T, c interface {
+	do(string, string, map[string]string, any) response
+}, method, path string, body any, wantStatus int) {
+	t.Helper()
+	if r := c.do(method, path, nil, body); r.status != wantStatus {
+		t.Fatalf("%s %s: want %d, got %d %s", method, path, wantStatus, r.status, r.raw)
 	}
 }
 
@@ -454,34 +462,24 @@ func TestRegistrationConfirmPasswordChangeAndAccountRecovery(t *testing.T) {
 	c := b.browser(t)
 	email := "recover-" + randomID() + "@example.org"
 
-	if r := c.post("/api/auth/register", map[string]string{
+	assertDoStatus(t, c, http.MethodPost, "/api/auth/register", map[string]string{
 		"email": email, "password": ownerPassword, "password_confirm": ownerPassword + "!",
-	}); r.status != http.StatusBadRequest {
-		t.Fatalf("mismatched password_confirm must 400, got %d %s", r.status, r.raw)
-	}
-	if r := c.post("/api/auth/register", map[string]string{
+	}, http.StatusBadRequest)
+	assertDoStatus(t, c, http.MethodPost, "/api/auth/register", map[string]string{
 		"email": email, "password": ownerPassword, "password_confirm": ownerPassword,
-	}); r.status != http.StatusOK {
-		t.Fatalf("matching password_confirm must register, got %d %s", r.status, r.raw)
-	}
+	}, http.StatusOK)
 
 	// Change password validation and happy path.
-	if r := c.post("/api/auth/password", map[string]string{
+	assertDoStatus(t, c, http.MethodPost, "/api/auth/password", map[string]string{
 		"current_password": "wrong-password-123", "new_password": "brand-new-password-123", "new_password_confirm": "brand-new-password-123",
-	}); r.status != http.StatusUnauthorized {
-		t.Fatalf("wrong current password must 401, got %d %s", r.status, r.raw)
-	}
-	if r := c.post("/api/auth/password", map[string]string{
+	}, http.StatusUnauthorized)
+	assertDoStatus(t, c, http.MethodPost, "/api/auth/password", map[string]string{
 		"current_password": ownerPassword, "new_password": "brand-new-password-123", "new_password_confirm": "different-password-123",
-	}); r.status != http.StatusBadRequest {
-		t.Fatalf("mismatched new password must 400, got %d %s", r.status, r.raw)
-	}
+	}, http.StatusBadRequest)
 	newPw := "updated-horse-battery-staple"
-	if r := c.post("/api/auth/password", map[string]string{
+	assertDoStatus(t, c, http.MethodPost, "/api/auth/password", map[string]string{
 		"current_password": ownerPassword, "new_password": newPw, "new_password_confirm": newPw,
-	}); r.status != http.StatusOK {
-		t.Fatalf("change password failed: %d %s", r.status, r.raw)
-	}
+	}, http.StatusOK)
 
 	// Generate one-time recovery codes.
 	var status struct {
@@ -569,9 +567,7 @@ func TestPasskeyCeremonyOptionsAndManagementIsolation(t *testing.T) {
 	}
 
 	// Verify with missing challenge cookie must be rejected.
-	if r := b.browser(t).post("/api/auth/passkeys/login/verify", map[string]any{}); r.status != http.StatusBadRequest {
-		t.Fatalf("login verify without challenge cookie must 400, got %d %s", r.status, r.raw)
-	}
+	assertDoStatus(t, b.browser(t), http.MethodPost, "/api/auth/passkeys/login/verify", map[string]any{}, http.StatusBadRequest)
 
 	// Seed a passkey for Alice to verify list/rename/delete and cross-owner isolation.
 	var me service.User
@@ -592,22 +588,14 @@ func TestPasskeyCeremonyOptionsAndManagementIsolation(t *testing.T) {
 	if len(list.Passkeys) != 1 || list.Passkeys[0].ID != credID || list.Passkeys[0].Name != "MacBook Touch ID" {
 		t.Fatalf("unexpected passkey list: %+v", list)
 	}
-	if r := bob.do(http.MethodPut, "/api/auth/passkeys/"+credID, nil, map[string]string{"name": "Hijacked"}); r.status != http.StatusNotFound {
-		t.Fatalf("bob must not rename alice's passkey, got %d %s", r.status, r.raw)
-	}
-	if r := bob.do(http.MethodDelete, "/api/auth/passkeys/"+credID, nil, nil); r.status != http.StatusNotFound {
-		t.Fatalf("bob must not delete alice's passkey, got %d %s", r.status, r.raw)
-	}
-	if r := alice.do(http.MethodPut, "/api/auth/passkeys/"+credID, nil, map[string]string{"name": "Studio Laptop"}); r.status != http.StatusOK {
-		t.Fatalf("alice rename passkey failed: %d %s", r.status, r.raw)
-	}
+	assertDoStatus(t, bob, http.MethodPut, "/api/auth/passkeys/"+credID, map[string]string{"name": "Hijacked"}, http.StatusNotFound)
+	assertDoStatus(t, bob, http.MethodDelete, "/api/auth/passkeys/"+credID, nil, http.StatusNotFound)
+	assertDoStatus(t, alice, http.MethodPut, "/api/auth/passkeys/"+credID, map[string]string{"name": "Studio Laptop"}, http.StatusOK)
 	alice.into(alice.get("/api/auth/passkeys"), &list)
 	if len(list.Passkeys) != 1 || list.Passkeys[0].Name != "Studio Laptop" {
 		t.Fatalf("renamed passkey not persisted: %+v", list)
 	}
-	if r := alice.do(http.MethodDelete, "/api/auth/passkeys/"+credID, nil, nil); r.status != http.StatusOK {
-		t.Fatalf("alice delete passkey failed: %d %s", r.status, r.raw)
-	}
+	assertDoStatus(t, alice, http.MethodDelete, "/api/auth/passkeys/"+credID, nil, http.StatusOK)
 	alice.into(alice.get("/api/auth/passkeys"), &list)
 	if len(list.Passkeys) != 0 {
 		t.Fatalf("deleted passkey must disappear: %+v", list)
