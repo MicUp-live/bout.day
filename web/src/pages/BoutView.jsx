@@ -93,6 +93,30 @@ function resolveProjectorProfile(query) {
   return query.has('classic') || query.has('xga') || query.get('profile') === 'classic' ? 'classic' : 'modern';
 }
 
+function IntermissionTakeover({ snap, state, phase, slides }) {
+  const s = state.value;
+  const timeout = phase === 'official_timeout';
+  return (
+    <aside class="intermission" aria-label="sponsor">
+      <div class="takeover-bar">
+        <span class="takeover-team" style={{ '--team': snap.teams.home.color_hex }}>
+          <span>{snap.teams.home.name}</span>
+          <strong>{s?.score?.home ?? 0}</strong>
+        </span>
+        <span class="takeover-clock">
+          <span class="takeover-phase">{timeout ? 'Timeout' : 'Intermission'}</span>
+          <ClockText state={state} clock={timeout ? 'timeout_clock' : 'period_clock'} />
+        </span>
+        <span class="takeover-team" style={{ '--team': snap.teams.away.color_hex }}>
+          <strong>{s?.score?.away ?? 0}</strong>
+          <span>{snap.teams.away.name}</span>
+        </span>
+      </div>
+      <Sponsor sponsor={slides} class="full" />
+    </aside>
+  );
+}
+
 // One route for every screen: container queries pick phone/tablet layouts; ?mode=arena and ?mode=overlay are opt-in.
 export function BoutView({ code, mode, query }) {
   const store = boutStore(`public:${code}`);
@@ -180,25 +204,7 @@ export function BoutView({ code, mode, query }) {
           </div>
         </footer>
       )}
-      {takeover && (
-        <aside class="intermission" aria-label="sponsor">
-          <div class="takeover-bar">
-            <span class="takeover-team" style={{ '--team': snap.teams.home.color_hex }}>
-              <span>{snap.teams.home.name}</span>
-              <strong>{s?.score?.home ?? 0}</strong>
-            </span>
-            <span class="takeover-clock">
-              <span class="takeover-phase">{phase === 'official_timeout' ? 'Timeout' : 'Intermission'}</span>
-              <ClockText state={store.state} clock={phase === 'official_timeout' ? 'timeout_clock' : 'period_clock'} />
-            </span>
-            <span class="takeover-team" style={{ '--team': snap.teams.away.color_hex }}>
-              <strong>{s?.score?.away ?? 0}</strong>
-              <span>{snap.teams.away.name}</span>
-            </span>
-          </div>
-          <Sponsor sponsor={slides} class="full" />
-        </aside>
-      )}
+      {takeover && <IntermissionTakeover snap={snap} state={store.state} phase={phase} slides={slides} />}
     </main>
   );
 }
