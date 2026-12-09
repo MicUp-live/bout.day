@@ -214,8 +214,8 @@ export const REFERENCE_GUIDES = [
       <p>bout.day runs entirely in modern browsers—no local server installs or LAN IP configuration required. <strong>We don’t want your Personal Information:</strong> Head NSO accounts use a plain username such as <code>DerbyName@League</code> (no email collected or sent), and volunteers never create accounts at all.</p>
       <ol class="guide-list">
         <li><strong>Sign in as Head NSO:</strong> Go to <code>/login</code>, create an account with any username (or sign in with password/passkey—existing users can sign in with their previous email as their username), and open your Dashboard. Click your username in the top bar anytime to open <strong>Account &amp; Security</strong> (<code>/profile</code>) to rename your username, add passkeys, save one-time recovery codes, upload a StatsBook template, or permanently delete your account.</li>
-        <li><strong>Create &amp; Edit Teams &amp; Sponsors:</strong> Add Home and Away teams with hex colors and skater rosters (<code>number name</code> per line)—use <strong>Edit roster</strong> anytime to update saved teams. Optionally upload PNG/WebP/JPEG sponsor banners or intermission slides.</li>
-        <li><strong>Create the Bout:</strong> Pick Home/Away, venue, and sanctioning body, then open the <strong>Head NSO Hub</strong> (use <strong>← Dashboard</strong> anytime to return). Need a second Head NSO? Tap <strong>Share HNSO</strong> to add a Co-HNSO by username, or tap <strong>Edit rosters</strong> for last-minute skater changes.</li>
+        <li><strong>Create &amp; Edit Teams &amp; Sponsors:</strong> Add Home and Away teams with hex colors and skater rosters (<code>number name</code> per line)—use <strong>Edit</strong> anytime to update a team’s name, color, or roster (or <strong>Delete</strong> unused teams). Optionally upload PNG/WebP/JPEG sponsors and edit their name, tier, link, display duration, image, or active state anytime (see <a href="sponsors.html">Sponsors &amp; Placements</a>).</li>
+        <li><strong>Create &amp; Edit the Bout:</strong> Pick Home/Away, venue, and sanctioning body, then open the <strong>Head NSO Hub</strong> (use <strong>← Dashboard</strong> anytime to return; use <strong>Edit</strong> on the Dashboard to fix a bout’s title, venue, date, sanctioning body, or attached sponsors). Need a second Head NSO? Tap <strong>Share HNSO</strong> to add a Co-HNSO by username, or tap <strong>Edit rosters</strong> for last-minute skater changes.</li>
         <li><strong>Onboard Your Crew:</strong> Tap <strong>Show QR</strong> or share the join link and 6-digit PIN from the HNSO Hub. Volunteers pick their station—no accounts needed—and tap <em>Request station</em>. Approve them in one tap.</li>
         <li><strong>Launch Venue Displays:</strong> Click any Display chip (<strong>Arena TV</strong>, <strong>Projector</strong>, <strong>Low-res LED</strong>, or <strong>OBS overlay</strong>) to open full-screen displays in a new tab.</li>
       </ol>
@@ -273,6 +273,82 @@ export const REFERENCE_GUIDES = [
         <li><strong>OBS Corner Bug:</strong> <code>/b/:code?mode=overlay&amp;sponsors=1&amp;corner-bug</code> — Compact stacked TV-style corner scorebug (Home row, Away row, compact clock bar).</li>
       </ul>
     `,
+  },
+  {
+    slug: 'sponsors',
+    title: 'Sponsors & Placements',
+    category: 'Reference Guides',
+    summary: 'Where each sponsor tier appears across Fan, Arena TV, Projector, and OBS displays—with live placement screenshots.',
+    body: `
+      <p>Upload league or event sponsors once on your <strong>Dashboard</strong> (PNG, JPEG, or WebP, up to 2 MB; SVGs are refused for security), attach them to any bout, and edit their name, tier, click link, display duration (1–120 seconds, default 10 s), image, or active/paused state anytime.</p>
+      <h3>Sponsor Tiers &amp; Screen Placements</h3>
+      <ul class="guide-list">
+        <li><strong><code>presenting</code>:</strong> Appears in the <strong>scoreboard header</strong> on Fan (<code>/b/:code</code>), Arena TV (<code>?mode=arena</code>), and Gym Projector (<code>?mode=projector</code>), and also rotates in the <strong>full-screen Arena TV / Projector takeover</strong> during official timeouts and intermission.</li>
+        <li><strong><code>intermission</code>:</strong> Rotates in the <strong>full-screen Arena TV / Projector takeover</strong> during official timeouts and intermission (<code>between_periods</code>). Never covers live jams or OBS overlays.</li>
+        <li><strong><code>banner</code> &amp; <code>ticker</code>:</strong> Rotates in the <strong>bottom sponsor strip</strong> on Fan phones/tablets, Arena TV, and Gym Projector, and appears as the <strong>corner sponsor bug</strong> on OBS overlays when <code>&amp;sponsors=1</code> is in the URL.</li>
+      </ul>
+      <h3>Strictly Ad-Free Screens</h3>
+      <p>All NSO consoles (<code>/b/:code/nso/*</code>), Bench Coach views, Low-Res LED displays (<code>?mode=led</code>), and OBS overlays without <code>&amp;sponsors=1</code> are <strong>always ad-free</strong>.</p>
+      <h3>Managing &amp; Pausing Sponsors</h3>
+      <ul class="guide-list">
+        <li><strong>Edit without detaching:</strong> Click <strong>Edit</strong> on any sponsor in your Dashboard to change its name, tier, click URL, rotation duration, or replace its image (the old image file is removed automatically).</li>
+        <li><strong>Pause / resume:</strong> Uncheck <strong>Active</strong> in the Edit dialog to temporarily hide a sponsor across all bouts without deleting it.</li>
+        <li><strong>Per-bout selection:</strong> Click <strong>Edit</strong> on any bout you own to add or remove sponsors for that specific bout.</li>
+      </ul>
+    `,
+    renderExtra(chapters) {
+      const picks = [
+        {
+          chapterSlug: 'pre-bout-setup',
+          matchTitle: /Dashboard with teams, sponsors/,
+          heading: '1. Dashboard: Sponsor Library & Bout Picker',
+          note: 'Upload, edit, pause, or delete sponsors in your library and check which sponsors appear on each bout.',
+        },
+        {
+          chapterSlug: 'displays-and-broadcast',
+          matchTitle: /Fan live scoreboard/,
+          heading: '2. Fan Phone & Tablet (/b/:code)',
+          note: 'Presenting sponsors appear in the header; banner and ticker sponsors rotate in the bottom strip with optional click-through links.',
+        },
+        {
+          chapterSlug: 'displays-and-broadcast',
+          matchTitle: /Arena TV \(1080p\)/,
+          heading: '3. Arena TV, Gym Projector & Ad-Free LED Wall',
+          note: 'Arena TV (?mode=arena) and Gym Projector (?mode=projector) show header presenting logos and bottom banners during live jams, while Low-Res LED (?mode=led) stays strictly ad-free.',
+        },
+        {
+          chapterSlug: 'displays-and-broadcast',
+          matchTitle: /OBS Broadcast Overlays/,
+          heading: '4. OBS Lower-Third & Corner Bug (?mode=overlay&sponsors=1)',
+          note: 'Adding &sponsors=1 to an OBS Browser Source URL shows rotating banner/ticker sponsors in the compact overlay bug; omit &sponsors=1 for a sponsor-free broadcast.',
+        },
+        {
+          chapterSlug: 'displays-and-broadcast',
+          matchTitle: /Intermission sponsor takeover/,
+          heading: '5. Timeout & Intermission Full-Screen Takeover',
+          note: 'During official timeouts and intermission, Arena TV and Projector automatically rotate full-screen intermission and presenting sponsors while OBS overlays remain unobstructed.',
+        },
+      ];
+      const sections = [];
+      for (const p of picks) {
+        const ch = chapters.find((c) => c.slug === p.chapterSlug);
+        if (!ch) continue;
+        const sIdx = ch.steps.findIndex((s) => p.matchTitle.test(s.title));
+        if (sIdx < 0) continue;
+        const step = ch.steps[sIdx];
+        sections.push(`
+          <section class="step-card" id="placement-${sections.length + 1}">
+            <div class="step-head">
+              <h2>${escapeHtml(p.heading)}</h2>
+              <a class="source-link" href="${ch.slug}.html#step-${sIdx + 1}">In Walkthrough: ${escapeHtml(ch.shortTitle || ch.title)} →</a>
+            </div>
+            <p class="step-summary">${escapeHtml(p.note)}</p>
+            ${renderShots(step.shots)}
+          </section>`);
+      }
+      if (!sections.length) return '';
+      return `${renderViewportBar()}${sections.join('\n')}`;
+    },
   },
   {
     slug: 'failover-and-statsbook',
@@ -716,6 +792,7 @@ export function writeHelpCenter(outDir, chapters, findings) {
   REFERENCE_GUIDES.forEach((g, idx) => {
     const prev = idx > 0 ? { href: `${REFERENCE_GUIDES[idx - 1].slug}.html`, label: REFERENCE_GUIDES[idx - 1].title } : null;
     const next = idx < REFERENCE_GUIDES.length - 1 ? { href: `${REFERENCE_GUIDES[idx + 1].slug}.html`, label: REFERENCE_GUIDES[idx + 1].title } : null;
+    const extra = typeof g.renderExtra === 'function' ? g.renderExtra(chapters) : '';
     const content = `
       <header class="page-head">
         <span class="page-kicker">Reference Guide</span>
@@ -723,6 +800,7 @@ export function writeHelpCenter(outDir, chapters, findings) {
         <p>${escapeHtml(g.summary)}</p>
       </header>
       <article class="guide-body">${g.body}</article>
+      ${extra}
       ${renderPager(prev, next)}
     `;
     writeFileSync(

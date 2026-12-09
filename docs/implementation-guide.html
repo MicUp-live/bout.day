@@ -838,9 +838,9 @@ type Broadcaster interface {
             <td><strong>We don't want your Personal Information:</strong> username-only HNSO auth (e.g. <code>DerbyName@League</code>; no email collected or sent; legacy email-registered accounts keep their email as their initial username and can rename via <code>PUT /api/auth/username</code>); supports password, passkeys, and one-time recovery codes; sets <code>HttpOnly; Secure; SameSite=Lax</code> cookie; cookie mutations require <code>Origin</code>/<code>Sec-Fetch-Site: same-origin</code> + <code>application/json</code> (<code>GET /me</code>, <code>POST /logout</code>); <code>DELETE /api/auth/me</code> requires <code>confirm_username</code> and erases the user, auth credentials, template, teams/rosters, sponsors, owned bouts, co-HNSO links, and backing S3 objects (right to forget)</td>
           </tr>
           <tr>
-            <td><code>POST</code> / <code>DELETE /api/bouts</code> &amp; <code>POST</code> / <code>DELETE /api/teams</code></td>
+            <td><code>POST</code> / <code>PUT</code> / <code>DELETE /api/bouts</code> &amp; <code>POST</code> / <code>PUT</code> / <code>DELETE /api/teams</code></td>
             <td>HNSO (<code>owner_id</code>)</td>
-            <td>Creates/lists owner-scoped teams, rosters, rulesets, and parallel bouts (<code>/b/:code</code> + <code>join_pin</code>, atomically pre-seeding all 7 <code>bout_role_leases</code> rows with <code>active_device_id = NULL, lease_epoch = 1</code>); <code>DELETE /api/bouts/:id</code> (owner-only) purges all 19 bout-scoped tables and any exported StatsBook object while keeping saved teams and sponsors; <code>DELETE /api/teams/:id</code> removes the team and its skaters (returns <code>409</code> while referenced by an existing bout)</td>
+            <td>Creates/lists/updates owner-scoped teams (<code>name</code>, <code>color_hex</code>, <code>skaters</code>), rulesets, and parallel bouts (<code>/b/:code</code> + <code>join_pin</code>, atomically pre-seeding all 7 <code>bout_role_leases</code> rows with <code>active_device_id = NULL, lease_epoch = 1</code>); <code>PUT /api/bouts/:id</code> edits metadata (<code>title</code>, <code>venue</code>, <code>event_date</code>, <code>sanctioning_body</code>) and optional <code>sponsor_ids</code>; <code>DELETE /api/bouts/:id</code> (owner-only) purges all 19 bout-scoped tables and any exported StatsBook object while keeping saved teams and sponsors; <code>DELETE /api/teams/:id</code> removes the team and its skaters (returns <code>409</code> while referenced by an existing bout)</td>
           </tr>
           <tr>
             <td><code>GET /api/time</code></td>
@@ -880,7 +880,7 @@ type Broadcaster interface {
           <tr>
             <td><code>POST /api/sponsors/upload-url</code></td>
             <td>HNSO (<code>owner_id</code>)</td>
-            <td>Returns S3 pre-signed <code>POST</code> policy (<code>content-length-range</code>, exact <code>key</code>, exact <code>Content-Type</code>, <code>Cache-Control</code> immutable); <code>POST/DELETE /api/sponsors</code> verifies <code>asset_key</code> prefix <code>sponsors/{owner_id}/</code>, restricts non-null <code>click_url</code> to <code>https://</code>/<code>http://</code>, and removes the backing S3 object on delete</td>
+            <td>Returns S3 pre-signed <code>POST</code> policy (<code>content-length-range</code>, exact <code>key</code>, exact <code>Content-Type</code>, <code>Cache-Control</code> immutable); <code>POST/DELETE /api/sponsors</code> upserts/deletes sponsors (verifying <code>asset_key</code> prefix <code>sponsors/{owner_id}/</code> and restricting non-null <code>click_url</code> to <code>https://</code>/<code>http://</code>) and removes the old S3 object on image replace or delete</td>
           </tr>
           <tr>
             <td><code>POST /api/bouts/:id/finalize</code></td>
