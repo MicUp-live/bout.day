@@ -200,10 +200,26 @@ func (s *Service) ChangeUsername(ctx context.Context, sess Session, newUsername 
 }
 
 func (s *Service) DeleteAccount(ctx context.Context, sess Session, confirmEmail string) error {
+	if err := s.verifyAccountDeleteEmail(ctx, sess.UserID, confirmEmail); err != nil {
+		return err
+	}
+	statsbookKeys, err := s.deleteOwnedBouts(ctx, sess.UserID)
+	if err != nil {
+		return err
+	}
+	sponsorKeys, templateKey, err := s.deleteUserRecord(ctx, sess.UserID)
+	if err != nil {
+		return err
+	}
+	s.cleanupDeletedAccountObjects(ctx, sess.UserID, statsbookKeys, sponsorKeys, templateKey)
+	return nil
+}
+
+func (s *Service) verifyAccountDeleteEmail(ctx context.Context, userID, confirmEmail string) error {
 	var user store.User
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		var err error
-		user, err = tx.UserByID(ctx, sess.UserID)
+		user, err = tx.UserByID(ctx, userID)
 		return err
 	})
 	if errors.Is(err, store.ErrNotFound) {
@@ -215,57 +231,67 @@ func (s *Service) DeleteAccount(ctx context.Context, sess Session, confirmEmail 
 	if strings.ToLower(strings.TrimSpace(confirmEmail)) != user.Email {
 		return ErrInvalidInput
 	}
+	return nil
+}
 
+func (s *Service) deleteOwnedBouts(ctx context.Context, userID string) ([]string, error) {
 	// Delete each owned bout in its own transaction so accounts with many bouts stay under DSQL's per-tx row cap.
 	var statsbookKeys []string
 	for {
 		var bouts []store.Bout
 		err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
 			var err error
-			bouts, err = tx.BoutsByOwner(ctx, sess.UserID)
+			bouts, err = tx.BoutsByOwner(ctx, userID)
 			return err
 		})
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if len(bouts) == 0 {
-			break
+			return statsbookKeys, nil
 		}
 		for _, b := range bouts {
-			var key string
-			err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-				key = ""
-				locked, err := tx.LockBoutStatus(ctx, b.ID)
-				if errors.Is(err, store.ErrNotFound) || err == nil && locked.OwnerID != sess.UserID {
-					return nil
-				}
-				if err != nil {
-					return err
-				}
-				if exp, err := tx.StatsbookExport(ctx, b.ID); err == nil {
-					if exp.Status == store.ExportReady && exp.S3Key != "" {
-						key = exp.S3Key
-					}
-				} else if !errors.Is(err, store.ErrNotFound) {
-					return err
-				}
-				return tx.DeleteBout(ctx, b.ID)
-			})
+			key, err := s.deleteOwnedBout(ctx, userID, b.ID)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if key != "" {
 				statsbookKeys = append(statsbookKeys, key)
 			}
 		}
 	}
+}
 
+func (s *Service) deleteOwnedBout(ctx context.Context, userID, boutID string) (string, error) {
+	var key string
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		key = ""
+		locked, err := tx.LockBoutStatus(ctx, boutID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && locked.OwnerID != userID) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		exp, err := tx.StatsbookExport(ctx, boutID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if err == nil && exp.Status == store.ExportReady && exp.S3Key != "" {
+			key = exp.S3Key
+		}
+		return tx.DeleteBout(ctx, boutID)
+	})
+	return key, err
+}
+
+func (s *Service) deleteUserRecord(ctx context.Context, userID string) ([]string, string, error) {
 	var sponsorKeys []string
 	var templateKey string
-	err = s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		sponsorKeys = nil
 		templateKey = ""
-		sponsors, err := tx.SponsorsByOwner(ctx, sess.UserID)
+		sponsors, err := tx.SponsorsByOwner(ctx, userID)
 		if err != nil {
 			return err
 		}
@@ -274,35 +300,35 @@ func (s *Service) DeleteAccount(ctx context.Context, sess Session, confirmEmail 
 				sponsorKeys = append(sponsorKeys, sp.AssetKey)
 			}
 		}
-		if k, err := tx.StatsbookTemplateKey(ctx, sess.UserID); err == nil {
-			templateKey = k
-		} else if !errors.Is(err, store.ErrNotFound) {
+		k, err := tx.StatsbookTemplateKey(ctx, userID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-		return tx.DeleteUser(ctx, sess.UserID)
+		if err == nil {
+			templateKey = k
+		}
+		return tx.DeleteUser(ctx, userID)
 	})
-	if err != nil {
-		return err
-	}
+	return sponsorKeys, templateKey, err
+}
 
-	if s.objects != nil {
-		for _, key := range statsbookKeys {
-			if err := s.objects.DeleteStatsbookExport(ctx, key); err != nil {
-				slog.WarnContext(ctx, "delete statsbook export failed after account delete", "user_id", sess.UserID, "key", key, "error", err)
-			}
-		}
-		for _, key := range sponsorKeys {
-			if err := s.objects.DeleteSponsorAsset(ctx, key); err != nil {
-				slog.WarnContext(ctx, "delete sponsor asset failed after account delete", "user_id", sess.UserID, "key", key, "error", err)
-			}
-		}
-		if templateKey != "" {
-			if err := s.objects.DeleteStatsbookTemplate(ctx, templateKey); err != nil {
-				slog.WarnContext(ctx, "delete statsbook template failed after account delete", "user_id", sess.UserID, "key", templateKey, "error", err)
-			}
+func (s *Service) cleanupDeletedAccountObjects(ctx context.Context, userID string, statsbookKeys, sponsorKeys []string, templateKey string) {
+	if s.objects == nil {
+		return
+	}
+	deleteObjectKeys(ctx, userID, "statsbook export", statsbookKeys, s.objects.DeleteStatsbookExport)
+	deleteObjectKeys(ctx, userID, "sponsor asset", sponsorKeys, s.objects.DeleteSponsorAsset)
+	if templateKey != "" {
+		deleteObjectKeys(ctx, userID, "statsbook template", []string{templateKey}, s.objects.DeleteStatsbookTemplate)
+	}
+}
+
+func deleteObjectKeys(ctx context.Context, userID, kind string, keys []string, del func(context.Context, string) error) {
+	for _, key := range keys {
+		if err := del(ctx, key); err != nil {
+			slog.WarnContext(ctx, "delete "+kind+" failed after account delete", "user_id", userID, "key", key, "error", err)
 		}
 	}
-	return nil
 }
 
 // MintSession returns the cookie value v1.<user_id>.<exp>.<mac>; the session is stateless, so logout clears the cookie and
