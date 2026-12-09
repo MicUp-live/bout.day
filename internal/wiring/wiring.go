@@ -202,10 +202,7 @@ func (o s3Objects) PutStatsbookTemplate(ctx context.Context, key string, body []
 }
 
 func (o s3Objects) DeleteStatsbookTemplate(ctx context.Context, key string) error {
-	if o.statsbookBucket == "" {
-		return service.ErrUnavailable
-	}
-	return o.aws.DeleteObject(ctx, o.statsbookBucket, key)
+	return o.DeleteStatsbookExport(ctx, key)
 }
 
 type sqsQueue struct {
