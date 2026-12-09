@@ -72,9 +72,11 @@ export function Profile() {
 
   useEffect(() => {
     let active = true;
-    getPasskeyCapabilities().then((caps) => {
-      if (active) passkeyCaps.value = caps;
-    });
+    getPasskeyCapabilities()
+      .then((caps) => {
+        if (active) passkeyCaps.value = caps;
+      })
+      .catch((err) => console.warn('Could not check passkey support:', err));
     get('/api/auth/me')
       .then((u) => {
         if (!active) return;
