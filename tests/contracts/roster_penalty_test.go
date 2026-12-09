@@ -635,6 +635,12 @@ func verifyCaptainNonSkaterTripAndPenaltySync(t *testing.T) {
 		t.Fatal("Captain with 6 recorded penalties plus 1 unrecorded team-staff trip must not foul out")
 	}
 
+	verifyRemoveBoxTripPenaltySync(t, g2, j1)
+	verifyLateRecordPenaltySync(t, g2, j1)
+}
+
+func verifyRemoveBoxTripPenaltySync(t *testing.T, g2 *engine.Game, j1 engine.JamID) {
+	t.Helper()
 	pB, err := g2.RecordPenalty(4_000, engine.Home, "h-3", "B", j1, false)
 	must(t, err)
 	pA, err := g2.RecordPenalty(4_100, engine.Home, "h-3", "A", j1, false)
@@ -654,7 +660,10 @@ func verifyCaptainNonSkaterTripAndPenaltySync(t *testing.T) {
 			t.Fatalf("detached penalty %d must have BoxTripID cleared, got %d", pA, rec.BoxTripID)
 		}
 	}
+}
 
+func verifyLateRecordPenaltySync(t *testing.T, g2 *engine.Game, j1 engine.JamID) {
+	t.Helper()
 	tripH4, err := g2.StartBoxTrip(7_000, engine.Home, "h-4", 1)
 	must(t, err)
 	must(t, g2.EndBoxTrip(8_000, tripH4))
@@ -1153,7 +1162,7 @@ func pickRandomBoxTrip(rng *rand.Rand, game *engine.Game, nowMs int64) (engine.B
 func applyRandomEngineStep(rng *rand.Rand, game *engine.Game, nowMs int64, homeSkaters, awaySkaters []string, lineupSet [2]map[engine.JamID]bool) {
 	st := game.State()
 	curJam := engine.JamID{Period: st.Period, Number: st.Jam}
-	switch rng.IntN(20) {
+	switch choice := rng.IntN(20); choice {
 	case 0, 1:
 		_ = game.StartJam(nowMs)
 	case 2:
@@ -1165,34 +1174,8 @@ func applyRandomEngineStep(rng *rand.Rand, game *engine.Game, nowMs int64, homeS
 	case 6, 7:
 		team, sk := pickRandomTeamSkater(rng, homeSkaters, awaySkaters)
 		_, _ = game.StartBoxTrip(nowMs, team, sk, 1+rng.IntN(3))
-	case 8:
-		if tr, ok := pickRandomBoxTrip(rng, game, nowMs); ok {
-			_ = game.AddBoxTripPenalty(nowMs, tr.ID)
-		}
-	case 9:
-		if tr, ok := pickRandomBoxTrip(rng, game, nowMs); ok {
-			_ = game.RemoveBoxTripPenalty(nowMs, tr.ID)
-		}
-	case 10:
-		if tr, ok := pickRandomBoxTrip(rng, game, nowMs); ok {
-			_ = game.SetBoxTripStanding(nowMs, tr.ID, rng.IntN(2) == 0)
-		}
-	case 11:
-		if tr, ok := pickRandomBoxTrip(rng, game, nowMs); ok {
-			_ = game.EndBoxTrip(nowMs, tr.ID)
-		}
-	case 12:
-		if tr, ok := pickRandomBoxTrip(rng, game, nowMs); ok {
-			skaters := homeSkaters
-			if tr.Team == engine.Away {
-				skaters = awaySkaters
-			}
-			_ = game.SubstituteBoxTrip(nowMs, tr.ID, skaters[rng.IntN(len(skaters))])
-		}
-	case 13:
-		if tr, ok := pickRandomBoxTrip(rng, game, nowMs); ok {
-			_ = game.SetBoxTripTimingStopped(nowMs, tr.ID, rng.IntN(2) == 0)
-		}
+	case 8, 9, 10, 11, 12, 13:
+		applyRandomBoxTripStep(rng, game, nowMs, homeSkaters, awaySkaters, choice)
 	case 14:
 		team, sk := pickRandomTeamSkater(rng, homeSkaters, awaySkaters)
 		_, _ = game.RecordPenalty(nowMs, team, sk, "B", curJam, false)
@@ -1210,6 +1193,31 @@ func applyRandomEngineStep(rng *rand.Rand, game *engine.Game, nowMs int64, homeS
 		_ = game.EndOfficialTimeout(nowMs)
 	case 19:
 		_ = game.EndPeriod(nowMs)
+	}
+}
+
+func applyRandomBoxTripStep(rng *rand.Rand, game *engine.Game, nowMs int64, homeSkaters, awaySkaters []string, choice int) {
+	tr, ok := pickRandomBoxTrip(rng, game, nowMs)
+	if !ok {
+		return
+	}
+	switch choice {
+	case 8:
+		_ = game.AddBoxTripPenalty(nowMs, tr.ID)
+	case 9:
+		_ = game.RemoveBoxTripPenalty(nowMs, tr.ID)
+	case 10:
+		_ = game.SetBoxTripStanding(nowMs, tr.ID, rng.IntN(2) == 0)
+	case 11:
+		_ = game.EndBoxTrip(nowMs, tr.ID)
+	case 12:
+		skaters := homeSkaters
+		if tr.Team == engine.Away {
+			skaters = awaySkaters
+		}
+		_ = game.SubstituteBoxTrip(nowMs, tr.ID, skaters[rng.IntN(len(skaters))])
+	case 13:
+		_ = game.SetBoxTripTimingStopped(nowMs, tr.ID, rng.IntN(2) == 0)
 	}
 }
 
@@ -1244,22 +1252,7 @@ func assertBoxSeatsAndOpenTrips(t *testing.T, seed uint64, step int, nowMs int64
 	var seated [2]int
 	openPerSkater := [2]map[string]int{{}, {}}
 	for _, tr := range trips {
-		if tr.RemainingMs(nowMs) < 0 {
-			t.Fatalf("seed=%d step=%d trip %d negative RemainingMs", seed, step, tr.ID)
-		}
-		if tr.Ended {
-			continue
-		}
-		sk := activeTestTripSkater(tr)
-		if sk != "" {
-			openPerSkater[tr.Team-engine.Home][sk]++
-			if openPerSkater[tr.Team-engine.Home][sk] > 1 {
-				t.Fatalf("seed=%d step=%d skater %s has >1 open trip", seed, step, sk)
-			}
-		}
-		if tr.Role != engine.RoleJammer && !tr.InQueue && !(tr.Standing && tr.RemainingMs(nowMs) <= 10_000) {
-			seated[tr.Team-engine.Home]++
-		}
+		recordOpenTripAndSeat(t, seed, step, nowMs, tr, &seated, openPerSkater)
 	}
 	for teamIdx, count := range seated {
 		if count > 2 {
@@ -1267,6 +1260,26 @@ func assertBoxSeatsAndOpenTrips(t *testing.T, seed uint64, step int, nowMs int64
 		}
 	}
 	return seated, openPerSkater
+}
+
+func recordOpenTripAndSeat(t *testing.T, seed uint64, step int, nowMs int64, tr engine.BoxTrip, seated *[2]int, openPerSkater [2]map[string]int) {
+	t.Helper()
+	if tr.RemainingMs(nowMs) < 0 {
+		t.Fatalf("seed=%d step=%d trip %d negative RemainingMs", seed, step, tr.ID)
+	}
+	if tr.Ended {
+		return
+	}
+	sk := activeTestTripSkater(tr)
+	if sk != "" {
+		openPerSkater[tr.Team-engine.Home][sk]++
+		if openPerSkater[tr.Team-engine.Home][sk] > 1 {
+			t.Fatalf("seed=%d step=%d skater %s has >1 open trip", seed, step, sk)
+		}
+	}
+	if tr.Role != engine.RoleJammer && !tr.InQueue && !(tr.Standing && tr.RemainingMs(nowMs) <= 10_000) {
+		seated[tr.Team-engine.Home]++
+	}
 }
 
 func activeTestTripSkater(tr engine.BoxTrip) string {
