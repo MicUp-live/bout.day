@@ -240,7 +240,7 @@ export function Profile() {
       await signalAllAcceptedCredentials(rpId.value, passkeyUserId.value, []);
       for (let i = localStorage.length - 1; i >= 0; i--) {
         const k = localStorage.key(i);
-        if (k && k.startsWith('jamline.')) localStorage.removeItem(k);
+        if (k?.startsWith('jamline.')) localStorage.removeItem(k);
       }
       deleteAccountDialog.current?.close();
       navigate('/login');
@@ -282,7 +282,7 @@ export function Profile() {
       </header>
 
       {error.value && <p class="error" role="alert">{error.value}</p>}
-      {notice.value && <p class="notice" role="status">{notice.value}</p>}
+      {notice.value && <output class="notice">{notice.value}</output>}
 
       <section class="card stack">
         <h2>Username</h2>
@@ -290,7 +290,7 @@ export function Profile() {
           We don’t want your Personal Information—bout.day never sends or requires email. Use any handle like <code>DerbyName@League</code> (if you signed up earlier with an email address, you can switch away from it here).
         </p>
         <form class="row" onSubmit={updateUsername}>
-          <label class="visually-hidden" for="account-username">Username</label>
+          <label class="visually-hidden" htmlFor="account-username">Username</label>
           <input
             id="account-username"
             type="text"
@@ -334,12 +334,11 @@ export function Profile() {
                   <div class="stack" style={{ gap: '0.2rem' }}>
                     {isRenaming ? (
                       <form class="row" onSubmit={saveRename}>
-                        <label class="visually-hidden" for={`rename-${pk.id}`}>Passkey name</label>
+                        <label class="visually-hidden" htmlFor={`rename-${pk.id}`}>Passkey name</label>
                         <input
                           id={`rename-${pk.id}`}
                           type="text"
                           required
-                          autoFocus
                           pattern=".*\S.*"
                           maxLength={80}
                           value={renameText.value}
@@ -390,7 +389,7 @@ export function Profile() {
 
         {canCreatePasskey ? (
           <form class="row" onSubmit={addPasskey}>
-            <label class="visually-hidden" for="passkey-label">Passkey label (optional)</label>
+            <label class="visually-hidden" htmlFor="passkey-label">Passkey label (optional)</label>
             <input
               id="passkey-label"
               type="text"
@@ -452,7 +451,7 @@ export function Profile() {
         <h2>Change password</h2>
         <form ref={pwFormRef} class="stack" onSubmit={changePassword}>
           <div class="field stack">
-            <label for="current-password">Current password</label>
+            <label htmlFor="current-password">Current password</label>
             <input
               id="current-password"
               name="current_password"
@@ -467,7 +466,7 @@ export function Profile() {
           </div>
 
           <div class="field stack">
-            <label for="new-password">New password</label>
+            <label htmlFor="new-password">New password</label>
             <span id="new-pw-hint" class="field-hint">At least 12 characters.</span>
             <input
               ref={newPwRef}
@@ -488,7 +487,7 @@ export function Profile() {
           </div>
 
           <div class="field stack">
-            <label for="new-password-confirm">Confirm new password</label>
+            <label htmlFor="new-password-confirm">Confirm new password</label>
             <input
               ref={confirmPwRef}
               id="new-password-confirm"
@@ -553,7 +552,7 @@ export function Profile() {
             All bouts, teams, rosters, sponsors, passkeys, recovery codes, and your uploaded StatsBook template will be permanently erased.
           </p>
           <div class="field stack">
-            <label for="confirm-delete-username">Type your username ({me.value.username}) to confirm</label>
+            <label htmlFor="confirm-delete-username">Type your username ({me.value.username}) to confirm</label>
             <input
               id="confirm-delete-username"
               type="text"
@@ -565,7 +564,7 @@ export function Profile() {
             />
           </div>
           <div class="row">
-            <button type="button" autoFocus onClick={() => deleteAccountDialog.current?.close()}>Cancel</button>
+            <button type="button" onClick={() => deleteAccountDialog.current?.close()}>Cancel</button>
             <button
               class="danger"
               type="submit"
