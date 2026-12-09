@@ -35,8 +35,9 @@ depends = ["lint", "test", "infra:validate", "web:legacy-scan"]
 run = 'echo "All JamLine pre-commit gates passed: Go lint, shellcheck, engine parity, contracts, OpenTofu validate, legacy-scan (0 findings)."'
 
 [tasks."ci:prep"]
-description = "Prepare database migrations and Playwright/web dependencies in parallel"
+description = "Prepare database migrations, Go modules, and Playwright/web dependencies"
 depends = ["db:migrate", "web:install"]
+run = "go mod download"
 
 [tasks.ci]
 description = "Run all verification gates, Playwright vignettes, and security scans in parallel"
