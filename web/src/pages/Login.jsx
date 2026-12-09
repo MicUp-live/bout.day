@@ -5,6 +5,45 @@ import { navigate } from '../main.jsx';
 import { attachFormValidationAria, syncFieldAria } from '../state/formAria.js';
 import { authenticateWithPasskey, getPasskeyCapabilities } from '../state/passkeys.js';
 
+const MODE_HEADINGS = {
+  login: 'Head NSO sign-in',
+  register: 'Create a Head NSO account',
+  recover: 'Recover your account',
+};
+
+const SUBMIT_LABELS = {
+  login: 'Sign in',
+  register: 'Create account',
+  recover: 'Reset password and sign in',
+};
+
+function passkeyErrorMessage(err) {
+  if (err?.status === 404) return 'That passkey is no longer registered for this account.';
+  return err?.message || 'Passkey sign-in failed.';
+}
+
+async function submitAuthForm(mode, f) {
+  if (mode === 'register') {
+    return post('/api/auth/register', {
+      username: f.get('username'),
+      password: f.get('password'),
+      password_confirm: f.get('password_confirm'),
+    });
+  }
+  if (mode === 'recover') {
+    return post('/api/auth/recover', {
+      username: f.get('username'),
+      recovery_code: f.get('recovery_code'),
+      new_password: f.get('password'),
+      new_password_confirm: f.get('password_confirm'),
+    });
+  }
+  return post('/api/auth/login', {
+    username: f.get('username'),
+    password: f.get('password'),
+  });
+}
+
 export function Login() {
   const initialMode = new URLSearchParams(window.location.search).get('mode');
   const mode = useSignal(initialMode === 'register' || initialMode === 'recover' ? initialMode : 'login');
@@ -48,7 +87,7 @@ export function Login() {
       if (user && mountedRef.current) navigate('/dashboard');
     } catch (err) {
       if (controller.signal.aborted || !mountedRef.current) return;
-      error.value = err?.status === 404 ? 'That passkey is no longer registered for this account.' : err?.message || 'Passkey sign-in failed.';
+      error.value = passkeyErrorMessage(err);
       retryTimerRef.current = setTimeout(() => {
         if (mountedRef.current && mode.value === 'login') void startConditionalAutofill();
       }, 1500);
@@ -79,7 +118,7 @@ export function Login() {
       }
       void startConditionalAutofill();
     } catch (err) {
-      error.value = err?.status === 404 ? 'That passkey is no longer registered for this account.' : err?.message || 'Passkey sign-in failed.';
+      error.value = passkeyErrorMessage(err);
       void startConditionalAutofill();
     } finally {
       passkeyBusy.value = false;
@@ -100,25 +139,7 @@ export function Login() {
     const f = new FormData(form);
     error.value = '';
     try {
-      if (mode.value === 'register') {
-        await post('/api/auth/register', {
-          username: f.get('username'),
-          password: f.get('password'),
-          password_confirm: f.get('password_confirm'),
-        });
-      } else if (mode.value === 'recover') {
-        await post('/api/auth/recover', {
-          username: f.get('username'),
-          recovery_code: f.get('recovery_code'),
-          new_password: f.get('password'),
-          new_password_confirm: f.get('password_confirm'),
-        });
-      } else {
-        await post('/api/auth/login', {
-          username: f.get('username'),
-          password: f.get('password'),
-        });
-      }
+      await submitAuthForm(mode.value, f);
       navigate('/dashboard');
     } catch (err) {
       if (err.status === 401) {
@@ -132,7 +153,7 @@ export function Login() {
   const isLogin = mode.value === 'login';
   const isRegister = mode.value === 'register';
   const isRecover = mode.value === 'recover';
-  const heading = isRegister ? 'Create a Head NSO account' : isRecover ? 'Recover your account' : 'Head NSO sign-in';
+  const heading = MODE_HEADINGS[mode.value];
   const pwType = showPassword.value ? 'text' : 'password';
 
   return (
@@ -151,7 +172,7 @@ export function Login() {
         )}
 
         <div class="field stack">
-          <label for="auth-username">Username</label>
+          <label htmlFor="auth-username">Username</label>
           <span id="auth-username-hint" class="field-hint">
             {isRegister
               ? '3+ characters (letters, numbers, ., _, -, +). No spaces.'
@@ -181,7 +202,7 @@ export function Login() {
 
         {isRecover && (
           <div class="field stack">
-            <label for="recover-code">One-time recovery code</label>
+            <label htmlFor="recover-code">One-time recovery code</label>
             <span id="recover-code-hint" class="field-hint">Format: XXXX-XXXX-XXXX (saved from your profile)</span>
             <input
               id="recover-code"
@@ -202,7 +223,7 @@ export function Login() {
         )}
 
         <div class="field stack">
-          <label for="auth-password">{isRecover ? 'New password' : 'Password'}</label>
+          <label htmlFor="auth-password">{isRecover ? 'New password' : 'Password'}</label>
           {!isLogin && (
             <span id="auth-password-hint" class="field-hint">At least 12 characters.</span>
           )}
@@ -237,7 +258,7 @@ export function Login() {
 
         {!isLogin && (
           <div class="field stack">
-            <label for="auth-password-confirm">{isRecover ? 'Confirm new password' : 'Confirm password'}</label>
+            <label htmlFor="auth-password-confirm">{isRecover ? 'Confirm new password' : 'Confirm password'}</label>
             <input
               ref={confirmRef}
               id="auth-password-confirm"
@@ -260,7 +281,7 @@ export function Login() {
         {error.value && <p class="error" role="alert">{error.value}</p>}
 
         <button class="primary" type="submit">
-          {isRegister ? 'Create account' : isRecover ? 'Reset password and sign in' : 'Sign in'}
+          {SUBMIT_LABELS[mode.value]}
         </button>
 
         {isLogin && passkeyCaps.value.supported && (
