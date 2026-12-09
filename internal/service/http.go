@@ -391,6 +391,13 @@ func (a apiRouter) registerTeamRoutes(mux *http.ServeMux) {
 			respond(w, r, http.StatusCreated, t, err)
 		}
 	}))
+	mux.HandleFunc("PUT /api/teams/{id}", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		var in TeamInput
+		if decode(w, r, &in) {
+			t, err := a.s.UpdateTeam(r.Context(), sess, r.PathValue("id"), in)
+			respond(w, r, http.StatusOK, t, err)
+		}
+	}))
 	mux.HandleFunc("PUT /api/teams/{id}/roster", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
 		var in struct {
 			Skaters []SkaterInput `json:"skaters"`
@@ -422,6 +429,13 @@ func (a apiRouter) registerBoutRoutes(mux *http.ServeMux) {
 		w.Header().Set(headerCacheControl, cacheNoStore)
 		b, err := a.s.Bout(r.Context(), sess, r.PathValue("id"))
 		respond(w, r, http.StatusOK, b, err)
+	}))
+	mux.HandleFunc("PUT /api/bouts/{id}", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
+		var in BoutUpdateInput
+		if decode(w, r, &in) {
+			b, err := a.s.UpdateBout(r.Context(), sess, r.PathValue("id"), in)
+			respond(w, r, http.StatusOK, b, err)
+		}
 	}))
 	mux.HandleFunc("DELETE /api/bouts/{id}", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
 		err := a.s.DeleteBout(r.Context(), sess, r.PathValue("id"))

@@ -33,12 +33,28 @@ export function Dashboard() {
   const [sponsors, reloadSponsors] = useLoad('/api/sponsors', 'sponsors');
   const teamColor = useSignal('#d33f49');
   const editingTeam = useSignal(null);
+  const editTeamName = useSignal('');
+  const editTeamColor = useSignal('#1e293b');
   const editRosterText = useSignal('');
   const editTeamDialog = useRef(null);
   const deletingTeam = useSignal(null);
   const deleteTeamDialog = useRef(null);
+  const editingBout = useSignal(null);
+  const editBoutTitle = useSignal('');
+  const editBoutVenue = useSignal('');
+  const editBoutDate = useSignal('');
+  const editBoutBody = useSignal('');
+  const editBoutSponsors = useSignal([]);
+  const editBoutDialog = useRef(null);
   const deletingBout = useSignal(null);
   const deleteBoutDialog = useRef(null);
+  const editingSponsor = useSignal(null);
+  const editSponsorName = useSignal('');
+  const editSponsorTier = useSignal('banner');
+  const editSponsorClick = useSignal('');
+  const editSponsorSec = useSignal('10');
+  const editSponsorActive = useSignal(true);
+  const editSponsorDialog = useRef(null);
   const deletingSponsor = useSignal(null);
   const deleteSponsorDialog = useRef(null);
 
@@ -73,19 +89,115 @@ export function Dashboard() {
 
   const openEditTeam = (t) => {
     editingTeam.value = t;
+    editTeamName.value = t.name ?? '';
+    editTeamColor.value = t.color_hex || '#1e293b';
     editRosterText.value = (t.skaters ?? []).map((sk) => `${sk.number} ${sk.name}`).join('\n');
     editTeamDialog.current?.showModal();
   };
 
-  const saveTeamRoster = async (e) => {
+  const saveTeam = async (e) => {
     e.preventDefault();
     const t = editingTeam.value;
     if (!t) return;
     error.value = '';
     try {
-      await api(`/api/teams/${t.team_id}/roster`, { method: 'PUT', body: { skaters: parseRoster(editRosterText.value) } });
+      await api(`/api/teams/${t.team_id}`, {
+        method: 'PUT',
+        body: {
+          name: editTeamName.value.trim(),
+          color_hex: editTeamColor.value,
+          skaters: parseRoster(editRosterText.value),
+        },
+      });
       await reloadTeams();
       editTeamDialog.current?.close();
+    } catch (err) {
+      error.value = `${err.code ?? 'ERROR'}: ${err.message}`;
+    }
+  };
+
+  const openEditBout = (b) => {
+    editingBout.value = b;
+    editBoutTitle.value = b.title ?? '';
+    editBoutVenue.value = b.venue ?? '';
+    editBoutDate.value = b.event_date ?? '';
+    editBoutBody.value = b.sanctioning_body ?? '';
+    editBoutSponsors.value = [...(b.sponsor_ids ?? [])];
+    editBoutDialog.current?.showModal();
+  };
+
+  const toggleEditBoutSponsor = (id) => {
+    const cur = editBoutSponsors.value;
+    editBoutSponsors.value = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+  };
+
+  const saveBout = async (e) => {
+    e.preventDefault();
+    const b = editingBout.value;
+    if (!b) return;
+    error.value = '';
+    try {
+      await api(`/api/bouts/${b.bout_id}`, {
+        method: 'PUT',
+        body: {
+          title: editBoutTitle.value.trim(),
+          venue: editBoutVenue.value.trim(),
+          event_date: editBoutDate.value,
+          sanctioning_body: editBoutBody.value.trim(),
+          sponsor_ids: editBoutSponsors.value,
+        },
+      });
+      await reloadBouts();
+      editBoutDialog.current?.close();
+    } catch (err) {
+      error.value = `${err.code ?? 'ERROR'}: ${err.message}`;
+    }
+  };
+
+  const uploadSponsorFile = async (file) => {
+    const presign = await post('/api/sponsors/upload-url', { content_type: file.type, content_length: file.size });
+    const upload = new FormData();
+    for (const [k, v] of Object.entries(presign.fields)) upload.append(k, v);
+    upload.append('file', file);
+    const res = await fetch(presign.url, { method: 'POST', body: upload });
+    if (!res.ok) throw new Error(`upload failed (${res.status})`);
+    return presign.asset_key;
+  };
+
+  const openEditSponsor = (s) => {
+    editingSponsor.value = s;
+    editSponsorName.value = s.name ?? '';
+    editSponsorTier.value = s.tier || 'banner';
+    editSponsorClick.value = s.click_url ?? '';
+    editSponsorSec.value = String(Math.max(1, Math.round((s.display_ms || 10000) / 1000)));
+    editSponsorActive.value = s.active !== false;
+    editSponsorDialog.current?.showModal();
+  };
+
+  const saveSponsor = async (e) => {
+    e.preventDefault();
+    const s = editingSponsor.value;
+    if (!s) return;
+    const f = new FormData(e.currentTarget);
+    const file = f.get('asset');
+    error.value = '';
+    try {
+      let assetKey = s.asset_key;
+      if (file && file.size > 0) {
+        assetKey = await uploadSponsorFile(file);
+      }
+      const sec = Math.min(120, Math.max(1, Number(editSponsorSec.value) || 10));
+      await post('/api/sponsors', {
+        sponsor_id: s.sponsor_id,
+        name: editSponsorName.value.trim(),
+        tier: editSponsorTier.value,
+        asset_key: assetKey,
+        click_url: editSponsorClick.value.trim(),
+        display_ms: sec * 1000,
+        active: editSponsorActive.value,
+      });
+      await reloadSponsors();
+      editSponsorDialog.current?.close();
     } catch (err) {
       error.value = `${err.code ?? 'ERROR'}: ${err.message}`;
     }
@@ -100,15 +212,9 @@ export function Dashboard() {
   });
 
   const createSponsor = guard(async (f) => {
-    const file = f.get('asset');
-    const presign = await post('/api/sponsors/upload-url', { content_type: file.type, content_length: file.size });
-    const upload = new FormData();
-    for (const [k, v] of Object.entries(presign.fields)) upload.append(k, v);
-    upload.append('file', file);
-    const res = await fetch(presign.url, { method: 'POST', body: upload });
-    if (!res.ok) throw new Error(`upload failed (${res.status})`);
+    const assetKey = await uploadSponsorFile(f.get('asset'));
     await post('/api/sponsors', {
-      name: f.get('name'), tier: f.get('tier'), asset_key: presign.asset_key, click_url: f.get('click') || undefined, active: true,
+      name: f.get('name'), tier: f.get('tier'), asset_key: assetKey, click_url: f.get('click') || undefined, active: true,
     });
     await reloadSponsors();
   });
@@ -191,16 +297,19 @@ export function Dashboard() {
                   <a class="chip-link" href={`/b/${b.short_code}/nso/hnso`}>Head NSO console</a>
                   <a class="chip-link" href={`/b/${b.short_code}`}>Scoreboard</a>
                   {!b.shared && (
-                    <button
-                      class="btn-compact danger"
-                      type="button"
-                      onClick={() => {
-                        deletingBout.value = b;
-                        deleteBoutDialog.current?.showModal();
-                      }}
-                    >
-                      Delete
-                    </button>
+                    <>
+                      <button class="btn-compact" type="button" onClick={() => openEditBout(b)}>Edit</button>
+                      <button
+                        class="btn-compact danger"
+                        type="button"
+                        onClick={() => {
+                          deletingBout.value = b;
+                          deleteBoutDialog.current?.showModal();
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </>
                   )}
                 </div>
               </li>
@@ -260,7 +369,7 @@ export function Dashboard() {
                   <li key={t.team_id} class="row dash-row">
                     <span><span class="swatch" style={{ background: t.color_hex }} /> <strong>{t.name}</strong> · {t.skaters?.length ?? 0} skaters</span>
                     <div class="row">
-                      <button class="btn-compact" type="button" onClick={() => openEditTeam(t)}>Edit roster</button>
+                      <button class="btn-compact" type="button" onClick={() => openEditTeam(t)}>Edit</button>
                       <button
                         class="btn-compact danger"
                         type="button"
@@ -299,7 +408,10 @@ export function Dashboard() {
         <section class="card stack dash-section">
           <div class="row dash-section-head">
             <h2>Sponsors</h2>
-            <span class="badge">{sponsors.value.length}</span>
+            <div class="row">
+              <a class="chip-link" href="/docs/help/sponsors.html">Placement guide</a>
+              <span class="badge">{sponsors.value.length}</span>
+            </div>
           </div>
           {sponsors.value.length > 0 && (
             <ul class="stack list-reset">
@@ -309,8 +421,12 @@ export function Dashboard() {
                     <img src={s.asset_url} alt="" width={56} height={28} style={{ objectFit: 'contain' }} />
                     <span>{s.name}</span>
                     <span class="badge">{s.tier}</span>
+                    {!s.active && <span class="badge">paused</span>}
                   </div>
-                  <button class="btn-compact danger" type="button" onClick={() => { deletingSponsor.value = s; deleteSponsorDialog.current?.showModal(); }}>Delete</button>
+                  <div class="row">
+                    <button class="btn-compact" type="button" onClick={() => openEditSponsor(s)}>Edit</button>
+                    <button class="btn-compact danger" type="button" onClick={() => { deletingSponsor.value = s; deleteSponsorDialog.current?.showModal(); }}>Delete</button>
+                  </div>
                 </li>
               ))}
             </ul>
@@ -328,10 +444,41 @@ export function Dashboard() {
         </section>
       </div>
 
-      <dialog ref={editTeamDialog} aria-label="edit team roster">
+      <dialog
+        ref={editTeamDialog}
+        aria-labelledby="edit-team-title"
+        onClose={(e) => {
+          e.currentTarget.returnValue = '';
+          editingTeam.value = null;
+        }}
+      >
         {editingTeam.value && (
-          <form class="stack" onSubmit={saveTeamRoster}>
-            <h2>Edit {editingTeam.value.name} Roster</h2>
+          <form class="stack" onSubmit={saveTeam}>
+            <h2 id="edit-team-title">Edit {editingTeam.value.name}</h2>
+            <div class="dash-fields">
+              <label class="stack">
+                <span>Name</span>
+                <input
+                  name="name"
+                  required
+                  maxLength={64}
+                  value={editTeamName.value}
+                  onInput={(e) => (editTeamName.value = e.currentTarget.value)}
+                />
+              </label>
+              <label class="stack">
+                <span>Color</span>
+                <span class="color-picker-wrap row">
+                  <input
+                    name="color"
+                    type="color"
+                    value={editTeamColor.value}
+                    onInput={(e) => (editTeamColor.value = e.currentTarget.value)}
+                  />
+                  <span class="mono muted">{editTeamColor.value}</span>
+                </span>
+              </label>
+            </div>
             <label class="stack">
               <span>Roster (one skater per line: number name)</span>
               <textarea
@@ -343,7 +490,156 @@ export function Dashboard() {
             </label>
             <div class="row">
               <button type="button" onClick={() => editTeamDialog.current?.close()}>Cancel</button>
-              <button class="primary" type="submit">Save roster</button>
+              <button class="primary" type="submit">Save team</button>
+            </div>
+          </form>
+        )}
+      </dialog>
+      <dialog
+        ref={editBoutDialog}
+        aria-labelledby="edit-bout-title"
+        onClose={(e) => {
+          e.currentTarget.returnValue = '';
+          editingBout.value = null;
+        }}
+      >
+        {editingBout.value && (
+          <form class="stack" onSubmit={saveBout}>
+            <h2 id="edit-bout-title">Edit bout ({editingBout.value.short_code})</h2>
+            <div class="dash-fields">
+              <label class="stack">
+                <span>Title</span>
+                <input
+                  name="title"
+                  maxLength={120}
+                  value={editBoutTitle.value}
+                  onInput={(e) => (editBoutTitle.value = e.currentTarget.value)}
+                />
+              </label>
+              <label class="stack">
+                <span>Venue</span>
+                <input
+                  name="venue"
+                  maxLength={120}
+                  value={editBoutVenue.value}
+                  onInput={(e) => (editBoutVenue.value = e.currentTarget.value)}
+                />
+              </label>
+              <label class="stack">
+                <span>Date</span>
+                <input
+                  name="date"
+                  type="date"
+                  value={editBoutDate.value}
+                  onInput={(e) => (editBoutDate.value = e.currentTarget.value)}
+                />
+              </label>
+              <label class="stack">
+                <span>Sanctioning body</span>
+                <input
+                  name="body"
+                  list="sanctioning-bodies"
+                  maxLength={64}
+                  value={editBoutBody.value}
+                  onInput={(e) => (editBoutBody.value = e.currentTarget.value)}
+                />
+              </label>
+            </div>
+            {sponsors.value.length > 0 && (
+              <fieldset class="dash-sponsors-pick">
+                <legend>Sponsors</legend>
+                <div class="row">
+                  {sponsors.value.map((s) => (
+                    <label key={s.sponsor_id} class="sponsor-chip">
+                      <input
+                        type="checkbox"
+                        checked={editBoutSponsors.value.includes(s.sponsor_id)}
+                        onChange={() => toggleEditBoutSponsor(s.sponsor_id)}
+                      />
+                      <span>{s.name}</span>
+                      <span class="muted">({s.tier})</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )}
+            <div class="row">
+              <button type="button" onClick={() => editBoutDialog.current?.close()}>Cancel</button>
+              <button class="primary" type="submit">Save bout</button>
+            </div>
+          </form>
+        )}
+      </dialog>
+      <dialog
+        ref={editSponsorDialog}
+        aria-labelledby="edit-sponsor-title"
+        onClose={(e) => {
+          e.currentTarget.returnValue = '';
+          editingSponsor.value = null;
+        }}
+      >
+        {editingSponsor.value && (
+          <form class="stack" onSubmit={saveSponsor}>
+            <h2 id="edit-sponsor-title">Edit sponsor {editingSponsor.value.name}</h2>
+            <div class="dash-fields">
+              <label class="stack">
+                <span>Name</span>
+                <input
+                  name="name"
+                  required
+                  maxLength={80}
+                  value={editSponsorName.value}
+                  onInput={(e) => (editSponsorName.value = e.currentTarget.value)}
+                />
+              </label>
+              <label class="stack">
+                <span>Tier</span>
+                <select
+                  name="tier"
+                  value={editSponsorTier.value}
+                  onChange={(e) => (editSponsorTier.value = e.currentTarget.value)}
+                >
+                  {tiers.map((t) => <option key={t} value={t}>{t}</option>)}
+                </select>
+              </label>
+              <label class="stack">
+                <span>Display duration (seconds)</span>
+                <input
+                  name="display_sec"
+                  type="number"
+                  min={1}
+                  max={120}
+                  required
+                  value={editSponsorSec.value}
+                  onInput={(e) => (editSponsorSec.value = e.currentTarget.value)}
+                />
+              </label>
+              <label class="stack">
+                <span>Link</span>
+                <input
+                  name="click"
+                  type="url"
+                  placeholder="https://example.com"
+                  value={editSponsorClick.value}
+                  onInput={(e) => (editSponsorClick.value = e.currentTarget.value)}
+                />
+              </label>
+            </div>
+            <label class="stack">
+              <span>Replace image (optional — PNG, JPEG or WebP, up to 2 MB)</span>
+              <input name="asset" type="file" accept="image/png,image/jpeg,image/webp" />
+            </label>
+            <label class="row">
+              <input
+                type="checkbox"
+                checked={editSponsorActive.value}
+                onChange={(e) => (editSponsorActive.value = e.currentTarget.checked)}
+              />
+              <span>Active (uncheck to pause this sponsor without deleting it)</span>
+            </label>
+            <div class="row">
+              <button type="button" onClick={() => editSponsorDialog.current?.close()}>Cancel</button>
+              <button class="primary" type="submit">Save sponsor</button>
             </div>
           </form>
         )}

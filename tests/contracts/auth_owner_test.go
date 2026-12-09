@@ -953,3 +953,68 @@ func TestDeleteTeamAndSponsorAssetCleanup(t *testing.T) {
 		t.Fatalf("expected sponsor asset %q to be deleted, deleted=%v", up.AssetKey, objs.deleted)
 	}
 }
+
+// Story: an owner edits a team (name, color, roster), edits a bout (metadata + attached sponsors), and edits a sponsor
+// (metadata + replacing its image, which deletes the superseded asset), while other accounts are refused with 404.
+func TestEditTeamsBoutsAndSponsors(t *testing.T) {
+	objs := &fakeObjects{}
+	b := newBackendWith(t, func(c *service.Config, _ *service.HandlerConfig) { c.Objects = objs })
+	alice := b.newOwner(t)
+	bob := b.newOwner(t)
+
+	// Edit team name, color, and roster; bob cannot edit alice's team.
+	if r := bob.do(http.MethodPut, "/api/teams/"+alice.home.ID, nil, map[string]any{"name": "Hijack", "color_hex": "#000000"}); r.status != http.StatusNotFound {
+		t.Fatalf("bob must not edit alice's team, got %d %s", r.status, r.raw)
+	}
+	var updatedTeam service.TeamView
+	alice.into(alice.do(http.MethodPut, "/api/teams/"+alice.home.ID, nil, map[string]any{
+		"name":      "Renamed Rockets",
+		"color_hex": "#123456",
+		"skaters":   []map[string]string{{"number": "77", "name": "Lucky Seven"}},
+	}), &updatedTeam)
+	if updatedTeam.Name != "Renamed Rockets" || updatedTeam.ColorHex != "#123456" || len(updatedTeam.Skaters) != 1 || updatedTeam.Skaters[0].Number != "77" {
+		t.Fatalf("unexpected updated team: %+v", updatedTeam)
+	}
+
+	// Create sponsor, edit it with a new image, and verify the replaced asset is deleted.
+	var up1, up2 service.PresignedPost
+	alice.into(alice.post("/api/sponsors/upload-url", map[string]any{"content_type": "image/png", "content_length": 1024}), &up1)
+	alice.into(alice.post("/api/sponsors/upload-url", map[string]any{"content_type": "image/webp", "content_length": 1024}), &up2)
+	var sp service.SponsorView
+	alice.into(alice.post("/api/sponsors", map[string]any{"name": "Old Sponsor", "tier": "banner", "asset_key": up1.AssetKey}), &sp)
+
+	var editedSp service.SponsorView
+	alice.into(alice.post("/api/sponsors", map[string]any{
+		"sponsor_id": sp.SponsorID,
+		"name":       "New Sponsor",
+		"tier":       "intermission",
+		"asset_key":  up2.AssetKey,
+		"click_url":  "https://example.org",
+		"display_ms": 15000,
+		"active":     false,
+	}), &editedSp)
+	if editedSp.Name != "New Sponsor" || editedSp.Tier != "intermission" || editedSp.DisplayMs != 15000 || editedSp.Active || editedSp.AssetKey != up2.AssetKey {
+		t.Fatalf("unexpected edited sponsor: %+v", editedSp)
+	}
+	if !slices.Contains(objs.deleted, up1.AssetKey) {
+		t.Fatalf("expected replaced sponsor asset %q to be deleted, deleted=%v", up1.AssetKey, objs.deleted)
+	}
+
+	// Edit bout metadata and attached sponsors; bob cannot edit alice's bout.
+	bout := alice.newBout(t)
+	if r := bob.do(http.MethodPut, "/api/bouts/"+bout.ID, nil, map[string]any{"title": "Nope"}); r.status != http.StatusNotFound {
+		t.Fatalf("bob must not edit alice's bout, got %d %s", r.status, r.raw)
+	}
+	var editedBout service.BoutView
+	alice.into(alice.do(http.MethodPut, "/api/bouts/"+bout.ID, nil, map[string]any{
+		"title":            "Championship Final",
+		"venue":            "Civic Arena",
+		"event_date":       "2026-12-20",
+		"sanctioning_body": "WFTDA",
+		"sponsor_ids":      []string{sp.SponsorID},
+	}), &editedBout)
+	if editedBout.Title != "Championship Final" || editedBout.Venue != "Civic Arena" || editedBout.EventDate != "2026-12-20" ||
+		editedBout.SanctioningBody != "WFTDA" || !slices.Equal(editedBout.SponsorIDs, []string{sp.SponsorID}) {
+		t.Fatalf("unexpected edited bout: %+v", editedBout)
+	}
+}

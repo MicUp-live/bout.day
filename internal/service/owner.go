@@ -148,6 +148,54 @@ func (s *Service) ReplaceRoster(ctx context.Context, sess Session, teamID string
 	return view, err
 }
 
+func (s *Service) UpdateTeam(ctx context.Context, sess Session, teamID string, in TeamInput) (TeamView, error) {
+	name, ok := cleanText(in.Name, 64)
+	if !ok || name == "" {
+		return TeamView{}, ErrInvalidInput
+	}
+	if in.ColorHex != "" && !colorHex.MatchString(in.ColorHex) {
+		return TeamView{}, ErrInvalidInput
+	}
+	var skaters []store.Skater
+	replaceRoster := in.Skaters != nil
+	if replaceRoster {
+		var valid bool
+		skaters, valid = validSkaters(in.Skaters, maxSavedRosterSize)
+		if !valid {
+			return TeamView{}, ErrInvalidInput
+		}
+	}
+	var view TeamView
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		t, err := ownedTeam(ctx, tx, sess, teamID)
+		if err != nil {
+			return err
+		}
+		color := in.ColorHex
+		if color == "" {
+			color = t.ColorHex
+		}
+		if err := tx.UpdateTeam(ctx, sess.UserID, teamID, name, color); err != nil {
+			return err
+		}
+		t.Name, t.ColorHex = name, color
+		if replaceRoster {
+			if err := tx.ReplaceSkaters(ctx, teamID, skaters); err != nil {
+				return err
+			}
+			view = teamView(t, skaters)
+			return nil
+		}
+		existing, err := tx.Skaters(ctx, teamID)
+		if err != nil {
+			return err
+		}
+		view = teamView(t, existing)
+		return nil
+	})
+	return view, err
+}
+
 func (s *Service) Teams(ctx context.Context, sess Session) ([]TeamView, error) {
 	var out []TeamView
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
@@ -196,20 +244,29 @@ type BoutInput struct {
 	SponsorIDs      []string        `json:"sponsor_ids,omitempty"`
 }
 
+type BoutUpdateInput struct {
+	Title           string    `json:"title"`
+	Venue           string    `json:"venue"`
+	EventDate       string    `json:"event_date"`
+	SanctioningBody string    `json:"sanctioning_body"`
+	SponsorIDs      *[]string `json:"sponsor_ids,omitempty"`
+}
+
 type BoutView struct {
-	ID              string `json:"bout_id"`
-	ShortCode       string `json:"short_code"`
-	JoinPIN         string `json:"join_pin"`
-	HomeTeamID      string `json:"home_team_id"`
-	AwayTeamID      string `json:"away_team_id"`
-	Title           string `json:"title"`
-	Venue           string `json:"venue"`
-	EventDate       string `json:"event_date,omitempty"`
-	SanctioningBody string `json:"sanctioning_body"`
-	RulesetID       string `json:"ruleset_id"`
-	Status          string `json:"status"`
-	CreatedAt       string `json:"created_at"`
-	Shared          bool   `json:"shared,omitempty"`
+	ID              string   `json:"bout_id"`
+	ShortCode       string   `json:"short_code"`
+	JoinPIN         string   `json:"join_pin"`
+	HomeTeamID      string   `json:"home_team_id"`
+	AwayTeamID      string   `json:"away_team_id"`
+	Title           string   `json:"title"`
+	Venue           string   `json:"venue"`
+	EventDate       string   `json:"event_date,omitempty"`
+	SanctioningBody string   `json:"sanctioning_body"`
+	RulesetID       string   `json:"ruleset_id"`
+	Status          string   `json:"status"`
+	CreatedAt       string   `json:"created_at"`
+	Shared          bool     `json:"shared,omitempty"`
+	SponsorIDs      []string `json:"sponsor_ids,omitempty"`
 }
 
 type CoHNSOView struct {
@@ -490,6 +547,11 @@ func (s *Service) Bouts(ctx context.Context, sess Session) ([]BoutView, error) {
 		for _, b := range all {
 			v := boutView(b)
 			v.Shared = b.OwnerID != sess.UserID
+			sponsorIDs, err := tx.BoutSponsorIDs(ctx, b.ID)
+			if err != nil {
+				return err
+			}
+			v.SponsorIDs = sponsorIDs
 			out = append(out, v)
 		}
 		return nil
@@ -501,9 +563,68 @@ func (s *Service) Bout(ctx context.Context, sess Session, boutID string) (BoutVi
 	var v BoutView
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		b, err := ownedBout(ctx, tx, sess, boutID, false)
+		if err != nil {
+			return err
+		}
+		sponsorIDs, err := tx.BoutSponsorIDs(ctx, b.ID)
+		if err != nil {
+			return err
+		}
 		v = boutView(b)
 		v.Shared = b.OwnerID != sess.UserID
-		return err
+		v.SponsorIDs = sponsorIDs
+		return nil
+	})
+	return v, err
+}
+
+func (s *Service) UpdateBout(ctx context.Context, sess Session, boutID string, in BoutUpdateInput) (BoutView, error) {
+	title, ok1 := cleanText(in.Title, 120)
+	venue, ok2 := cleanText(in.Venue, 120)
+	body, ok3 := cleanText(in.SanctioningBody, 64)
+	if !ok1 || !ok2 || !ok3 || (in.EventDate != "" && !eventDate.MatchString(in.EventDate)) {
+		return BoutView{}, ErrInvalidInput
+	}
+	if in.EventDate != "" {
+		if _, err := time.Parse(time.DateOnly, in.EventDate); err != nil {
+			return BoutView{}, ErrInvalidInput
+		}
+	}
+	if in.SponsorIDs != nil && len(*in.SponsorIDs) > 50 {
+		return BoutView{}, ErrInvalidInput
+	}
+	var v BoutView
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		b, err := ownedBout(ctx, tx, sess, boutID, false)
+		if err != nil {
+			return err
+		}
+		if err := tx.UpdateBout(ctx, boutID, title, venue, in.EventDate, body); err != nil {
+			return err
+		}
+		b.Title, b.Venue, b.EventDate, b.SanctioningBody = title, venue, in.EventDate, body
+		var sponsorIDs []string
+		if in.SponsorIDs != nil {
+			dedup := slices.Compact(slices.Clone(*in.SponsorIDs))
+			for _, id := range dedup {
+				if _, err := tx.Sponsor(ctx, sess.UserID, id); err != nil {
+					return ErrNotFound
+				}
+			}
+			if err := tx.ReplaceBoutSponsors(ctx, boutID, sess.UserID, dedup); err != nil {
+				return err
+			}
+			sponsorIDs = dedup
+		} else {
+			sponsorIDs, err = tx.BoutSponsorIDs(ctx, boutID)
+			if err != nil {
+				return err
+			}
+		}
+		v = boutView(b)
+		v.Shared = b.OwnerID != sess.UserID
+		v.SponsorIDs = sponsorIDs
+		return nil
 	})
 	return v, err
 }
@@ -705,7 +826,23 @@ func (s *Service) UpsertSponsor(ctx context.Context, sess Session, in SponsorInp
 	if sp.DisplayMs == 0 {
 		sp.DisplayMs = 10_000
 	}
-	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error { return tx.UpsertSponsor(ctx, sp) })
+	var oldAssetKey string
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		oldAssetKey = ""
+		if in.SponsorID != "" {
+			if prev, err := tx.Sponsor(ctx, sess.UserID, in.SponsorID); err == nil && prev.AssetKey != "" && prev.AssetKey != sp.AssetKey {
+				oldAssetKey = prev.AssetKey
+			} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+		}
+		return tx.UpsertSponsor(ctx, sp)
+	})
+	if err == nil && oldAssetKey != "" && s.objects != nil {
+		if delErr := s.objects.DeleteSponsorAsset(ctx, oldAssetKey); delErr != nil {
+			slog.WarnContext(ctx, "delete replaced sponsor asset failed", "sponsor_id", sp.SponsorID, "key", oldAssetKey, "error", delErr)
+		}
+	}
 	return sponsorView(sp), err
 }
 

@@ -195,6 +195,10 @@ func (t txn) TeamsByOwner(ctx context.Context, ownerID string) ([]store.Team, er
 	return collect(rows, err, scanTeam)
 }
 
+func (t txn) UpdateTeam(ctx context.Context, ownerID, teamID, name, colorHex string) error {
+	return t.exec(ctx, `UPDATE teams SET name = ?, color_hex = ? WHERE owner_id = ? AND team_id = ?`, name, colorHex, ownerID, teamID)
+}
+
 func (t txn) TeamInUseByBout(ctx context.Context, ownerID, teamID string) (bool, error) {
 	var inUse int
 	err := t.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM bouts WHERE owner_id = ? AND (home_team_id = ? OR away_team_id = ?))`, ownerID, teamID, teamID).Scan(&inUse)
@@ -266,6 +270,11 @@ func (t txn) BoutByShortCode(ctx context.Context, shortCode string) (store.Bout,
 func (t txn) BoutsByOwner(ctx context.Context, ownerID string) ([]store.Bout, error) {
 	rows, err := t.tx.QueryContext(ctx, `SELECT `+boutColumns+` FROM bouts WHERE owner_id = ? ORDER BY created_at DESC, bout_id LIMIT 200`, ownerID)
 	return collect(rows, err, scanBout)
+}
+
+func (t txn) UpdateBout(ctx context.Context, boutID, title, venue, eventDate, sanctioningBody string) error {
+	return t.exec(ctx, `UPDATE bouts SET title = ?, venue = ?, event_date = NULLIF(?, ''), sanctioning_body = ? WHERE bout_id = ?`,
+		title, venue, eventDate, sanctioningBody, boutID)
 }
 
 var boutTables = []string{
@@ -609,6 +618,14 @@ func (t txn) ReplaceBoutSponsors(ctx context.Context, boutID, ownerID string, sp
 		}
 	}
 	return nil
+}
+
+func (t txn) BoutSponsorIDs(ctx context.Context, boutID string) ([]string, error) {
+	rows, err := t.tx.QueryContext(ctx, `SELECT sponsor_id FROM bout_sponsors WHERE bout_id = ? ORDER BY sort_order, sponsor_id`, boutID)
+	return collect(rows, err, func(r scanner) (string, error) {
+		var id string
+		return id, r.Scan(&id)
+	})
 }
 
 func (t txn) BoutSponsors(ctx context.Context, boutID string) ([]store.Sponsor, error) {

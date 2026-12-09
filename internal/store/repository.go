@@ -286,6 +286,7 @@ type Tx interface {
 	InsertTeam(ctx context.Context, t Team) error
 	Team(ctx context.Context, teamID string) (Team, error)
 	TeamsByOwner(ctx context.Context, ownerID string) ([]Team, error)
+	UpdateTeam(ctx context.Context, ownerID, teamID, name, colorHex string) error
 	TeamInUseByBout(ctx context.Context, ownerID, teamID string) (bool, error)
 	DeleteTeam(ctx context.Context, ownerID, teamID string) error
 	ReplaceSkaters(ctx context.Context, teamID string, skaters []Skater) error
@@ -295,6 +296,7 @@ type Tx interface {
 	Bout(ctx context.Context, boutID string) (Bout, error)
 	BoutByShortCode(ctx context.Context, shortCode string) (Bout, error)
 	BoutsByOwner(ctx context.Context, ownerID string) ([]Bout, error)
+	UpdateBout(ctx context.Context, boutID, title, venue, eventDate, sanctioningBody string) error
 	DeleteBout(ctx context.Context, boutID string) error
 	// LockBoutStatus reads the bout FOR UPDATE; only HNSO actions and status transitions take it, never routine NSO commands.
 	LockBoutStatus(ctx context.Context, boutID string) (Bout, error)
@@ -347,6 +349,7 @@ type Tx interface {
 	DeleteSponsor(ctx context.Context, ownerID, sponsorID string) error
 	SponsorsByOwner(ctx context.Context, ownerID string) ([]Sponsor, error)
 	ReplaceBoutSponsors(ctx context.Context, boutID, ownerID string, sponsorIDs []string) error
+	BoutSponsorIDs(ctx context.Context, boutID string) ([]string, error)
 	BoutSponsors(ctx context.Context, boutID string) ([]Sponsor, error)
 
 	UpsertStatsbookExport(ctx context.Context, e StatsbookExport) error
