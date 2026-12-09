@@ -19,9 +19,10 @@ import (
 )
 
 const (
-	amzDate  = "20060102T150405Z"
-	amzDay   = "20060102"
-	unsigned = "UNSIGNED-PAYLOAD"
+	amzDate          = "20060102T150405Z"
+	amzDay           = "20060102"
+	unsigned         = "UNSIGNED-PAYLOAD"
+	amzContentSHA256 = "X-Amz-Content-Sha256"
 )
 
 // objectURL is virtual-hosted style in AWS and path style against a test endpoint.
@@ -47,7 +48,7 @@ func (c *Client) PutObject(ctx context.Context, bucket, key, contentType string,
 	}
 	req.Header.Set("Content-Type", contentType)
 	hash := payloadHash(body)
-	req.Header.Set("X-Amz-Content-Sha256", hash)
+	req.Header.Set(amzContentSHA256, hash)
 	creds, err := c.Creds.Retrieve(ctx)
 	if err != nil {
 		return err
@@ -73,7 +74,7 @@ func (c *Client) GetObject(ctx context.Context, bucket, key string, maxBytes int
 		return nil, err
 	}
 	hash := payloadHash(nil)
-	req.Header.Set("X-Amz-Content-Sha256", hash)
+	req.Header.Set(amzContentSHA256, hash)
 	creds, err := c.Creds.Retrieve(ctx)
 	if err != nil {
 		return nil, err
@@ -109,7 +110,7 @@ func (c *Client) DeleteObject(ctx context.Context, bucket, key string) error {
 		return err
 	}
 	hash := payloadHash(nil)
-	req.Header.Set("X-Amz-Content-Sha256", hash)
+	req.Header.Set(amzContentSHA256, hash)
 	creds, err := c.Creds.Retrieve(ctx)
 	if err != nil {
 		return err
