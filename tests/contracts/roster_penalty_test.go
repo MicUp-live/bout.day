@@ -1243,7 +1243,10 @@ func assertEngineStepInvariants(t *testing.T, seed uint64, step int, nowMs int64
 	t.Helper()
 	trips := game.BoxTrips(nowMs)
 	seated, openPerSkater := assertBoxSeatsAndOpenTrips(t, seed, step, nowMs, trips)
-	assertNoStarvedQueuedBlockers(t, seed, step, nowMs, game, trips, seated, openPerSkater, lineupSet, lineupBlockers)
+	assertNoStarvedQueuedBlockers(t, queuedBlockerCheck{
+		seed: seed, step: step, nowMs: nowMs, game: game, trips: trips,
+		seated: seated, openPerSkater: openPerSkater, lineupSet: lineupSet, lineupBlockers: lineupBlockers,
+	})
 	assertScoreMatchesJams(t, seed, step, game)
 }
 
@@ -1289,27 +1292,39 @@ func activeTestTripSkater(tr engine.BoxTrip) string {
 	return tr.SkaterID
 }
 
-func assertNoStarvedQueuedBlockers(t *testing.T, seed uint64, step int, nowMs int64, game *engine.Game, trips []engine.BoxTrip, seated [2]int, openPerSkater [2]map[string]int, lineupSet [2]map[engine.JamID]bool, lineupBlockers [2][]string) {
+type queuedBlockerCheck struct {
+	seed           uint64
+	step           int
+	nowMs          int64
+	game           *engine.Game
+	trips          []engine.BoxTrip
+	seated         [2]int
+	openPerSkater  [2]map[string]int
+	lineupSet      [2]map[engine.JamID]bool
+	lineupBlockers [2][]string
+}
+
+func assertNoStarvedQueuedBlockers(t *testing.T, c queuedBlockerCheck) {
 	t.Helper()
-	stAfter := game.State()
-	if stAfter.Phase != engine.PhaseJam || stAfter.JamClock.ComputeDisplayMs(nowMs) <= 0 {
+	stAfter := c.game.State()
+	if stAfter.Phase != engine.PhaseJam || stAfter.JamClock.ComputeDisplayMs(c.nowMs) <= 0 {
 		return
 	}
 	curJamAfter := engine.JamID{Period: stAfter.Period, Number: stAfter.Jam}
-	rosters := [2][]engine.Skater{game.TeamRoster(engine.Home), game.TeamRoster(engine.Away)}
-	for _, tr := range trips {
+	rosters := [2][]engine.Skater{c.game.TeamRoster(engine.Home), c.game.TeamRoster(engine.Away)}
+	for _, tr := range c.trips {
 		if tr.Ended || tr.Role == engine.RoleJammer || !tr.InQueue {
 			continue
 		}
 		ti := tr.Team - engine.Home
-		if seated[ti] >= 2 {
+		if c.seated[ti] >= 2 {
 			continue
 		}
 		sk := activeTestTripSkater(tr)
-		if !tr.RemovedFromPlay && lineupSet[ti][curJamAfter] && isSoleQueuedTestBlocker(sk, curJamAfter.Period, lineupBlockers[ti], openPerSkater[ti], rosters[ti]) {
+		if !tr.RemovedFromPlay && c.lineupSet[ti][curJamAfter] && isSoleQueuedTestBlocker(sk, curJamAfter.Period, c.lineupBlockers[ti], c.openPerSkater[ti], rosters[ti]) {
 			continue
 		}
-		t.Fatalf("seed=%d step=%d team %d seated=%d queued trip %d (%s) starved in queue during active Jam: %+v", seed, step, tr.Team, seated[ti], tr.ID, sk, trips)
+		t.Fatalf("seed=%d step=%d team %d seated=%d queued trip %d (%s) starved in queue during active Jam: %+v", c.seed, c.step, tr.Team, c.seated[ti], tr.ID, sk, c.trips)
 	}
 }
 

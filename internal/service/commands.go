@@ -424,7 +424,10 @@ func (s *Service) applyCommandTx(ctx context.Context, tx store.Tx, in commandTxI
 	if err != nil {
 		return CommandResult{}, mapApplyError(err)
 	}
-	if err := persistCommandOutcome(ctx, tx, bout, in.claims, applied, eventID, createdAtMs, ids, before, beforePhase, in.perm, r); err != nil {
+	if err := persistCommandOutcome(ctx, tx, bout, commandOutcome{
+		in: in, applied: applied, eventID: eventID, createdAtMs: createdAtMs,
+		before: before, beforePhase: beforePhase, roster: r,
+	}); err != nil {
 		return CommandResult{}, err
 	}
 	result := commandResult(in.boutID, eventID, createdAtMs, in.claims.Role, applied, ids, r.game)
@@ -504,29 +507,37 @@ func mapApplyError(err error) error {
 	return &RejectedError{Err: err}
 }
 
-func persistCommandOutcome(
-	ctx context.Context, tx store.Tx, bout store.Bout, claims Claims, applied Command,
-	eventID string, createdAtMs int64, ids createdIDs, before projection, beforePhase engine.GamePhase, perm permission, r *liveBout,
-) error {
-	payload, err := json.Marshal(applied)
+type commandOutcome struct {
+	in          commandTxInput
+	applied     Command
+	eventID     string
+	createdAtMs int64
+	before      projection
+	beforePhase engine.GamePhase
+	roster      *liveBout
+}
+
+func persistCommandOutcome(ctx context.Context, tx store.Tx, bout store.Bout, out commandOutcome) error {
+	payload, err := json.Marshal(out.applied)
 	if err != nil {
 		return err
 	}
 	if err := tx.InsertEvent(ctx, store.Event{
-		BoutID: bout.ID, CreatedAtMs: createdAtMs, EventID: eventID, ActorName: claims.OfficialName, ActorRole: claims.Role,
-		EventType: applied.Type, PayloadJSON: string(payload),
+		BoutID: bout.ID, CreatedAtMs: out.createdAtMs, EventID: out.eventID,
+		ActorName: out.in.claims.OfficialName, ActorRole: out.in.claims.Role,
+		EventType: out.applied.Type, PayloadJSON: string(payload),
 	}); err != nil {
 		return err
 	}
-	after := r.project(bout)
-	if err := writeProjection(ctx, tx, bout.ID, before, after); err != nil {
+	after := out.roster.project(bout)
+	if err := writeProjection(ctx, tx, bout.ID, out.before, after); err != nil {
 		return err
 	}
-	if err := r.persist(ctx, tx, bout.ID, after); err != nil {
+	if err := out.roster.persist(ctx, tx, bout.ID, after); err != nil {
 		return err
 	}
-	if perm.domain == domainClock || claims.Role == RoleHNSO || r.game.State().Phase != beforePhase {
-		return updateSummary(ctx, tx, bout, r.game)
+	if out.in.perm.domain == domainClock || out.in.claims.Role == RoleHNSO || out.roster.game.State().Phase != out.beforePhase {
+		return updateSummary(ctx, tx, bout, out.roster.game)
 	}
 	return nil
 }

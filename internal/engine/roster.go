@@ -84,10 +84,10 @@ func (g *Game) SetTeamRoster(team TeamSide, skaters []Skater) error {
 	cleaned := make([]Skater, len(skaters))
 	for i, s := range skaters {
 		if prev, ok := existing[s.ID]; ok {
-			mergeStatusFlags(&s, prev.FouledOut, prev.Expelled, prev.SafetyRemoved, prev.InjurySitOut, prev.PeriodInjuries, prev.RemovedPeriod, prev.injuryRecordedJam)
+			mergeStatusFlags(&s, prev.status())
 		}
 		if prevU, ok := g.unrostered[team-Home][s.ID]; ok {
-			mergeStatusFlags(&s, prevU.FouledOut, prevU.Expelled, prevU.SafetyRemoved, prevU.InjurySitOut, prevU.PeriodInjuries, prevU.RemovedPeriod, prevU.injuryRecordedJam)
+			mergeStatusFlags(&s, prevU)
 		}
 		cleaned[i] = s
 	}
@@ -111,21 +111,29 @@ func validateRosterEntries(skaters []Skater) error {
 	return nil
 }
 
-func mergeStatusFlags(s *Skater, fouledOut, expelled, safetyRemoved bool, sitOut, periodInjuries, removedPeriod int, injuryJam JamID) {
-	s.FouledOut = s.FouledOut || fouledOut
-	s.Expelled = s.Expelled || expelled
-	s.SafetyRemoved = s.SafetyRemoved || safetyRemoved
+func (s Skater) status() unrosteredStatus {
+	return unrosteredStatus{
+		FouledOut: s.FouledOut, Expelled: s.Expelled, SafetyRemoved: s.SafetyRemoved,
+		InjurySitOut: s.InjurySitOut, PeriodInjuries: s.PeriodInjuries,
+		RemovedPeriod: s.RemovedPeriod, injuryRecordedJam: s.injuryRecordedJam,
+	}
+}
+
+func mergeStatusFlags(s *Skater, prev unrosteredStatus) {
+	s.FouledOut = s.FouledOut || prev.FouledOut
+	s.Expelled = s.Expelled || prev.Expelled
+	s.SafetyRemoved = s.SafetyRemoved || prev.SafetyRemoved
 	if s.InjurySitOut == 0 {
-		s.InjurySitOut = sitOut
+		s.InjurySitOut = prev.InjurySitOut
 	}
 	if s.injuryRecordedJam == (JamID{}) {
-		s.injuryRecordedJam = injuryJam
+		s.injuryRecordedJam = prev.injuryRecordedJam
 	}
 	if s.PeriodInjuries == 0 {
-		s.PeriodInjuries = periodInjuries
+		s.PeriodInjuries = prev.PeriodInjuries
 	}
 	if s.RemovedPeriod == 0 {
-		s.RemovedPeriod = removedPeriod
+		s.RemovedPeriod = prev.RemovedPeriod
 	}
 }
 

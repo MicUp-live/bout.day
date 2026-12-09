@@ -74,9 +74,9 @@ func TestAuthCookieTransportPolicy(t *testing.T) {
 			browser := b.browser(t)
 			credentials := map[string]string{"email": "cookie-" + randomID() + "@example.org", "password": ownerPassword}
 			body := map[string]string{}
-			assertCookie := func(r response, status int, name, path string, clear bool) {
+			assertCookie := func(r response, status int, name, path string, cleared bool) {
 				t.Helper()
-				assertTransportCookie(t, r, status, name, path, tc.secure, clear)
+				assertTransportCookie(t, r, status, name, path, tc.secure, cleared)
 			}
 
 			assertCookie(browser.post("/api/auth/register", credentials), http.StatusOK, service.SessionCookie, "/", false)
@@ -97,7 +97,7 @@ func TestAuthCookieTransportPolicy(t *testing.T) {
 	}
 }
 
-func assertTransportCookie(t *testing.T, r response, status int, name, path string, secure, clear bool) {
+func assertTransportCookie(t *testing.T, r response, status int, name, path string, secure, cleared bool) {
 	t.Helper()
 	if r.status != status {
 		t.Fatalf("want %d, got %d %s", status, r.status, r.raw)
@@ -112,7 +112,7 @@ func assertTransportCookie(t *testing.T, r response, status int, name, path stri
 		t.Fatalf("want %s cookie with path %s, Secure=%t, HttpOnly and SameSite=Lax, got %s",
 			name, path, secure, cookie)
 	}
-	if clear {
+	if cleared {
 		if cookie.MaxAge >= 0 || cookie.Value != "" {
 			t.Fatalf("%s cookie must be cleared", name)
 		}
