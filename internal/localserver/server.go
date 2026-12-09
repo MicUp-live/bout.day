@@ -234,6 +234,8 @@ func (q *LocalQueue) Wait() {
 	q.wg.Wait()
 }
 
+const sponsorObjectPrefix = "sponsors/"
+
 var sponsorAssetRe = regexp.MustCompile(`^[a-f0-9]{8,64}\.(webp|png|jpg)$`)
 
 // LocalObjects stores sponsor assets and StatsBook exports on disk for offline and local dev servers.
@@ -360,7 +362,7 @@ func validObjectKey(key string) bool {
 	if clean != key || !filepath.IsLocal(filepath.FromSlash(key)) {
 		return false
 	}
-	if strings.HasPrefix(key, "sponsors/") {
+	if strings.HasPrefix(key, sponsorObjectPrefix) {
 		parts := strings.Split(key, "/")
 		return len(parts) == 3 && parts[1] != "" && sponsorAssetRe.MatchString(parts[2])
 	}
@@ -420,7 +422,7 @@ func (o *LocalObjects) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("refusing object key %q", key), http.StatusBadRequest)
 		return
 	}
-	if !strings.HasPrefix(key, "sponsors/") || (ownerID != "" && !strings.HasPrefix(key, "sponsors/"+ownerID+"/")) {
+	if !strings.HasPrefix(key, sponsorObjectPrefix) || (ownerID != "" && !strings.HasPrefix(key, sponsorObjectPrefix+ownerID+"/")) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
