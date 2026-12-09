@@ -236,9 +236,8 @@ func (f *fakeObjects) PresignStatsbookDownload(_ context.Context, key string) (s
 	return "https://private.example/" + key + "?sig", nil
 }
 
-func (f *fakeObjects) DeleteStatsbookExport(_ context.Context, key string) error {
-	f.deleted = append(f.deleted, key)
-	return nil
+func (f *fakeObjects) DeleteStatsbookExport(ctx context.Context, key string) error {
+	return f.DeleteSponsorAsset(ctx, key)
 }
 
 func (f *fakeObjects) PutStatsbookTemplate(_ context.Context, key string, body []byte) error {
@@ -816,41 +815,11 @@ func TestDeleteAccountErasesProfileAndOwnedData(t *testing.T) {
 	}
 
 	// Every table holding Alice's PII or owned resources is empty for her.
-	if n := b.count(t, `SELECT COUNT(*) FROM users WHERE user_id = $1`, me.ID); n != 0 {
-		t.Fatalf("user row not deleted: %d", n)
-	}
-	if n := b.count(t, `SELECT COUNT(*) FROM user_passkeys WHERE user_id = $1`, me.ID); n != 0 {
-		t.Fatalf("passkeys not deleted: %d", n)
-	}
-	if n := b.count(t, `SELECT COUNT(*) FROM user_recovery_codes WHERE user_id = $1`, me.ID); n != 0 {
-		t.Fatalf("recovery codes not deleted: %d", n)
-	}
-	if n := b.count(t, `SELECT COUNT(*) FROM user_statsbook_templates WHERE user_id = $1`, me.ID); n != 0 {
-		t.Fatalf("statsbook template row not deleted: %d", n)
-	}
-	if n := b.count(t, `SELECT COUNT(*) FROM teams WHERE owner_id = $1`, me.ID); n != 0 {
-		t.Fatalf("teams not deleted: %d", n)
-	}
-	if n := b.count(t, `SELECT COUNT(*) FROM skaters WHERE team_id IN ($1, $2)`, alice.home.ID, alice.away.ID); n != 0 {
-		t.Fatalf("skaters not deleted: %d", n)
-	}
-	if n := b.count(t, `SELECT COUNT(*) FROM sponsors WHERE owner_id = $1`, me.ID); n != 0 {
-		t.Fatalf("sponsors not deleted: %d", n)
-	}
-	if n := b.count(t, `SELECT COUNT(*) FROM bouts WHERE owner_id = $1`, me.ID); n != 0 {
-		t.Fatalf("owned bouts not deleted: %d", n)
-	}
-	if n := b.count(t, `SELECT COUNT(*) FROM bout_co_hnsos WHERE user_id = $1`, me.ID); n != 0 {
-		t.Fatalf("co-hnso links for deleted user not removed: %d", n)
-	}
+	assertDeletedUserTablesEmpty(t, b, me.ID, alice.home.ID, alice.away.ID)
 
 	// Backing objects (export, sponsor asset, statsbook template) were deleted.
 	templateKey := "templates/" + me.ID + "/statsbook.xlsx"
-	for _, wantKey := range []string{exportKey, up.AssetKey, templateKey} {
-		if !slices.Contains(objs.deleted, wantKey) {
-			t.Fatalf("expected object %q to be deleted, deleted=%v", wantKey, objs.deleted)
-		}
-	}
+	assertObjectsDeleted(t, objs.deleted, exportKey, up.AssetKey, templateKey)
 
 	// Bob's bout and account are completely unaffected.
 	if r := bob.get("/api/bouts/" + bobBout.ID); r.status != http.StatusOK {
@@ -860,6 +829,39 @@ func TestDeleteAccountErasesProfileAndOwnedData(t *testing.T) {
 	// The freed username can register a fresh account cleanly.
 	if r := b.browser(t).post("/api/auth/register", map[string]string{"username": alice.email, "password": "brand-new-password-123"}); r.status != http.StatusOK {
 		t.Fatalf("re-registering freed username must succeed, got %d %s", r.status, r.raw)
+	}
+}
+
+func assertDeletedUserTablesEmpty(t *testing.T, b *backend, userID, homeTeamID, awayTeamID string) {
+	t.Helper()
+	checks := []struct {
+		label string
+		query string
+		args  []any
+	}{
+		{"user row", `SELECT COUNT(*) FROM users WHERE user_id = $1`, []any{userID}},
+		{"passkeys", `SELECT COUNT(*) FROM user_passkeys WHERE user_id = $1`, []any{userID}},
+		{"recovery codes", `SELECT COUNT(*) FROM user_recovery_codes WHERE user_id = $1`, []any{userID}},
+		{"statsbook template row", `SELECT COUNT(*) FROM user_statsbook_templates WHERE user_id = $1`, []any{userID}},
+		{"teams", `SELECT COUNT(*) FROM teams WHERE owner_id = $1`, []any{userID}},
+		{"skaters", `SELECT COUNT(*) FROM skaters WHERE team_id IN ($1, $2)`, []any{homeTeamID, awayTeamID}},
+		{"sponsors", `SELECT COUNT(*) FROM sponsors WHERE owner_id = $1`, []any{userID}},
+		{"owned bouts", `SELECT COUNT(*) FROM bouts WHERE owner_id = $1`, []any{userID}},
+		{"co-hnso links", `SELECT COUNT(*) FROM bout_co_hnsos WHERE user_id = $1`, []any{userID}},
+	}
+	for _, c := range checks {
+		if n := b.count(t, c.query, c.args...); n != 0 {
+			t.Fatalf("%s not deleted: %d", c.label, n)
+		}
+	}
+}
+
+func assertObjectsDeleted(t *testing.T, deleted []string, wantKeys ...string) {
+	t.Helper()
+	for _, wantKey := range wantKeys {
+		if !slices.Contains(deleted, wantKey) {
+			t.Fatalf("expected object %q to be deleted, deleted=%v", wantKey, deleted)
+		}
 	}
 }
 
