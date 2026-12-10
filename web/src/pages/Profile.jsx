@@ -260,7 +260,13 @@ export function Profile() {
 
   const logout = async () => {
     releaseAccountKeybindings();
-    await post('/api/auth/logout');
+    error.value = '';
+    try {
+      await post('/api/auth/logout');
+    } catch {
+      error.value = "Couldn't reach the server, so you're still signed in. Try again when you're back online.";
+      return;
+    }
     navigate('/login');
   };
 
