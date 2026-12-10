@@ -32,7 +32,9 @@ export function Landing() {
       .then(() => {
         if (active) navigate('/dashboard', { replace: true });
       })
-      .catch(() => {
+      .catch((err) => {
+        // Only a 401 proves the hint is stale; an offline or network failure keeps it so the next visit can retry.
+        if (err.status === 401) document.cookie = 'signed_in=; Path=/; Max-Age=0';
         if (active) checking.value = false;
       });
     return () => {
