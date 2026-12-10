@@ -1,7 +1,6 @@
 package contracts
 
 import (
-	"errors"
 	"testing"
 
 	"jamline/internal/engine"
@@ -9,70 +8,64 @@ import (
 
 // Ported from CRG ScoreBoard GameImplTests.testStartJam_injuryContiunuation. CRG calls the timeout during the jam; WFTDA 1.3 allows timeouts only between jams, so officials end the jam first. CRG advances the trip when lead is set; JamLine scorekeepers advance trips explicitly.
 func TestScoreboardOperatorStartsAnInjuryContinuationJam(t *testing.T) {
-	game := newGame(t, injuryRules())
-	next := playJams(t, game, 6, 1_000)
-	injured := engine.JamID{Period: 1, Number: 7}
-	must(t, game.StartJam(next))
-	must(t, game.SetLead(injured, engine.Home, true))
-	must(t, game.AdvanceTrip(injured, engine.Home, 1))
-	must(t, game.AdvanceTrip(injured, engine.Home, 2))
-	must(t, game.EndJam(next+35_000))
-	must(t, game.StartOfficialTimeout(next+36_000))
-	must(t, game.SetInjuryContinuationUpcoming(next+37_000, true))
-	must(t, game.EndOfficialTimeout(next+60_000))
-	must(t, game.StartJam(next+70_000))
-	state := game.State()
+	bout := newBout(t, injuryRules())
+	next := bout.PlayJams(6, 1_000)
+	injured := bout.Jam(1, 7).Home()
+	bout.StartJam(next)
+	injured.EarnsLead()
+	injured.CompletesTrip(1)
+	injured.CompletesTrip(2)
+	bout.EndJam(next + 35_000)
+	bout.StartOfficialTimeout(next + 36_000)
+	bout.MarksInjuryContinuation(next+37_000, true)
+	bout.EndOfficialTimeout(next + 60_000)
+	bout.StartJam(next + 70_000)
+	state := bout.State()
 	if state.Phase != engine.PhaseJam || state.Period != 1 || state.Jam != 8 || !state.PeriodClock.Running || state.InjuryContinuationUpcoming ||
 		!state.JamClock.Running || state.JamClock.MaxMs != 85_000 || state.JamClock.ComputeDisplayMs(next+70_000) != 85_000 {
 		t.Fatalf("unexpected continuation jam: %+v", state)
 	}
-	continued := engine.JamID{Period: 1, Number: 8}
-	home, _ := game.TeamJamScore(continued, engine.Home)
-	away, _ := game.TeamJamScore(continued, engine.Away)
+	continued := bout.Jam(1, 8)
+	home, _ := continued.Home().LookupScorecard()
+	away, _ := continued.Away().LookupScorecard()
 	if !home.Lead || home.FirstTrip != 4 || len(home.Trips) != 4 || away.Lead || away.FirstTrip != 1 || len(away.Trips) != 1 {
 		t.Fatalf("lead and trip numbers should carry into the continuation, got home %+v away %+v", home, away)
 	}
-	if err := game.SetTripScore(continued, engine.Home, 3, engine.TripScore{BeforeStarPass: 4}); !errors.Is(err, engine.ErrInvalidTrip) {
-		t.Fatalf("trips from the injured jam belong to its own scorecard, got %v", err)
-	}
-	must(t, game.SetTripScore(continued, engine.Home, 4, engine.TripScore{BeforeStarPass: 4}))
-	must(t, game.EndJam(next+80_000))
-	must(t, game.StartJam(next+110_000))
-	if state := game.State(); state.JamClock.MaxMs != 120_000 {
+	bout.Refuses(engine.ErrInvalidTrip, "trips from the injured jam belong to its own scorecard", func() { continued.Home().Trip(3).Scores(4) })
+	continued.Home().Trip(4).Scores(4)
+	bout.EndJam(next + 80_000)
+	bout.StartJam(next + 110_000)
+	if state := bout.State(); state.JamClock.MaxMs != 120_000 {
 		t.Fatalf("the jam after the continuation should get full time, got %+v", state)
 	}
 }
 
 func TestScoreboardOperatorRequiresEndedJamBeforeFlaggingContinuation(t *testing.T) {
-	enabled := newGame(t, injuryRules())
-	if err := enabled.SetInjuryContinuationUpcoming(1_000, true); !errors.Is(err, engine.ErrInvalidTransition) {
-		t.Fatalf("continuation needs an injured jam to continue, got %v", err)
-	}
-	must(t, enabled.StartJam(1_000))
-	if err := enabled.SetInjuryContinuationUpcoming(2_000, true); !errors.Is(err, engine.ErrInvalidTransition) {
-		t.Fatalf("continuation is flagged after the injured jam ends, got %v", err)
-	}
+	enabled := newBout(t, injuryRules())
+	enabled.Refuses(engine.ErrInvalidTransition, "continuation needs an injured jam to continue", func() { enabled.MarksInjuryContinuation(1_000, true) })
+	enabled.StartJam(1_000)
+	enabled.Refuses(engine.ErrInvalidTransition, "continuation is flagged after the injured jam ends", func() { enabled.MarksInjuryContinuation(2_000, true) })
 }
 
 // Mirrors CRG ScoreBoard's extend-the-period path: a continuation after the period clock expired stays in that period.
 func TestScoreboardOperatorContinuesAnInjuryJamAfterThePeriodClockExpires(t *testing.T) {
 	rules := injuryRules()
 	rules.PeriodDurationMs = 60_000
-	game := newGame(t, rules)
-	must(t, game.StartJam(1_000))
-	must(t, game.EndJam(65_000))
-	must(t, game.SetInjuryContinuationUpcoming(66_000, true))
-	must(t, game.StartJam(95_000))
-	state := game.State()
+	bout := newBout(t, rules)
+	bout.StartJam(1_000)
+	bout.EndJam(65_000)
+	bout.MarksInjuryContinuation(66_000, true)
+	bout.StartJam(95_000)
+	state := bout.State()
 	if state.Period != 1 || state.Jam != 2 || state.PeriodClock.Running || state.PeriodClock.BaseMs != 0 || state.JamClock.MaxMs != 56_000 {
 		t.Fatalf("unexpected continuation after period expiry: %+v", state)
 	}
-	must(t, game.EndJam(100_000))
-	if state := game.State(); state.Phase != engine.PhaseBetweenPeriods {
+	bout.EndJam(100_000)
+	if state := bout.State(); state.Phase != engine.PhaseBetweenPeriods {
 		t.Fatalf("the period should close again after the continuation, got %+v", state)
 	}
-	must(t, game.StartJam(130_000))
-	if state := game.State(); state.Period != 2 || state.Jam != 1 {
+	bout.StartJam(130_000)
+	if state := bout.State(); state.Period != 2 || state.Jam != 1 {
 		t.Fatalf("the next jam should open the second period, got %+v", state)
 	}
 }
@@ -81,16 +74,16 @@ func TestScoreboardOperatorContinuesAnInjuryJamAfterThePeriodClockExpires(t *tes
 func TestScoreboardOperatorContinuesAnInjuredOvertimeJam(t *testing.T) {
 	rules := injuryRules()
 	rules.PeriodDurationMs = 60_000
-	game := newGame(t, rules)
-	ended := endRegulation(t, game)
-	must(t, game.StartOvertime(ended))
-	must(t, game.StartJam(ended+60_000))
-	must(t, game.SetTripScore(engine.JamID{Period: 2, Number: 2}, engine.Home, 1, engine.TripScore{BeforeStarPass: 2}))
-	must(t, game.EndJam(ended+80_000))
-	must(t, game.SetInjuryContinuationUpcoming(ended+81_000, true))
-	must(t, game.StartJam(ended+110_000))
-	state := game.State()
-	home, _ := game.TeamJamScore(engine.JamID{Period: 2, Number: 3}, engine.Home)
+	bout := newBout(t, rules)
+	ended := bout.EndRegulation()
+	bout.StartOvertime(ended)
+	bout.StartJam(ended + 60_000)
+	bout.Jam(2, 2).Home().Trip(1).Scores(2)
+	bout.EndJam(ended + 80_000)
+	bout.MarksInjuryContinuation(ended+81_000, true)
+	bout.StartJam(ended + 110_000)
+	state := bout.State()
+	home, _ := bout.Jam(2, 3).Home().LookupScorecard()
 	if !state.InOvertime || state.Period != 2 || state.JamClock.MaxMs != 100_000 || !home.ImmediateScoring || home.FirstTrip != 2 {
 		t.Fatalf("unexpected overtime continuation: %+v %+v", state, home)
 	}
@@ -99,39 +92,37 @@ func TestScoreboardOperatorContinuesAnInjuredOvertimeJam(t *testing.T) {
 func TestScoreboardOperatorWaitsOutTheGapBeforeAContinuationAfterThePeriodExpires(t *testing.T) {
 	rules := injuryRules()
 	rules.PeriodDurationMs = 60_000
-	game := newGame(t, rules)
-	must(t, game.StartJam(1_000))
-	must(t, game.EndJam(55_000))
-	must(t, game.SetInjuryContinuationUpcoming(56_000, true))
-	must(t, game.StartJam(85_000))
-	if state := game.State(); state.Phase != engine.PhaseJam || state.Period != 1 || state.Jam != 2 || state.PeriodClock.BaseMs != 0 || state.JamClock.MaxMs != 66_000 {
+	bout := newBout(t, rules)
+	bout.StartJam(1_000)
+	bout.EndJam(55_000)
+	bout.MarksInjuryContinuation(56_000, true)
+	bout.StartJam(85_000)
+	if state := bout.State(); state.Phase != engine.PhaseJam || state.Period != 1 || state.Jam != 2 || state.PeriodClock.BaseMs != 0 || state.JamClock.MaxMs != 66_000 {
 		t.Fatalf("the continuation should still start in the expired period, got %+v", state)
 	}
 }
 
 func TestInjuryContinuationPreservesLostAndStarPassAndGuardsEmptyClock(t *testing.T) {
-	game := newGame(t, injuryRules())
-	jam1 := engine.JamID{Period: 1, Number: 1}
-	must(t, game.StartJam(1_000))
-	must(t, game.SetLead(jam1, engine.Home, true))
-	must(t, game.AdvanceTrip(jam1, engine.Home, 1))
-	must(t, game.RecordStarPass(jam1, engine.Home, 2))
-	must(t, game.AdvanceTrip(jam1, engine.Away, 1)) // Away leaves initial trip without lead -> Lost=true
-	must(t, game.EndJam(31_000))
-	must(t, game.SetInjuryContinuationUpcoming(32_000, true))
+	bout := newBout(t, injuryRules())
+	jam1 := bout.Jam(1, 1)
+	bout.StartJam(1_000)
+	jam1.Home().EarnsLead()
+	jam1.Home().CompletesTrip(1)
+	jam1.Home().Trip(2).PassesStar()
+	jam1.Away().CompletesTrip(1) // Away leaves initial trip without lead -> Lost=true
+	bout.EndJam(31_000)
+	bout.MarksInjuryContinuation(32_000, true)
 	// Stale timestamp rejection (ENG-E01).
-	if err := game.SetInjuryContinuationUpcoming(31_500, false); !errors.Is(err, engine.ErrStaleTransition) {
-		t.Fatalf("stale SetInjuryContinuationUpcoming should fail, got %v", err)
-	}
-	must(t, game.StartJam(65_000))
-	jam2 := engine.JamID{Period: 1, Number: 2}
-	home, away := scorecard(t, game, jam2, engine.Home), scorecard(t, game, jam2, engine.Away)
+	bout.Refuses(engine.ErrStaleTransition, "stale SetInjuryContinuationUpcoming should fail", func() { bout.MarksInjuryContinuation(31_500, false) })
+	bout.StartJam(65_000)
+	jam2 := bout.Jam(1, 2)
+	home, away := jam2.Home().Scorecard(), jam2.Away().Scorecard()
 	if !home.Lead || !home.Lost || home.DisplayLead() || home.StarPassTrip != 2 {
 		t.Fatalf("continuation must preserve Lead, Lost, and StarPassTrip, got %+v", home)
 	}
 	if !away.Lost {
 		t.Fatalf("continuation must preserve Away Lost eligibility, got %+v", away)
 	}
-	must(t, game.ClearStarPass(jam2, engine.Home))
-	must(t, game.RecordStarPass(jam2, engine.Home, 3))
+	jam2.Home().ClearsStarPass()
+	jam2.Home().Trip(3).PassesStar()
 }

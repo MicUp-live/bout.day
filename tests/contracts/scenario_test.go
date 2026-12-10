@@ -188,6 +188,12 @@ func (b *bout) StartAdditionalJam(atMs int64) *bout {
 	return b
 }
 
+// PlayJams runs ten-second jams separated by the standard lineup and returns the earliest next start time.
+func (b *bout) PlayJams(count int, startMs int64) int64 {
+	b.t.Helper()
+	return playJams(b.t, b.game, count, startMs)
+}
+
 // EndRegulation plays one jam per period that outlasts the period clock and returns the regulation end time.
 func (b *bout) EndRegulation() int64 {
 	b.t.Helper()
@@ -223,6 +229,23 @@ func (b *bout) State() engine.GameState {
 func (b *bout) UndoableTransitions() []engine.Transition {
 	b.t.Helper()
 	return b.game.UndoableTransitions()
+}
+
+func (b *bout) StartBoxTrip(atMs int64, team engine.TeamSide, skaterID string, penalties int) engine.BoxTripID {
+	b.t.Helper()
+	id, err := b.game.StartBoxTrip(atMs, team, skaterID, penalties)
+	b.Accepts(err)
+	return id
+}
+
+func (b *bout) BoxTrip(atMs int64, id engine.BoxTripID) (engine.BoxTrip, bool) {
+	b.t.Helper()
+	return b.game.BoxTrip(atMs, id)
+}
+
+func (b *bout) BoxTrips(atMs int64) []engine.BoxTrip {
+	b.t.Helper()
+	return b.game.BoxTrips(atMs)
 }
 
 func (b *bout) ExpectScore(home, away int, why string) {
