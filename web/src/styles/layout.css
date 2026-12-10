@@ -2655,6 +2655,12 @@
     justify-content: space-between;
     align-items: center;
   }
+  .dash-watch-code {
+    font-weight: 700;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    text-align: center;
+  }
   .dash-two-col {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));

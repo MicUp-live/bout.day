@@ -259,6 +259,12 @@ export function Dashboard() {
     }
   };
 
+  const watchBout = (e) => {
+    e.preventDefault();
+    const code = new FormData(e.currentTarget).get('code').trim().toUpperCase();
+    if (code) navigate(`/b/${code}`);
+  };
+
   const logout = async () => {
     releaseAccountKeybindings();
     error.value = '';
@@ -289,6 +295,23 @@ export function Dashboard() {
         </div>
       </header>
       {error.value && <p class="error" role="alert">{error.value}</p>}
+
+      <form class="card row dash-watch" onSubmit={watchBout}>
+        <label class="row">
+          <span>Watch a bout</span>
+          <input
+            class="mono dash-watch-code"
+            name="code"
+            required
+            minLength={6}
+            maxLength={6}
+            pattern="[2-9A-HJ-NP-Za-hj-np-z]{6}"
+            autocomplete="off"
+            placeholder="K7Q2MD"
+          />
+        </label>
+        <button class="primary" type="submit">Watch bout</button>
+      </form>
 
       <section class="card stack dash-section">
         <div class="row dash-section-head">
