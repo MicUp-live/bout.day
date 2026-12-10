@@ -3,6 +3,8 @@ import { useSignal } from '@preact/signals';
 import { api, get, post, put } from '../state/api.js';
 import { navigate } from '../main.jsx';
 import { StatsbookTemplateSettings } from '../components/StatsbookTemplateSettings.jsx';
+import { ShortcutsButton } from '../components/KeybindingsDialog.jsx';
+import { syncAccountKeybindings } from '../state/keybindings.js';
 import { attachFormValidationAria, syncFieldAria } from '../state/formAria.js';
 import {
   aaguidProviderName,
@@ -91,6 +93,7 @@ export function Profile() {
         if (!active) return;
         me.value = u;
         usernameInput.value = u.username || '';
+        void syncAccountKeybindings();
         return Promise.all([loadPasskeys(true), loadRecoveryCount()]);
       })
       .catch((err) => {
@@ -446,6 +449,17 @@ export function Profile() {
       </section>
 
       <StatsbookTemplateSettings />
+
+      <section id="keyboard-shortcuts" class="card stack" aria-labelledby="keyboard-shortcuts-heading">
+        <h2 id="keyboard-shortcuts-heading">Keyboard shortcuts</h2>
+        <p class="muted">
+          Remap SBO clock and SK score keys for Master Control and the dedicated stations, including F13–F24 from Stream Decks and macro pads.
+          Your shortcuts follow this account; export a JSON file to hand the same layout to volunteer laptops.
+        </p>
+        <div class="row">
+          <ShortcutsButton label="Edit shortcuts" class="primary" />
+        </div>
+      </section>
 
       <section class="card stack">
         <h2>Change password</h2>

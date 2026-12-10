@@ -8,6 +8,8 @@ import { roleNames, stationGroups } from './nso/roles.js';
 import { QrCode } from '../components/QrCode.jsx';
 import { copyReversed } from '../state/compat.js';
 import { bindDialogLightDismiss } from '../components/dialogLightDismiss.js';
+import { ShortcutsButton } from '../components/KeybindingsDialog.jsx';
+import { syncAccountKeybindings } from '../state/keybindings.js';
 
 function PenaltyAudit({ ctx, onBack }) {
   const filter = useSignal('all');
@@ -356,6 +358,7 @@ function MasterControl({ ctx, byRole, boutId, search, onBack, onRefresh }) {
       <div class="card row master-bar">
         <button class="btn-compact" type="button" onClick={onBack}>← Crew</button>
         <strong>Master Control</strong>
+        <ShortcutsButton />
         <fieldset class="row master-toggles" aria-label="desk panels">
           {masterPanels.map((p) => {
             const holders = holdersOf(p);
@@ -407,7 +410,7 @@ function MasterControl({ ctx, byRole, boutId, search, onBack, onRefresh }) {
                   )}
                 </div>
                 <fieldset class="peek-fieldset" disabled={readOnly}>
-                  <Panel ctx={panelCtx} role={p.panelRole} readOnly={readOnly} />
+                  <Panel ctx={panelCtx} role={p.panelRole} readOnly={readOnly} embedded />
                 </fieldset>
               </section>
             );
@@ -1026,6 +1029,7 @@ export function HnsoConsole({ code, search = '' }) {
       const g = await post(`/api/bouts/${pub.bout_id}/hnso-token`);
       if (cancelled) return;
       grant.value = { boutId: pub.bout_id, token: g.token };
+      void syncAccountKeybindings();
     })().catch((err) => {
       if (cancelled) return;
       if (err.status === 401) navigate('/login');

@@ -2,6 +2,8 @@ import { useEffect, useId, useRef } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
 import { pinnedTeam } from './roles.js';
 import { useResponsiveTablist } from './useResponsiveTablist.js';
+import { ariaShortcuts, SCORE_GROUP, useKeymap } from '../../state/keybindings.js';
+import { ShortcutsButton } from '../../components/KeybindingsDialog.jsx';
 
 function formatTripCell(t, tripNum, tripsLen, starPassTrip, immediate) {
   const before = t.before_star_pass ?? 0;
@@ -76,6 +78,45 @@ function TripTable({ s, teams, team }) {
   );
 }
 
+// tripControls is shared by the buttons and the keyboard so a shortcut always does exactly what its button does.
+function tripControls(ctx, s, team) {
+  const jam = s.teams?.[team]?.jam;
+  const trips = jam?.trips ?? [];
+  const trip = Math.max(1, trips.length);
+  const afterStar = jam?.star_pass_trip > 0 && trip >= jam.star_pass_trip;
+  const current = trips[trip - 1] ?? { before_star_pass: 0, after_star_pass: 0 };
+  const tripPts = (current.before_star_pass ?? 0) + (current.after_star_pass ?? 0);
+  const segmentPts = (afterStar ? current.after_star_pass : current.before_star_pass) ?? 0;
+  const send = (type, extra = {}) => ctx.send({ type, team, period: s.period, jam: s.jam, ...extra });
+  const setPoints = (n) =>
+    send('set_trip_score', {
+      trip,
+      points: afterStar
+        ? { before_star_pass: current.before_star_pass, after_star_pass: n }
+        : { before_star_pass: n, after_star_pass: current.after_star_pass },
+    });
+  return { jam, trip, afterStar, tripPts, segmentPts, send, setPoints };
+}
+
+function teamKeyHandlers(ctx, team) {
+  const act = (fn) => () => {
+    const s = ctx.store.state.value;
+    const c = s && tripControls(ctx, s, team);
+    if (!c?.jam || s.jam === 0) return false;
+    return fn(c);
+  };
+  return {
+    [`sk.${team}_lead`]: act(({ jam, send }) => send('set_lead', { value: !jam.lead })),
+    [`sk.${team}_lost`]: act(({ jam, send }) => send('set_lost', { value: !jam.lost })),
+    [`sk.${team}_calloff`]: act(({ jam, send }) => send('set_calloff', { value: !jam.calloff })),
+    [`sk.${team}_star_pass`]: act(({ jam, trip, send }) => (jam.star_pass_trip > 0 ? send('clear_star_pass') : send('record_star_pass', { trip }))),
+    [`sk.${team}_plus_1`]: act(({ segmentPts, setPoints }) => setPoints(Math.min(4, segmentPts + 1))),
+    [`sk.${team}_minus_1`]: act(({ segmentPts, setPoints }) => setPoints(Math.max(0, segmentPts - 1))),
+    [`sk.${team}_trip_4`]: act(({ setPoints }) => setPoints(4)),
+    [`sk.${team}_next_trip`]: act(({ trip, send }) => send('advance_trip', { trip })),
+  };
+}
+
 function TeamScorer({ ctx, s, team, info, compact, tabId, panelId }) {
   const jam = s.teams?.[team]?.jam;
   if (!jam || s.jam === 0) {
@@ -95,20 +136,7 @@ function TeamScorer({ ctx, s, team, info, compact, tabId, panelId }) {
       </div>
     );
   }
-  const trips = jam.trips ?? [];
-  const trip = Math.max(1, trips.length);
-  const at = { team, period: s.period, jam: s.jam };
-  const send = (type, extra = {}) => ctx.send({ type, ...at, ...extra });
-  const afterStar = jam.star_pass_trip > 0 && trip >= jam.star_pass_trip;
-  const current = trips[trip - 1] ?? { before_star_pass: 0, after_star_pass: 0 };
-  const tripPts = (current.before_star_pass ?? 0) + (current.after_star_pass ?? 0);
-  const setPoints = (n) =>
-    send('set_trip_score', {
-      trip,
-      points: afterStar
-        ? { before_star_pass: current.before_star_pass, after_star_pass: n }
-        : { before_star_pass: n, after_star_pass: current.after_star_pass },
-    });
+  const { trip, afterStar, tripPts, send, setPoints } = tripControls(ctx, s, team);
   const toggle = (type, value) => send(type, { value: !value });
 
   return (
@@ -129,22 +157,24 @@ function TeamScorer({ ctx, s, team, info, compact, tabId, panelId }) {
         <h2>Trip {trip}{afterStar ? ' (after star pass)' : ''}: {tripPts} pts</h2>
       )}
       <div class="nso-grid scorer-flags">
-        <button type="button" aria-pressed={jam.lead} onClick={() => toggle('set_lead', jam.lead)}>Lead</button>
-        <button type="button" aria-pressed={jam.lost} onClick={() => toggle('set_lost', jam.lost)}>Lost</button>
-        <button type="button" aria-pressed={jam.calloff} onClick={() => toggle('set_calloff', jam.calloff)}>Call off</button>
+        <button type="button" aria-pressed={jam.lead} aria-keyshortcuts={ariaShortcuts(`sk.${team}_lead`)} onClick={() => toggle('set_lead', jam.lead)}>Lead</button>
+        <button type="button" aria-pressed={jam.lost} aria-keyshortcuts={ariaShortcuts(`sk.${team}_lost`)} onClick={() => toggle('set_lost', jam.lost)}>Lost</button>
+        <button type="button" aria-pressed={jam.calloff} aria-keyshortcuts={ariaShortcuts(`sk.${team}_calloff`)} onClick={() => toggle('set_calloff', jam.calloff)}>Call off</button>
         <button type="button" aria-pressed={jam.injury} onClick={() => toggle('set_scoresheet_injury', jam.injury)}>Injury</button>
       </div>
       <div class="nso-grid points">
         {[0, 1, 2, 3, 4].map((n) => (
-          <button key={n} type="button" aria-pressed={tripPts === n} onClick={() => setPoints(n)}>{n}</button>
+          <button key={n} type="button" aria-pressed={tripPts === n} aria-keyshortcuts={n === 4 ? ariaShortcuts(`sk.${team}_trip_4`) : undefined}
+            onClick={() => setPoints(n)}>{n}</button>
         ))}
       </div>
       <div class="nso-grid scorer-actions">
-        <button class="primary" type="button" onClick={() => send('advance_trip', { trip })}>Next trip</button>
+        <button class="primary" type="button" aria-keyshortcuts={ariaShortcuts(`sk.${team}_next_trip`)}
+          onClick={() => send('advance_trip', { trip })}>Next trip</button>
         <button class="btn-remove-trip" type="button" onClick={() => send('remove_scoring_trip', { trip })}>Remove trip</button>
         {jam.star_pass_trip > 0
-          ? <button type="button" onClick={() => send('clear_star_pass')}>Clear star pass</button>
-          : <button type="button" onClick={() => send('record_star_pass', { trip })}>Star pass</button>}
+          ? <button type="button" aria-keyshortcuts={ariaShortcuts(`sk.${team}_star_pass`)} onClick={() => send('clear_star_pass')}>Clear star pass</button>
+          : <button type="button" aria-keyshortcuts={ariaShortcuts(`sk.${team}_star_pass`)} onClick={() => send('record_star_pass', { trip })}>Star pass</button>}
       </div>
       {!compact && <p class="muted">Jam total {jam.points}</p>}
     </div>
@@ -152,21 +182,31 @@ function TeamScorer({ ctx, s, team, info, compact, tabId, panelId }) {
 }
 
 // Sk handles either a single-team scoresheet (sk1/sk2) or a dual-team quick-score console (sk) for solo scorekeepers.
-export function Sk({ ctx, role }) {
+export function Sk({ ctx, role, readOnly = false, embedded = false }) {
   const activeTeam = useSignal('home');
   const s = ctx.store.state.value;
   const team = pinnedTeam[role];
   const id = useId();
   const tabs = useResponsiveTablist(Boolean(s && !team));
+  useKeymap(team ? teamKeyHandlers(ctx, team) : { ...teamKeyHandlers(ctx, 'home'), ...teamKeyHandlers(ctx, 'away') }, { enabled: !readOnly });
   if (!s) return null;
+  const shortcuts = !embedded && <div key="shortcuts" class="row sk-shortcuts"><ShortcutsButton groups={[SCORE_GROUP]} /></div>;
   const teams = ctx.nso.value?.teams;
   if (team) {
     const jam = s.teams?.[team]?.jam;
-    if (!jam || s.jam === 0) return <p class="muted">Waiting for the first jam.</p>;
+    if (!jam || s.jam === 0) {
+      return (
+        <section class="stack" aria-label="scoring">
+          <p class="muted">Waiting for the first jam.</p>
+          {shortcuts}
+        </section>
+      );
+    }
     return (
       <section class="stack" aria-label="scoring">
         <TripTable s={s} teams={teams} team={team} />
         <TeamScorer ctx={ctx} s={s} team={team} info={teams?.[team]} compact={false} />
+        {shortcuts}
       </section>
     );
   }
@@ -213,6 +253,7 @@ export function Sk({ ctx, role }) {
           panelId={`${id}-panel-${t}`} tabId={tabs.visible ? `${id}-tab-${t}` : undefined} />
       ))}
       </section>
+      {shortcuts}
     </div>
   );
 }

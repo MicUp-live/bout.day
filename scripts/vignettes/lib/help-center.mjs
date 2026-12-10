@@ -68,7 +68,7 @@ export const ROLE_GUIDES = [
       deviceRec: 'Laptop or Tablet for SBO (laptop unlocks Space / T / Z / ↑↓ keyboard shortcuts; tablet gives large touch buttons). Phone for infield Jam Timer (jt / eJT) for one-handed grip and vibration cues.',
       summary: 'Master Clock control, keyboard shortcuts, Undo recovery, timeouts & official reviews, Overtime, active eJT infield control, and clock failover.',
       intro: [
-        'SBO holds the single Master Clock lease (Space for Start/End Jam, T for Timeout, Z for Undo).',
+        'SBO holds the single Master Clock lease (Space for Start/End Jam, T for Timeout, Z for Undo by default; remap any of them, including F13–F24 Stream Deck keys, under Shortcuts).',
         'Jam Timer (jt) defaults to a zero-login read-only infield clock, or can be claimed as an active eJT for thumb-friendly Start/End Jam and Undo.',
         'If an SBO device dies mid-bout, approving a spare device transfers the Master Clock lease atomically and demotes the old device to Standby.',
       ],

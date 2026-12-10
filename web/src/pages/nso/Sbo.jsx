@@ -1,9 +1,25 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { serverNow } from '../../state/clockSync.js';
 import { computeDisplayMs } from '../../state/optimisticReducer.js';
+import { activeBindings, ariaShortcuts, CLOCKS_GROUP, formatCombo, useKeymap } from '../../state/keybindings.js';
+import { ShortcutsButton } from '../../components/KeybindingsDialog.jsx';
+
+const hintParts = [
+  ['sbo.toggle_jam', 'start/end jam'],
+  ['sbo.toggle_official_timeout', 'timeout'],
+  ['sbo.undo', 'undo'],
+  ['sbo.period_plus_1s', 'period clock +1s while stopped'],
+  ['sbo.period_minus_1s', 'period clock −1s while stopped'],
+];
+
+function shortcutHint() {
+  const b = activeBindings.value;
+  const parts = hintParts.filter(([id]) => b[id]).map(([id, text]) => `${formatCombo(b[id])} ${text}`);
+  return parts.length ? parts.join(' · ') : 'Keyboard shortcuts are off. Use Shortcuts to assign keys.';
+}
 
 // Sbo runs clocks and jam flow. The master-clock worker reports jam-clock expiry at the exact instant it hit zero.
-export function Sbo({ ctx, readOnly = false }) {
+export function Sbo({ ctx, readOnly = false, embedded = false }) {
   const s = ctx.store.state.value;
   const nso = ctx.nso.value;
   const endPeriodDialog = useRef(null);
@@ -33,30 +49,30 @@ export function Sbo({ ctx, readOnly = false }) {
     };
   }, [ctx, readOnly]);
 
-  useEffect(() => {
-    if (readOnly) return;
-    const onKey = (e) => {
-      if (e.target.closest('input, select, textarea, dialog, button, a, [role="button"], [role="switch"]') || e.repeat) return;
-      const phase = ctx.store.state.value?.phase;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        if (phase === 'official_timeout') return;
-        ctx.send({ type: phase === 'jam' ? 'end_jam' : 'start_jam' });
-      } else if (e.key === 't' || e.key === 'T') {
-        ctx.send({ type: phase === 'official_timeout' ? 'end_timeout' : 'start_official_timeout' });
-      } else if (e.key === 'z' || e.key === 'Z') {
-        ctx.send({ type: 'clock_undo' });
-      } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-        const st = ctx.store.state.value;
-        if (!st || st.period_clock.running) return;
-        e.preventDefault();
-        const ms = computeDisplayMs(st.period_clock, serverNow()) + (e.key === 'ArrowUp' ? 1000 : -1000);
-        ctx.send({ type: 'set_period_clock', remaining_ms: Math.max(0, ms) });
-      }
-    };
-    addEventListener('keydown', onKey);
-    return () => removeEventListener('keydown', onKey);
-  }, [ctx, readOnly]);
+  const phase = () => ctx.store.state.value?.phase;
+  const nudgePeriod = (deltaMs) => {
+    const st = ctx.store.state.value;
+    if (!st || st.period_clock.running) return false;
+    const ms = computeDisplayMs(st.period_clock, serverNow()) + deltaMs;
+    ctx.send({ type: 'set_period_clock', remaining_ms: Math.max(0, ms) });
+  };
+  useKeymap({
+    'sbo.toggle_jam': () => {
+      if (phase() !== 'official_timeout') ctx.send({ type: phase() === 'jam' ? 'end_jam' : 'start_jam' });
+    },
+    'sbo.toggle_official_timeout': () => ctx.send({ type: phase() === 'official_timeout' ? 'end_timeout' : 'start_official_timeout' }),
+    'sbo.undo': () => ctx.send({ type: 'clock_undo' }),
+    'sbo.period_plus_1s': () => nudgePeriod(1000),
+    'sbo.period_minus_1s': () => nudgePeriod(-1000),
+    'sbo.start_jam': () => (phase() === 'jam' || phase() === 'official_timeout' ? false : ctx.send({ type: 'start_jam' })),
+    'sbo.end_jam': () => (phase() === 'jam' ? ctx.send({ type: 'end_jam' }) : false),
+    'sbo.official_timeout': () => (phase() === 'official_timeout' ? false : ctx.send({ type: 'start_official_timeout' })),
+    'sbo.end_timeout': () => (phase() === 'official_timeout' ? ctx.send({ type: 'end_timeout' }) : false),
+    'sbo.home_timeout': () => ctx.send({ type: 'start_team_timeout', team: 'home' }),
+    'sbo.away_timeout': () => ctx.send({ type: 'start_team_timeout', team: 'away' }),
+    'sbo.home_review': () => ctx.send({ type: 'start_official_review', team: 'home' }),
+    'sbo.away_review': () => ctx.send({ type: 'start_official_review', team: 'away' }),
+  }, { enabled: !readOnly });
 
   if (!s) return null;
   const inJam = s.phase === 'jam';
@@ -66,23 +82,25 @@ export function Sbo({ ctx, readOnly = false }) {
 
   return (
     <section class="stack" aria-label="clock controls">
-      <button class="primary tap-xl" type="button" disabled={inTimeout} onClick={() => send(inJam ? 'end_jam' : 'start_jam')} aria-keyshortcuts="Space">
+      <button class="primary tap-xl" type="button" disabled={inTimeout} onClick={() => send(inJam ? 'end_jam' : 'start_jam')}
+        aria-keyshortcuts={ariaShortcuts('sbo.toggle_jam', inJam ? 'sbo.end_jam' : 'sbo.start_jam')}>
         {inJam ? 'End jam' : 'Start jam'}
       </button>
       <div class="nso-grid">
-        <button type="button" onClick={() => send(inTimeout ? 'end_timeout' : 'start_official_timeout')} aria-keyshortcuts="T">
+        <button type="button" onClick={() => send(inTimeout ? 'end_timeout' : 'start_official_timeout')}
+          aria-keyshortcuts={ariaShortcuts('sbo.toggle_official_timeout', inTimeout ? 'sbo.end_timeout' : 'sbo.official_timeout')}>
           {inTimeout ? 'End timeout' : 'Official timeout'}
         </button>
-        <button type="button" aria-label="Home timeout" onClick={() => send('start_team_timeout', { team: 'home' })}>
+        <button type="button" aria-label="Home timeout" aria-keyshortcuts={ariaShortcuts('sbo.home_timeout')} onClick={() => send('start_team_timeout', { team: 'home' })}>
           {home?.color_hex && <span class="swatch" style={{ background: home.color_hex }} />} {home?.name ?? 'Home'} timeout
         </button>
-        <button type="button" aria-label="Away timeout" onClick={() => send('start_team_timeout', { team: 'away' })}>
+        <button type="button" aria-label="Away timeout" aria-keyshortcuts={ariaShortcuts('sbo.away_timeout')} onClick={() => send('start_team_timeout', { team: 'away' })}>
           {away?.color_hex && <span class="swatch" style={{ background: away.color_hex }} />} {away?.name ?? 'Away'} timeout
         </button>
-        <button type="button" aria-label="Home review" onClick={() => send('start_official_review', { team: 'home' })}>
+        <button type="button" aria-label="Home review" aria-keyshortcuts={ariaShortcuts('sbo.home_review')} onClick={() => send('start_official_review', { team: 'home' })}>
           {home?.color_hex && <span class="swatch" style={{ background: home.color_hex }} />} {home?.name ?? 'Home'} review
         </button>
-        <button type="button" aria-label="Away review" onClick={() => send('start_official_review', { team: 'away' })}>
+        <button type="button" aria-label="Away review" aria-keyshortcuts={ariaShortcuts('sbo.away_review')} onClick={() => send('start_official_review', { team: 'away' })}>
           {away?.color_hex && <span class="swatch" style={{ background: away.color_hex }} />} {away?.name ?? 'Away'} review
         </button>
         {s.phase === 'regulation_ended' && s.in_overtime === false && (s.score?.home ?? 0) === (s.score?.away ?? 0) && (
@@ -115,9 +133,10 @@ export function Sbo({ ctx, readOnly = false }) {
         </form>
       )}
       <div class="row sbo-danger-row">
-        <p class="muted">Space start/end jam · T timeout · Z undo · ↑/↓ period clock ±1s while stopped</p>
+        <p class="muted">{shortcutHint()}</p>
         <div class="row">
-          <button type="button" class="btn-compact" onClick={() => send('clock_undo')} aria-keyshortcuts="Z">Undo</button>
+          {!embedded && <ShortcutsButton groups={[CLOCKS_GROUP]} />}
+          <button type="button" class="btn-compact" onClick={() => send('clock_undo')} aria-keyshortcuts={ariaShortcuts('sbo.undo')}>Undo</button>
           <button type="button" class="btn-compact danger" disabled={inJam} onClick={() => endPeriodDialog.current?.showModal()}>End period</button>
         </div>
       </div>

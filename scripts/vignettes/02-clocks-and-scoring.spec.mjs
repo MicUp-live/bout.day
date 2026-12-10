@@ -2,7 +2,13 @@ import { test, expect } from '../../web/node_modules/@playwright/test/index.mjs'
 import { Walkthrough } from './walkthrough.mjs';
 import { assertNoQaFindings, setupBout, VIEWPORTS, WALKTHROUGH_DIR } from './lib/bout-fixture.mjs';
 
-test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeouts, and official reviews', async ({ browser }) => {
+// Playwright's keyboard stops at F12, so Stream Deck keys (F13–F24) arrive as dispatched events on the focused element.
+const pressDeckKey = (page, code) => page.evaluate((c) => {
+  const el = document.activeElement ?? document.body;
+  for (const type of ['keydown', 'keyup']) el.dispatchEvent(new KeyboardEvent(type, { code: c, key: c, bubbles: true, cancelable: true }));
+}, code);
+
+test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeouts, official reviews, and remapped shortcuts', async ({ browser }) => {
   const wt = new Walkthrough(WALKTHROUGH_DIR);
   wt.chapter('clocks-and-scoring', {
     title: 'Clocks, Scoring & Timeouts',
@@ -171,6 +177,28 @@ test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeou
       roles: ['sbo-jt'],
     },
   );
+
+  // 8. SBO remaps Start/End jam to F13 for a Stream Deck key, then the deck key starts Jam 2
+  await sbo.page.getByRole('button', { name: 'End timeout' }).click();
+  await expect(arena.locator('.phase-line')).toContainText('Lineup');
+  await sbo.page.getByRole('button', { name: 'Shortcuts' }).click();
+  const shortcuts = sbo.page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+  await shortcuts.getByRole('button', { name: 'Start / end jam: Space' }).click();
+  await pressDeckKey(sbo.page, 'F13');
+  await expect(shortcuts.getByRole('button', { name: 'Start / end jam: F13' })).toBeVisible();
+  await expect(shortcuts.getByRole('status')).toContainText('Start / end jam: F13');
+  await wt.step(
+    'SBO remaps Start/End jam to a Stream Deck key (F13)',
+    { sbo: sbo.page },
+    {
+      summary: 'Shortcuts lets each station remap clock and score keys, including F13–F24 from Stream Decks and macro pads, and export the layout as JSON for other laptops.',
+      roles: ['sbo-jt'],
+    },
+  );
+  await shortcuts.getByRole('button', { name: 'Done' }).click();
+  await expect(sbo.page.getByRole('button', { name: 'Start jam' })).toHaveAttribute('aria-keyshortcuts', 'F13');
+  await pressDeckKey(sbo.page, 'F13');
+  await expect(arena.getByText(/Period 1 · Jam 2 · Jam/)).toBeVisible();
 
   wt.write();
   assertNoQaFindings(wt);
