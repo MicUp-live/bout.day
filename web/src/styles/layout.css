@@ -41,6 +41,9 @@
 
   .brand-mark {
     filter: drop-shadow(0 0 14px color-mix(in oklch, var(--accent) 45%, transparent));
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      filter: drop-shadow(0 0 14px #00c6e873);
+    }
   }
 
   .hero-sub {
@@ -158,6 +161,9 @@
       font-weight: 800;
       text-transform: uppercase;
       letter-spacing: 0.05em;
+      @supports not (color: color-mix(in oklch, red, blue)) {
+        border-color: #88dc9f;
+      }
     }
     &.star-pass {
       background: var(--accent);
@@ -172,17 +178,27 @@
       font-weight: 800;
       text-transform: uppercase;
       letter-spacing: 0.05em;
+      @supports not (color: color-mix(in oklch, red, blue)) {
+        border-color: #ffc966;
+      }
     }
     &.box-badge {
       background: color-mix(in oklch, var(--warn) 18%, var(--surface-2));
       border-color: color-mix(in oklch, var(--warn) 55%, var(--line));
       color: var(--warn);
+      @supports not (color: color-mix(in oklch, red, blue)) {
+        background: #193c48;
+        border-color: #438d65;
+      }
     }
     &.box-jammer {
       background: color-mix(in oklch, var(--danger) 24%, var(--surface-2));
       border-color: var(--danger);
       color: var(--danger-ink);
       font-weight: 800;
+      @supports not (color: color-mix(in oklch, red, blue)) {
+        background: #322f56;
+      }
     }
     &.overtime-badge,
     &.timeout-detail {
@@ -192,6 +208,9 @@
       font-weight: 800;
       text-transform: uppercase;
       letter-spacing: 0.05em;
+      @supports not (color: color-mix(in oklch, red, blue)) {
+        background: #17434d;
+      }
     }
   }
 
@@ -204,9 +223,15 @@
     &.conn-live,
     &.conn-polling {
       border-color: color-mix(in oklch, var(--ok) 50%, var(--line));
+      @supports not (color: color-mix(in oklch, red, blue)) {
+        border-color: #007b84;
+      }
     }
     &.conn-denied {
       border-color: color-mix(in oklch, var(--danger) 55%, var(--line));
+      @supports not (color: color-mix(in oklch, red, blue)) {
+        border-color: #854288;
+      }
     }
     &.conn-final {
       border-color: var(--line-strong);
@@ -308,6 +333,9 @@
     &:hover {
       border-color: var(--accent-bright);
       background: color-mix(in oklch, var(--accent) 16%, var(--surface-2));
+      @supports not (color: color-mix(in oklch, red, blue)) {
+        background: #203346;
+      }
     }
   }
 
@@ -317,6 +345,10 @@
     background: color-mix(in oklch, var(--accent) 10%, var(--surface-2));
     border: 1px solid color-mix(in oklch, var(--accent) 45%, var(--line));
     border-radius: var(--radius-sm);
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      background: #1d2b3a;
+      border: 1px solid #316e91;
+    }
   }
 
   .crew-card {
@@ -360,6 +392,10 @@
     &.occupied {
       background: color-mix(in oklch, var(--ok) 8%, var(--surface-2));
       border-color: color-mix(in oklch, var(--ok) 38%, var(--line));
+      @supports not (color: color-mix(in oklch, red, blue)) {
+        background: #1a2836;
+        border-color: #156879;
+      }
     }
   }
 
@@ -454,6 +490,13 @@
 
     &[data-lead='true'] {
       box-shadow: 0 12px 32px rgb(0 0 0 / 0.42), 0 0 0 2px color-mix(in oklch, var(--ok) 55%, transparent);
+      @supports not (color: color-mix(in oklch, red, blue)) {
+        box-shadow: 0 12px 32px rgb(0 0 0 / 0.42), 0 0 0 2px #43cc768c;
+      }
+    }
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      background: radial-gradient(ellipse 85% 65% at 50% 0%, #29313b42, transparent 72%), linear-gradient(180deg, #181f28, var(--surface));
+      border: 1px solid #29313b;
     }
   }
 
@@ -546,6 +589,10 @@
   .board-grid[data-phase='jam'] .phase-line {
     border-color: color-mix(in oklch, var(--accent) 60%, var(--line));
     background: color-mix(in oklch, var(--accent) 16%, var(--surface-2));
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      border-color: #2585ad;
+      background: #203346;
+    }
   }
 
   .board-grid[data-phase='jam'] .phase-dot {
@@ -556,6 +603,10 @@
   .board-grid[data-phase='official_timeout'] .phase-line {
     border-color: color-mix(in oklch, var(--warn) 65%, var(--line));
     background: color-mix(in oklch, var(--warn) 16%, var(--surface-2));
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      border-color: #659b59;
+      background: #193844;
+    }
   }
 
   .board-grid[data-phase='official_timeout'] .phase-dot {
@@ -718,6 +769,9 @@
     background: color-mix(in oklch, var(--team, var(--accent)) 18%, transparent);
     box-shadow: inset 0 -2px 0 var(--team, var(--accent));
     font-weight: 800;
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      background: #00c6e82e;
+    }
   }
 
   .board-head {
@@ -1047,6 +1101,9 @@
       var(--surface);
     padding: 0.85rem;
     gap: 0.55rem;
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      background: radial-gradient(ellipse 80% 50% at 50% 0%, #29313b29, transparent 70%), var(--surface);
+    }
   }
 
   .scorer-head {
@@ -1099,6 +1156,15 @@
       background: color-mix(in oklch, var(--danger) 16%, var(--surface-2));
       border-color: color-mix(in oklch, var(--danger) 70%, var(--line));
       color: oklch(86% 0.14 24);
+      @supports not (color: color-mix(in oklch, red, blue)) {
+        background: #252a47;
+        border-color: #ac3f83;
+      }
+    }
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      background: #12192a;
+      border-color: #664281;
+      color: #e6a4c8;
     }
   }
 
@@ -1124,6 +1190,12 @@
       border-color: var(--action);
       border-block-start-color: var(--team, var(--action));
       background: color-mix(in oklch, var(--team, var(--action)) 18%, var(--surface-2));
+      @supports not (color: color-mix(in oklch, red, blue)) {
+        background: #183d49;
+      }
+    }
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      background: #0e131b;
     }
   }
 
@@ -1307,6 +1379,10 @@
     padding: 0.65rem 0.85rem;
     background: color-mix(in oklch, var(--accent) 10%, var(--surface));
     border-color: color-mix(in oklch, var(--accent) 45%, var(--line));
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      background: #121f2c;
+      border-color: #316e91;
+    }
   }
 
   .peek-title {
@@ -1398,6 +1474,9 @@
       font-size: 1.55rem;
       text-transform: uppercase;
     }
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      background: radial-gradient(ellipse 80% 60% at 50% 0%, #29313b38, transparent 72%), var(--surface);
+    }
   }
 
   .pt-num-dots {
@@ -1460,6 +1539,10 @@
       font-size: 1.35rem;
       color: var(--warn);
     }
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      border-color: #659b59;
+      background: #1a313d;
+    }
   }
 
   .pt-pending {
@@ -1467,6 +1550,10 @@
     gap: 0.5rem;
     border-color: color-mix(in oklch, var(--warn) 55%, var(--line));
     background: color-mix(in oklch, var(--warn) 8%, var(--surface));
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      border-color: #438d65;
+      background: #0f1e28;
+    }
   }
 
   .pt-pending-list {
@@ -1488,6 +1575,9 @@
     background: color-mix(in oklch, var(--warn) 16%, var(--surface));
     border: 1px solid var(--warn);
     font-size: 0.9rem;
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      background: #0f2c37;
+    }
   }
 
   .pt-recorded {
@@ -1500,6 +1590,10 @@
     color: var(--ok);
     font-weight: 600;
     font-size: 0.9rem;
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      background: #102534;
+      border: 1px solid #007380;
+    }
   }
 
   .fan-actions {
@@ -2212,6 +2306,12 @@
         border-inline-end: 8px solid var(--team, var(--away));
         grid-template-columns: auto 1fr;
         text-align: end;
+        @supports not (color: color-mix(in oklch, red, blue)) {
+          background: linear-gradient(270deg, #131720f4, rgb(11 14 22 / 0.94) 55%);
+        }
+      }
+      @supports not (color: color-mix(in oklch, red, blue)) {
+        background: linear-gradient(90deg, #131720f4, rgb(11 14 22 / 0.94) 55%);
       }
     }
     & .home .team-header {
@@ -2327,6 +2427,9 @@
         border-block-start: 1px solid rgb(255 255 255 / 0.1);
         grid-template-columns: 1fr auto;
         text-align: start;
+        @supports not (color: color-mix(in oklch, red, blue)) {
+          background: linear-gradient(90deg, #131720f4, rgb(11 14 22 / 0.94) 55%);
+        }
       }
       & .away .team-header {
         grid-column: 1;
@@ -2382,6 +2485,9 @@
     border: 1.5px solid var(--warn);
     color: var(--text);
     font-weight: 700;
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      background: #0c3741;
+    }
   }
 
   .sbo-danger-row {
@@ -2524,6 +2630,9 @@
       background: color-mix(in oklch, var(--team, var(--line)) 7%, var(--surface));
       border-block-start-width: 8px;
       box-shadow: none;
+      @supports not (color: color-mix(in oklch, red, blue)) {
+        background: #0d131a;
+      }
     }
     & .team-card {
       border-color: var(--line-strong);
@@ -2543,6 +2652,10 @@
   .station-tile.occupied {
     background: color-mix(in oklch, var(--ok) 11%, var(--surface));
     border-color: color-mix(in oklch, var(--ok) 58%, var(--line));
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      background: #10212e;
+      border-color: #008889;
+    }
   }
   .station-tile.open {
     background: var(--surface);
@@ -2556,6 +2669,9 @@
     background: color-mix(in oklch, var(--warn) 14%, var(--surface));
     border: 1px solid var(--warn);
     justify-content: space-between;
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      background: #102834;
+    }
   }
   .crew-finalize {
     margin-inline-start: auto;
@@ -2628,6 +2744,9 @@
       &[data-called='true'] {
         border-color: var(--warn);
         background: color-mix(in oklch, var(--warn) 16%, var(--surface-2));
+        @supports not (color: color-mix(in oklch, red, blue)) {
+          background: #193844;
+        }
       }
     }
   }
@@ -2638,6 +2757,9 @@
   .pbt-code-badge {
     border-color: color-mix(in oklch, var(--warn) 65%, var(--line));
     color: var(--warn);
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      border-color: #659b59;
+    }
   }
   .pbt-penalties {
     padding: 0.7rem 0.9rem;
@@ -2704,6 +2826,9 @@
     background: color-mix(in oklch, var(--team, var(--line)) 7%, var(--surface));
     padding: 0.8rem;
     gap: 0.6rem;
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      background: #0d131a;
+    }
   }
   .plt-card-head {
     justify-content: space-between;
@@ -2765,11 +2890,17 @@
     font-size: 1.1rem;
     letter-spacing: 0.02em;
     text-transform: uppercase;
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      background: #0e131b;
+    }
   }
   .plt-team-tab[aria-selected='true'] {
     border-color: var(--action);
     border-block-start-color: var(--team, var(--action));
     background: color-mix(in oklch, var(--team, var(--action)) 18%, var(--surface-2));
+    @supports not (color: color-mix(in oklch, red, blue)) {
+      background: #183d49;
+    }
   }
   .plt-modes {
     display: grid;
@@ -2805,6 +2936,9 @@
         color: var(--text);
         font-weight: 700;
       }
+      @supports not (color: color-mix(in oklch, red, blue)) {
+        background: #183d49;
+      }
     }
   }
   .plt-skater-btn {
@@ -2829,6 +2963,9 @@
       background: color-mix(in oklch, var(--ok) 22%, var(--surface-2));
       color: var(--text);
       border-color: var(--ok);
+      @supports not (color: color-mix(in oklch, red, blue)) {
+        background: #183e50;
+      }
     }
   }
 
@@ -2945,6 +3082,12 @@
 
       &.own {
         border-color: color-mix(in oklch, var(--pill-team, var(--accent)) 65%, var(--line));
+        @supports not (color: color-mix(in oklch, red, blue)) {
+          border-color: #1c8db6;
+        }
+      }
+      @supports not (color: color-mix(in oklch, red, blue)) {
+        background: #192029;
       }
     }
     .coach-team-name {
@@ -3016,6 +3159,9 @@
         color: var(--ok-ink);
         border-color: var(--ok);
       }
+      @supports not (color: color-mix(in oklch, red, blue)) {
+        background: #193c48;
+      }
     }
 
     /* Next Jam inline roster highlights */
@@ -3036,16 +3182,25 @@
         border-color: var(--action);
         outline-color: var(--action);
         background: color-mix(in oklch, var(--action) 18%, var(--surface-2));
+        @supports not (color: color-mix(in oklch, red, blue)) {
+          background: #183d49;
+        }
       }
       &[data-pos='pivot'][aria-checked='true'] {
         border-color: var(--accent-bright);
         outline-color: var(--accent-bright);
         background: color-mix(in oklch, var(--accent) 20%, var(--surface-2));
+        @supports not (color: color-mix(in oklch, red, blue)) {
+          background: #22394e;
+        }
       }
       &[data-pos='blocker'][aria-checked='true'] {
         border-color: var(--ok);
         outline-color: var(--ok);
         background: color-mix(in oklch, var(--ok) 20%, var(--surface-2));
+        @supports not (color: color-mix(in oklch, red, blue)) {
+          background: #193a4c;
+        }
       }
     }
     .coach-plan-warnings {
@@ -3059,6 +3214,9 @@
       border: 1px solid var(--warn);
       font-size: 0.88rem;
       font-weight: 600;
+      @supports not (color: color-mix(in oklch, red, blue)) {
+        background: #193844;
+      }
     }
 
     /* Roster Tracker responsive table */
@@ -3117,10 +3275,16 @@
       &:hover td,
       &:hover th {
         background: color-mix(in oklch, var(--accent) 8%, var(--surface));
+        @supports not (color: color-mix(in oklch, red, blue)) {
+          background: #111c28;
+        }
       }
       &[data-in-box='true']:not([data-plan-pos]) td,
       &[data-in-box='true']:not([data-plan-pos]) th {
         background: color-mix(in oklch, var(--warn) 14%, var(--surface));
+        @supports not (color: color-mix(in oklch, red, blue)) {
+          background: #102834;
+        }
       }
       &[data-in-box='true']:not([data-plan-pos]) th {
         box-shadow: inset 5px 0 0 var(--warn);
@@ -3128,6 +3292,9 @@
       &[data-plan-pos='jammer'] td,
       &[data-plan-pos='jammer'] th {
         background: color-mix(in oklch, var(--action) 20%, var(--surface));
+        @supports not (color: color-mix(in oklch, red, blue)) {
+          background: #0c3540;
+        }
       }
       &[data-plan-pos='jammer'] th {
         box-shadow: inset 5px 0 0 var(--action);
@@ -3135,6 +3302,9 @@
       &[data-plan-pos='pivot'] td,
       &[data-plan-pos='pivot'] th {
         background: color-mix(in oklch, var(--accent) 20%, var(--surface));
+        @supports not (color: color-mix(in oklch, red, blue)) {
+          background: #182e41;
+        }
       }
       &[data-plan-pos='pivot'] th {
         box-shadow: inset 5px 0 0 var(--accent-bright);
@@ -3142,6 +3312,9 @@
       &[data-plan-pos='blocker'] td,
       &[data-plan-pos='blocker'] th {
         background: color-mix(in oklch, var(--ok) 20%, var(--surface));
+        @supports not (color: color-mix(in oklch, red, blue)) {
+          background: #0f2f3f;
+        }
       }
       &[data-plan-pos='blocker'] th {
         box-shadow: inset 5px 0 0 var(--ok);
@@ -3206,6 +3379,9 @@
       background: color-mix(in oklch, var(--ok) 22%, var(--surface-2));
       border-color: var(--ok);
       color: var(--text);
+      @supports not (color: color-mix(in oklch, red, blue)) {
+        background: #183e50;
+      }
     }
     .coach-pen-cell {
       gap: 0.35rem;
