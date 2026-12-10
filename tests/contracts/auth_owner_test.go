@@ -102,11 +102,7 @@ func assertTransportCookie(t *testing.T, r response, status int, name, path stri
 	if r.status != status {
 		t.Fatalf("want %d, got %d %s", status, r.status, r.raw)
 	}
-	cookies := (&http.Response{Header: r.header}).Cookies()
-	if len(cookies) != 1 {
-		t.Fatalf("want one %s cookie, got %v", name, cookies)
-	}
-	cookie := cookies[0]
+	cookie := responseCookie(t, r, name)
 	if cookie.Name != name || cookie.Path != path || cookie.Secure != secure ||
 		!cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
 		t.Fatalf("want %s cookie with path %s, Secure=%t, HttpOnly and SameSite=Lax, got %s",
@@ -120,6 +116,66 @@ func assertTransportCookie(t *testing.T, r response, status int, name, path stri
 	}
 	if cookie.MaxAge <= 0 || cookie.Value == "" {
 		t.Fatalf("%s cookie must carry a value and a positive lifetime", name)
+	}
+}
+
+func responseCookie(t *testing.T, r response, name string) *http.Cookie {
+	t.Helper()
+	for _, c := range (&http.Response{Header: r.header}).Cookies() {
+		if c.Name == name {
+			return c
+		}
+	}
+	t.Fatalf("response sets no %s cookie: %v", name, r.header.Values("Set-Cookie"))
+	return nil
+}
+
+// Story: every sign-in sets a script-readable signed_in=1 hint cookie with the session cookie's transport attributes and
+// lifetime, and every sign-out (logout, account deletion) clears both, so the homepage can tell signed-in browsers apart
+// without reading the HttpOnly session cookie.
+func TestSignedInHintCookieFollowsSessionCookie(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		secure bool
+	}{
+		{"hosted HTTPS", true},
+		{"explicit local HTTP", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newBackendWith(t, func(_ *service.Config, h *service.HandlerConfig) {
+				h.InsecureCookies = !tc.secure
+			})
+			browser := b.browser(t)
+			username := "hint-" + randomID()
+			credentials := map[string]string{"username": username, "password": ownerPassword}
+
+			assertPaired := func(step string, r response, cleared bool) {
+				t.Helper()
+				if r.status != http.StatusOK {
+					t.Fatalf("%s: %d %s", step, r.status, r.raw)
+				}
+				session := responseCookie(t, r, service.SessionCookie)
+				hint := responseCookie(t, r, service.SignedInCookie)
+				if hint.HttpOnly || hint.Secure != session.Secure || hint.Secure != tc.secure ||
+					hint.Path != session.Path || hint.SameSite != session.SameSite ||
+					hint.MaxAge != session.MaxAge || !hint.Expires.Equal(session.Expires) {
+					t.Fatalf("%s: signed_in must match the session cookie except HttpOnly: hint %s, session %s", step, hint, session)
+				}
+				if cleared {
+					if hint.MaxAge >= 0 || hint.Value != "" {
+						t.Fatalf("%s: signed_in must be cleared, got %s", step, hint)
+					}
+				} else if hint.Value != "1" || hint.MaxAge <= 0 {
+					t.Fatalf("%s: signed_in must be 1 with a positive lifetime, got %s", step, hint)
+				}
+			}
+
+			assertPaired("register", browser.post("/api/auth/register", credentials), false)
+			assertPaired("logout", browser.post("/api/auth/logout", map[string]string{}), true)
+			assertPaired("login", browser.post("/api/auth/login", credentials), false)
+			deleted := browser.do(http.MethodDelete, "/api/auth/me", nil, map[string]string{"confirm_username": username})
+			assertPaired("account deletion", deleted, true)
+		})
 	}
 }
 

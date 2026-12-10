@@ -2,7 +2,9 @@ import { useEffect } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
 import { navigate } from '../main.jsx';
 import { get } from '../state/api.js';
-import { releaseAccountKeybindings, rememberedAccount } from '../state/keybindings.js';
+
+// The server sets the secret-free signed_in cookie alongside the session cookie, so signed-out visitors skip /api/auth/me.
+const hasSignedInHint = () => document.cookie.split(';').some((c) => c.trim() === 'signed_in=1');
 
 function TrackMark() {
   return (
@@ -22,8 +24,7 @@ function TrackMark() {
 }
 
 export function Landing() {
-  // Only browsers that remember a signed-in HNSO wait for /api/auth/me; signed-out visitors render the landing page at once.
-  const checking = useSignal(rememberedAccount());
+  const checking = useSignal(hasSignedInHint());
   useEffect(() => {
     if (!checking.value) return undefined;
     let active = true;
@@ -31,8 +32,7 @@ export function Landing() {
       .then(() => {
         if (active) navigate('/dashboard', { replace: true });
       })
-      .catch((err) => {
-        if (err.status === 401) releaseAccountKeybindings();
+      .catch(() => {
         if (active) checking.value = false;
       });
     return () => {

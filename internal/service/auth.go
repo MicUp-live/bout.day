@@ -35,6 +35,7 @@ var (
 const (
 	SessionCookie        = "jamline_session"
 	WebAuthnCookie       = "jamline_webauthn"
+	SignedInCookie       = "signed_in"
 	sessionTTL           = 24 * time.Hour
 	webAuthnChallengeTTL = 5 * time.Minute
 	minPassword          = 12

@@ -86,7 +86,8 @@ func TestAPILambdaServesHTTPAPIEventsThroughTheRuntimeLoop(t *testing.T) {
 	out := runLambda(t, h, httpAPIEvent("POST", "/api/auth/register", `{"email":"`+email+`","password":"`+ownerPassword+`"}`, json1))
 	var res lambdart.HTTPAPIResponse
 	must(t, json.Unmarshal([]byte(strings.TrimPrefix(out["req-a"], "response ")), &res))
-	if res.StatusCode != http.StatusOK || len(res.Cookies) != 1 || !strings.Contains(res.Cookies[0], "HttpOnly") {
+	if res.StatusCode != http.StatusOK || len(res.Cookies) != 2 || !strings.Contains(res.Cookies[0], "HttpOnly") ||
+		!strings.HasPrefix(res.Cookies[1], service.SignedInCookie+"=1;") {
 		t.Fatalf("register over HTTP API: %+v", res)
 	}
 	cookie, _, _ := strings.Cut(res.Cookies[0], ";")

@@ -117,6 +117,10 @@ func (a apiRouter) authed(w http.ResponseWriter, r *http.Request, u User, err er
 		Name: SessionCookie, Value: value, Path: "/", Expires: exp, MaxAge: int(sessionTTL.Seconds()),
 		HttpOnly: true, Secure: !a.cfg.InsecureCookies, SameSite: http.SameSiteLaxMode,
 	})
+	http.SetCookie(w, &http.Cookie{
+		Name: SignedInCookie, Value: "1", Path: "/", Expires: exp, MaxAge: int(sessionTTL.Seconds()),
+		Secure: !a.cfg.InsecureCookies, SameSite: http.SameSiteLaxMode,
+	})
 	writeJSON(w, r, http.StatusOK, u)
 }
 
@@ -181,6 +185,10 @@ func (a apiRouter) clearSessionCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{
 		Name: SessionCookie, Value: "", Path: "/", MaxAge: -1,
 		HttpOnly: true, Secure: !a.cfg.InsecureCookies, SameSite: http.SameSiteLaxMode,
+	})
+	http.SetCookie(w, &http.Cookie{
+		Name: SignedInCookie, Value: "", Path: "/", MaxAge: -1,
+		Secure: !a.cfg.InsecureCookies, SameSite: http.SameSiteLaxMode,
 	})
 }
 
