@@ -20,8 +20,9 @@ addEventListener('popstate', () => {
   location.value = new URL(window.location.href);
 });
 
-export function navigate(to) {
-  history.pushState(null, '', to);
+export function navigate(to, { replace = false } = {}) {
+  if (replace) history.replaceState(null, '', to);
+  else history.pushState(null, '', to);
   location.value = new URL(window.location.href);
   scrollTo(0, 0);
 }

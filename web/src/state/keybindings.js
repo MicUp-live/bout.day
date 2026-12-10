@@ -124,6 +124,8 @@ function readActiveAccount() {
   }
 }
 
+export const rememberedAccount = () => readActiveAccount() !== null;
+
 const accountId = signal(readActiveAccount());
 const cacheKey = (id) => (id ? ACCOUNT_PREFIX + id : VOLUNTEER_KEY);
 const stored = signal(readStored(cacheKey(accountId.value)));

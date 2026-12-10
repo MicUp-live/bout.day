@@ -1,4 +1,8 @@
+import { useEffect } from 'preact/hooks';
+import { useSignal } from '@preact/signals';
 import { navigate } from '../main.jsx';
+import { get } from '../state/api.js';
+import { releaseAccountKeybindings, rememberedAccount } from '../state/keybindings.js';
 
 function TrackMark() {
   return (
@@ -18,11 +22,29 @@ function TrackMark() {
 }
 
 export function Landing() {
+  // Only browsers that remember a signed-in HNSO wait for /api/auth/me; signed-out visitors render the landing page at once.
+  const checking = useSignal(rememberedAccount());
+  useEffect(() => {
+    if (!checking.value) return undefined;
+    let active = true;
+    get('/api/auth/me')
+      .then(() => {
+        if (active) navigate('/dashboard', { replace: true });
+      })
+      .catch((err) => {
+        if (err.status === 401) releaseAccountKeybindings();
+        if (active) checking.value = false;
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const go = (e) => {
     e.preventDefault();
     const code = new FormData(e.currentTarget).get('code').trim().toUpperCase();
     if (code) navigate(`/b/${code}`);
   };
+  if (checking.value) return <main class="page"><p class="muted">Loading…</p></main>;
   return (
     <main class="page landing">
       <header class="hero">
