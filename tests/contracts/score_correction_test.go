@@ -1,7 +1,6 @@
 package contracts
 
 import (
-	"errors"
 	"testing"
 
 	"jamline/internal/engine"
@@ -10,109 +9,81 @@ import (
 func TestOfficialsCorrectThePreviousJamAcrossPeriods(t *testing.T) {
 	rules := engine.StandardFlatTrackRules()
 	rules.PeriodDurationMs = 240_000
-	game := newGame(t, rules)
-	if err := game.StartJam(1_000); err != nil {
-		t.Fatal(err)
-	}
-	first := engine.JamID{Period: 1, Number: 1}
-	recordScoringTrip(t, game, first, engine.Home, 1)
-	if err := game.EndJam(110_000); err != nil {
-		t.Fatal(err)
-	}
-	if err := game.StartJam(140_000); err != nil {
-		t.Fatal(err)
-	}
-	lastOfPeriod := engine.JamID{Period: 1, Number: 2}
-	recordScoringTrip(t, game, lastOfPeriod, engine.Home, 2)
-	if err := game.CorrectTripScore(141_000, first, engine.Home, 2, engine.TripScore{BeforeStarPass: 2}); err != nil {
-		t.Fatalf("the late-game cutoff should not apply in the first period: %v", err)
-	}
-	if err := game.EndJam(245_000); err != nil {
-		t.Fatal(err)
-	}
-	if err := game.StartJam(275_000); err != nil {
-		t.Fatal(err)
-	}
-	firstOfNextPeriod := engine.JamID{Period: 2, Number: 1}
-	recordScoringTrip(t, game, firstOfNextPeriod, engine.Away, 1)
-	clocks := game.State()
-	for range 2 {
-		if err := game.CorrectTripScore(276_000, lastOfPeriod, engine.Home, 2, engine.TripScore{BeforeStarPass: 1}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if score := game.Score(); score != (engine.BoutScore{Home: 3, Away: 1}) {
-		t.Fatalf("the correction should apply once to the previous period, got %+v", score)
-	}
+	bout := newBout(t, rules)
+	bout.StartJam(1_000)
+	first := bout.Jam(1, 1)
+	first.Home().CompletesInitialTripThenScores(1)
+	bout.EndJam(110_000)
+	bout.StartJam(140_000)
+	lastOfPeriod := bout.Jam(1, 2)
+	lastOfPeriod.Home().CompletesInitialTripThenScores(2)
+	// The late-game cutoff does not apply in the first period.
+	first.Home().Trip(2).CorrectedTo(141_000, 2)
+	bout.EndJam(245_000)
+	bout.StartJam(275_000)
+	firstOfNextPeriod := bout.Jam(2, 1)
+	firstOfNextPeriod.Away().CompletesInitialTripThenScores(1)
+	clocks := bout.State()
+	lastOfPeriod.Home().Trip(2).CorrectedTo(276_000, 1)
+	bout.Again("repeating a correction is harmless", func() { lastOfPeriod.Home().Trip(2).CorrectedTo(276_000, 1) })
+	bout.ExpectScore(3, 1, "the correction should apply once to the previous period")
 	for _, want := range []struct {
-		jam    engine.JamID
-		team   engine.TeamSide
+		team   boutTeam
 		points int
 	}{
-		{jam: first, team: engine.Home, points: 2},
-		{jam: lastOfPeriod, team: engine.Home, points: 1},
-		{jam: firstOfNextPeriod, team: engine.Away, points: 1},
+		{team: first.Home(), points: 2},
+		{team: lastOfPeriod.Home(), points: 1},
+		{team: firstOfNextPeriod.Away(), points: 1},
 	} {
-		scorecard, ok := game.TeamJamScore(want.jam, want.team)
-		if !ok || len(scorecard.Trips) != 2 || scorecard.Trips[1] != (engine.TripScore{BeforeStarPass: want.points}) {
-			t.Fatalf("jam %+v should retain its own trip score, got %+v", want.jam, scorecard)
+		card, ok := want.team.LookupScorecard()
+		if !ok || len(card.Trips) != 2 || card.Trips[1] != (engine.TripScore{BeforeStarPass: want.points}) {
+			t.Fatalf("jam %+v should retain its own trip score, got %+v", want.team.jam, card)
 		}
 	}
-	if game.State() != clocks {
+	if bout.State() != clocks {
 		t.Fatal("score corrections should leave the clock state intact")
 	}
-	if err := game.EndJam(300_000); err != nil {
-		t.Fatal(err)
-	}
-	if err := game.CorrectTripScore(300_000, lastOfPeriod, engine.Home, 2, engine.TripScore{BeforeStarPass: 3}); err != nil {
-		t.Fatalf("officials may correct earlier jams at any time, got %v", err)
-	}
-	if score := game.Score(); score != (engine.BoutScore{Home: 5, Away: 1}) {
-		t.Fatalf("unexpected score after late correction, got %+v", score)
-	}
+	bout.EndJam(300_000)
+	// Officials may correct earlier jams at any time.
+	lastOfPeriod.Home().Trip(2).CorrectedTo(300_000, 3)
+	bout.ExpectScore(5, 1, "unexpected score after late correction")
 }
 
 func TestOfficialsCanCorrectEarlierJamScoresAtAnyTimeAndRejectStaleTimestamps(t *testing.T) {
 	rules := engine.StandardFlatTrackRules()
 	rules.Periods = 1
 	rules.PeriodDurationMs = 240_000
-	game := newGame(t, rules)
-	jam := engine.JamID{Period: 1, Number: 1}
-	must(t, game.StartJam(1_000))
-	recordScoringTrip(t, game, jam, engine.Home, 1)
-	must(t, game.EndJam(60_000))
-	must(t, game.StartJam(120_000))
-	current := engine.JamID{Period: 1, Number: 2}
-	recordScoringTrip(t, game, current, engine.Away, 1)
-	if err := game.CorrectTripScore(119_000, jam, engine.Home, 2, engine.TripScore{BeforeStarPass: 4}); !errors.Is(err, engine.ErrStaleTransition) {
-		t.Fatalf("the correction should use current server time, got %v", err)
-	}
-	must(t, game.CorrectTripScore(121_001, jam, engine.Home, 2, engine.TripScore{BeforeStarPass: 3}))
-	must(t, game.EndJam(130_000))
-	must(t, game.StartJam(160_000))
-	must(t, game.CorrectTripScore(160_000, current, engine.Away, 2, engine.TripScore{BeforeStarPass: 3}))
-	if score := game.Score(); score != (engine.BoutScore{Home: 3, Away: 3}) {
-		t.Fatalf("the scoreboard should apply official score corrections freely, got %+v", score)
-	}
+	bout := newBout(t, rules)
+	home := bout.Jam(1, 1).Home()
+	bout.StartJam(1_000)
+	home.CompletesInitialTripThenScores(1)
+	bout.EndJam(60_000)
+	bout.StartJam(120_000)
+	current := bout.Jam(1, 2).Away()
+	current.CompletesInitialTripThenScores(1)
+	bout.Refuses(engine.ErrStaleTransition, "the correction should use current server time", func() { home.Trip(2).CorrectedTo(119_000, 4) })
+	home.Trip(2).CorrectedTo(121_001, 3)
+	bout.EndJam(130_000)
+	bout.StartJam(160_000)
+	current.Trip(2).CorrectedTo(160_000, 3)
+	bout.ExpectScore(3, 3, "the scoreboard should apply official score corrections freely")
 }
 
 func TestScoringEditsAreClosedAfterRegulationAndCorrectTripScoreAdvancesLastCommand(t *testing.T) {
-	game := newGame(t, shortPeriodRules())
-	must(t, game.StartJam(1_000))
-	must(t, game.EndJam(70_000))
-	must(t, game.StartJam(100_000))
-	lastJam := engine.JamID{Period: 2, Number: 1}
-	recordScoringTrip(t, game, lastJam, engine.Home, 2)
-	must(t, game.CorrectTripScore(105_000, lastJam, engine.Home, 2, engine.TripScore{BeforeStarPass: 3}))
+	bout := newBout(t, shortPeriodRules())
+	bout.StartJam(1_000)
+	bout.EndJam(70_000)
+	bout.StartJam(100_000)
+	lastJam := bout.Jam(2, 1).Home()
+	lastJam.CompletesInitialTripThenScores(2)
+	lastJam.Trip(2).CorrectedTo(105_000, 3)
 	// Stale EndJam after CorrectTripScore must fail (ENG-E01).
-	if err := game.EndJam(104_999); !errors.Is(err, engine.ErrStaleTransition) {
-		t.Fatalf("stale EndJam after CorrectTripScore should fail, got %v", err)
-	}
-	must(t, game.EndJam(170_000))
+	bout.Refuses(engine.ErrStaleTransition, "stale EndJam after CorrectTripScore should fail", func() { bout.EndJam(104_999) })
+	bout.EndJam(170_000)
 	// Final-jam score reconciliation stays open after the final whistle until HNSO finalizes the bout.
-	must(t, game.SetTripScore(lastJam, engine.Home, 2, engine.TripScore{BeforeStarPass: 4}))
-	must(t, game.CorrectTripScore(171_000, lastJam, engine.Home, 2, engine.TripScore{BeforeStarPass: 3}))
-	if got := game.Score().Home; got != 3 {
+	lastJam.Trip(2).Scores(4)
+	lastJam.Trip(2).CorrectedTo(171_000, 3)
+	if got := bout.Score().Home; got != 3 {
 		t.Fatalf("final-jam reconciliation in PhaseRegulationEnded should update score, got %d", got)
 	}
 }
