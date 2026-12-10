@@ -259,8 +259,8 @@ export function Profile() {
   };
 
   const logout = async () => {
-    await post('/api/auth/logout');
     releaseAccountKeybindings();
+    await post('/api/auth/logout');
     navigate('/login');
   };
 
