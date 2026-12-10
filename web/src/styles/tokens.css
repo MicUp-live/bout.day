@@ -59,6 +59,7 @@
 
   body {
     margin: 0;
+    min-block-size: 100vh;
     min-block-size: 100dvh;
     background:
       radial-gradient(ellipse 90% 45% at 50% -10%, color-mix(in oklch, var(--accent) 13%, transparent), transparent 70%),
