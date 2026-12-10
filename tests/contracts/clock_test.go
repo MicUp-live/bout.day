@@ -8,14 +8,10 @@ import (
 )
 
 func TestSpectatorJoinsWithOnlyTheCurrentClockAnchor(t *testing.T) {
-	game := newGame(t, engine.StandardFlatTrackRules())
-	if err := game.StartJam(1_000); err != nil {
-		t.Fatal(err)
-	}
-	if err := game.EndJam(45_000); err != nil {
-		t.Fatal(err)
-	}
-	encoded, err := json.Marshal(game.State().LineupClock)
+	bout := newBout(t, engine.StandardFlatTrackRules())
+	bout.StartJam(1_000)
+	bout.EndJam(45_000)
+	encoded, err := json.Marshal(bout.State().LineupClock)
 	if err != nil {
 		t.Fatal(err)
 	}

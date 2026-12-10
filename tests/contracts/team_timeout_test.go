@@ -8,74 +8,74 @@ import (
 )
 
 func TestATeamCallsATimeoutBetweenJams(t *testing.T) {
-	game := newGame(t, engine.StandardFlatTrackRules())
-	must(t, game.StartJam(1_000))
-	refuses(t, game, engine.ErrInvalidTransition, func() error { return game.StartTeamTimeout(5_000, engine.Home) })
-	must(t, game.EndJam(11_000))
-	refuses(t, game, engine.ErrUnknownTeam, func() error { return game.StartTeamTimeout(15_000, engine.TeamSide(9)) })
-	refuses(t, game, engine.ErrStaleTransition, func() error { return game.StartTeamTimeout(10_000, engine.Home) })
-	must(t, game.StartTeamTimeout(20_000, engine.Home))
-	state := game.State()
+	bout := newBout(t, engine.StandardFlatTrackRules())
+	bout.StartJam(1_000)
+	bout.RefusesWithoutTrace(engine.ErrInvalidTransition, "a team timeout waits for the jam to end", func() { bout.StartTeamTimeout(5_000, engine.Home) })
+	bout.EndJam(11_000)
+	bout.RefusesWithoutTrace(engine.ErrUnknownTeam, "only home or away can call a timeout", func() { bout.StartTeamTimeout(15_000, engine.TeamSide(9)) })
+	bout.RefusesWithoutTrace(engine.ErrStaleTransition, "a timeout stamped before the jam end is stale", func() { bout.StartTeamTimeout(10_000, engine.Home) })
+	bout.StartTeamTimeout(20_000, engine.Home)
+	state := bout.State()
 	if state.Phase != engine.PhaseOfficialTimeout || state.TimeoutKind != engine.TimeoutTeam || state.TimeoutTeam != engine.Home ||
 		state.Teams[0].TimeoutsLeft != 2 || state.Teams[1].TimeoutsLeft != 3 || state.PeriodClock.Running || state.LineupClock.Running ||
 		!state.TimeoutClock.Running || !state.TimeoutClock.CountDown || state.TimeoutClock.MaxMs != 60_000 || state.TimeoutClock.ComputeDisplayMs(50_000) != 30_000 {
 		t.Fatalf("unexpected team timeout: %+v", state)
 	}
-	if running := game.State(); running.Phase != engine.PhaseOfficialTimeout || running.TimeoutClock.ComputeDisplayMs(500_000) != 0 {
+	if running := bout.State(); running.Phase != engine.PhaseOfficialTimeout || running.TimeoutClock.ComputeDisplayMs(500_000) != 0 {
 		t.Fatalf("nothing should end the timeout but the officials, got %+v", running)
 	}
-	must(t, game.EndTimeout(100_000))
-	waiting := game.State()
+	bout.EndTimeout(100_000)
+	waiting := bout.State()
 	if waiting.Phase != engine.PhaseAfterTimeout || waiting.TimeoutKind != engine.TimeoutNone || waiting.TimeoutTeam != 0 || waiting.TimeoutClock.Running ||
 		waiting.Teams[0].TimeoutsLeft != 2 {
 		t.Fatalf("ending the timeout should leave the count spent, got %+v", waiting)
 	}
-	must(t, game.StartJam(100_500))
-	if state := game.State(); state.Phase != engine.PhaseJam || state.Jam != 2 || state.JamStartLate || !state.PeriodClock.Running {
+	bout.StartJam(100_500)
+	if state := bout.State(); state.Phase != engine.PhaseJam || state.Jam != 2 || state.JamStartLate || !state.PeriodClock.Running {
 		t.Fatalf("the next jam should start within the post-timeout window, got %+v", state)
 	}
 }
 
 func TestATeamHasThreeTimeoutsForTheWholeGame(t *testing.T) {
-	game := newGame(t, engine.StandardFlatTrackRules())
+	bout := newBout(t, engine.StandardFlatTrackRules())
 	start := int64(1_000)
 	for i := range 3 {
-		must(t, game.StartJam(start))
-		must(t, game.EndJam(start+10_000))
-		must(t, game.StartTeamTimeout(start+15_000, engine.Home))
-		must(t, game.EndTimeout(start+16_000))
-		if left := game.State().Teams[0].TimeoutsLeft; left != 2-i {
+		bout.StartJam(start)
+		bout.EndJam(start + 10_000)
+		bout.StartTeamTimeout(start+15_000, engine.Home)
+		bout.EndTimeout(start + 16_000)
+		if left := bout.State().Teams[0].TimeoutsLeft; left != 2-i {
 			t.Fatalf("timeout %d left %d", i+1, left)
 		}
 		start += 50_000
 	}
-	must(t, game.StartJam(start))
-	must(t, game.EndJam(start+10_000))
+	bout.StartJam(start)
+	bout.EndJam(start + 10_000)
 	// Officials may grant an extra timeout without locking out the SBO; count floors at 0.
-	must(t, game.StartTeamTimeout(start+15_000, engine.Home))
-	must(t, game.EndTimeout(start+16_000))
-	must(t, game.StartTeamTimeout(start+17_000, engine.Away))
-	if state := game.State(); state.Teams[1].TimeoutsLeft != 2 || state.Teams[0].TimeoutsLeft != 0 {
+	bout.StartTeamTimeout(start+15_000, engine.Home)
+	bout.EndTimeout(start + 16_000)
+	bout.StartTeamTimeout(start+17_000, engine.Away)
+	if state := bout.State(); state.Teams[1].TimeoutsLeft != 2 || state.Teams[0].TimeoutsLeft != 0 {
 		t.Fatalf("each team has its own timeouts, got %+v", state.Teams)
 	}
 }
 
 // WFTDA 1.3.1 gives three timeouts for the game. CRG Rule.java defaults Team.TimeoutsPer to game, so its default ruleset does not reset at halftime either; CRG's testTimeoutsResetAtHalf asserts the same two remaining after the second period starts.
 func TestTeamTimeoutsDoNotResetAtHalftime(t *testing.T) {
-	game := newGame(t, shortPeriodRules())
-	must(t, game.StartJam(1_000))
-	must(t, game.EndJam(11_000))
-	must(t, game.StartTeamTimeout(15_000, engine.Home))
-	must(t, game.EndTimeout(20_000))
-	must(t, game.StartJam(41_000))
-	must(t, game.EndJam(90_000))
-	if state := game.State(); state.Phase != engine.PhaseBetweenPeriods {
+	bout := newBout(t, shortPeriodRules())
+	bout.StartJam(1_000)
+	bout.EndJam(11_000)
+	bout.StartTeamTimeout(15_000, engine.Home)
+	bout.EndTimeout(20_000)
+	bout.StartJam(41_000)
+	bout.EndJam(90_000)
+	if state := bout.State(); state.Phase != engine.PhaseBetweenPeriods {
 		t.Fatalf("expected halftime, got %+v", state)
 	}
-	must(t, game.StartJam(130_000))
-	must(t, game.EndJam(140_000))
-	must(t, game.StartTeamTimeout(145_000, engine.Home))
-	if left := game.State().Teams[0].TimeoutsLeft; left != 1 {
+	bout.StartJam(130_000)
+	bout.EndJam(140_000)
+	bout.StartTeamTimeout(145_000, engine.Home)
+	if left := bout.State().Teams[0].TimeoutsLeft; left != 1 {
 		t.Fatalf("the timeouts should carry across halftime, got %d", left)
 	}
 }
@@ -85,12 +85,12 @@ func TestTeamTimeoutsAndReviewsFollowTheRuleset(t *testing.T) {
 	rules.TeamTimeouts = 1
 	rules.OfficialReviewsPerPeriod = 2
 	rules.TeamTimeoutDurationMs = 45_000
-	game := afterOneJam(t, rules)
-	if teams := game.State().Teams; teams[0].TimeoutsLeft != 1 || teams[1].ReviewsLeft != 2 {
+	bout := boutAfterOneJam(t, rules)
+	if teams := bout.State().Teams; teams[0].TimeoutsLeft != 1 || teams[1].ReviewsLeft != 2 {
 		t.Fatalf("unexpected allowances: %+v", teams)
 	}
-	must(t, game.StartTeamTimeout(20_000, engine.Home))
-	if clock := game.State().TimeoutClock; clock.MaxMs != 45_000 {
+	bout.StartTeamTimeout(20_000, engine.Home)
+	if clock := bout.State().TimeoutClock; clock.MaxMs != 45_000 {
 		t.Fatalf("unexpected timeout length: %+v", clock)
 	}
 	for _, mutate := range []func(*engine.Ruleset){
@@ -108,225 +108,225 @@ func TestTeamTimeoutsAndReviewsFollowTheRuleset(t *testing.T) {
 
 // Mirrors CRG TeamImplTests.testTimeoutCountOnUndo and testUnStart's undo of a stop; CRG recounts from its timeout list, JamLine restores the counts from the undo snapshot.
 func TestUndoingATimeoutOrReviewGivesItBack(t *testing.T) {
-	game := afterOneJam(t, engine.StandardFlatTrackRules())
-	lineup := game.State()
-	must(t, game.StartTeamTimeout(20_000, engine.Home))
-	timeout := game.State()
-	must(t, game.EndTimeout(30_000))
-	must(t, game.ClockUndo(31_000))
-	if state := game.State(); state != timeout || state.TimeoutKind != engine.TimeoutTeam || state.Teams[0].TimeoutsLeft != 2 {
+	bout := boutAfterOneJam(t, engine.StandardFlatTrackRules())
+	lineup := bout.State()
+	bout.StartTeamTimeout(20_000, engine.Home)
+	timeout := bout.State()
+	bout.EndTimeout(30_000)
+	bout.ClockUndo(31_000)
+	if state := bout.State(); state != timeout || state.TimeoutKind != engine.TimeoutTeam || state.Teams[0].TimeoutsLeft != 2 {
 		t.Fatalf("undoing the end should restore the running team timeout, got %+v", state)
 	}
-	must(t, game.ClockUndo(32_000))
-	if state := game.State(); state != lineup || state.Teams[0].TimeoutsLeft != 3 {
+	bout.ClockUndo(32_000)
+	if state := bout.State(); state != lineup || state.Teams[0].TimeoutsLeft != 3 {
 		t.Fatalf("undoing the start should give the timeout back, got %+v", state)
 	}
-	must(t, game.StartOfficialReview(33_000, engine.Away))
-	review := game.State()
+	bout.StartOfficialReview(33_000, engine.Away)
+	review := bout.State()
 	if review.Teams[1].ReviewsLeft != 0 || !review.Teams[1].ReviewRetainable {
 		t.Fatalf("unexpected review: %+v", review)
 	}
-	must(t, game.SetOfficialReviewRetained(34_000, engine.Away, true))
-	if got := game.UndoableTransitions()[0]; got != engine.TransitionRetainOfficialReview {
+	bout.SetOfficialReviewRetained(34_000, engine.Away, true)
+	if got := bout.UndoableTransitions()[0]; got != engine.TransitionRetainOfficialReview {
 		t.Fatalf("undo label = %v", got)
 	}
-	must(t, game.ClockUndo(35_000))
-	if state := game.State(); state != review {
+	bout.ClockUndo(35_000)
+	if state := bout.State(); state != review {
 		t.Fatalf("undoing the retain should restore the review in progress, got %+v", state)
 	}
-	must(t, game.ClockUndo(36_000))
-	if state := game.State(); state != lineup || state.Teams[1].ReviewsLeft != 1 || state.Teams[1].ReviewRetainable {
+	bout.ClockUndo(36_000)
+	if state := bout.State(); state != lineup || state.Teams[1].ReviewsLeft != 1 || state.Teams[1].ReviewRetainable {
 		t.Fatalf("undoing the start should give the review back, got %+v", state)
 	}
 }
 
 // Mirrors CRG TeamImplTests.testOfficialReview and testSetRetainedOfficialReview.
 func TestATeamRetainsAnOfficialReview(t *testing.T) {
-	game := afterOneJam(t, engine.StandardFlatTrackRules())
-	must(t, game.StartOfficialReview(20_000, engine.Away))
-	state := game.State()
+	bout := boutAfterOneJam(t, engine.StandardFlatTrackRules())
+	bout.StartOfficialReview(20_000, engine.Away)
+	state := bout.State()
 	if state.TimeoutKind != engine.TimeoutOfficialReview || state.TimeoutTeam != engine.Away || state.Teams[1].ReviewsLeft != 0 ||
 		state.TimeoutClock.CountDown || state.TimeoutClock.MaxMs != 0 || state.TimeoutClock.ComputeDisplayMs(900_000) != 880_000 {
 		t.Fatalf("a review has no fixed length, got %+v", state)
 	}
-	must(t, game.SetOfficialReviewRetained(30_000, engine.Away, true))
-	if teams := game.State().Teams[1]; teams.ReviewsLeft != 1 || !teams.ReviewRetained || teams.ReviewRetainable {
+	bout.SetOfficialReviewRetained(30_000, engine.Away, true)
+	if teams := bout.State().Teams[1]; teams.ReviewsLeft != 1 || !teams.ReviewRetained || teams.ReviewRetainable {
 		t.Fatalf("a retained review should be restored, got %+v", teams)
 	}
-	must(t, game.SetOfficialReviewRetained(31_000, engine.Away, false))
-	if teams := game.State().Teams[1]; teams.ReviewsLeft != 0 || teams.ReviewRetained {
+	bout.SetOfficialReviewRetained(31_000, engine.Away, false)
+	if teams := bout.State().Teams[1]; teams.ReviewsLeft != 0 || teams.ReviewRetained {
 		t.Fatalf("clearing retained flag should restore count, got %+v", teams)
 	}
-	must(t, game.SetOfficialReviewRetained(32_000, engine.Away, true))
-	must(t, game.EndTimeout(40_000))
-	must(t, game.StartOfficialReview(41_000, engine.Away))
-	must(t, game.EndTimeout(45_000))
-	if teams := game.State().Teams[1]; teams.ReviewsLeft != 0 {
+	bout.SetOfficialReviewRetained(32_000, engine.Away, true)
+	bout.EndTimeout(40_000)
+	bout.StartOfficialReview(41_000, engine.Away)
+	bout.EndTimeout(45_000)
+	if teams := bout.State().Teams[1]; teams.ReviewsLeft != 0 {
 		t.Fatalf("the restored review should be spendable, got %+v", teams)
 	}
-	must(t, game.SetOfficialReviewRetained(48_000, engine.Home, false))
+	bout.SetOfficialReviewRetained(48_000, engine.Home, false)
 
-	home := afterOneJam(t, engine.StandardFlatTrackRules())
-	must(t, home.StartOfficialReview(20_000, engine.Home))
-	must(t, home.EndTimeout(30_000))
-	must(t, home.SetOfficialReviewRetained(31_000, engine.Home, true))
+	home := boutAfterOneJam(t, engine.StandardFlatTrackRules())
+	home.StartOfficialReview(20_000, engine.Home)
+	home.EndTimeout(30_000)
+	home.SetOfficialReviewRetained(31_000, engine.Home, true)
 	if teams := home.State().Teams[0]; teams.ReviewsLeft != 1 {
 		t.Fatalf("a review can be retained after it ends, got %+v", teams)
 	}
 }
 
 func TestAReviewUsedAsATimeoutLastsSixtySeconds(t *testing.T) {
-	game := afterOneJam(t, engine.StandardFlatTrackRules())
-	must(t, game.UseOfficialReviewAsTimeout(20_000, engine.Home))
-	state := game.State()
+	bout := boutAfterOneJam(t, engine.StandardFlatTrackRules())
+	bout.UseOfficialReviewAsTimeout(20_000, engine.Home)
+	state := bout.State()
 	if state.TimeoutKind != engine.TimeoutReviewAsTimeout || state.TimeoutTeam != engine.Home || state.Teams[0].ReviewsLeft != 0 ||
 		state.Teams[0].TimeoutsLeft != 3 || state.Teams[0].ReviewRetainable || !state.TimeoutClock.CountDown || state.TimeoutClock.MaxMs != 60_000 ||
 		state.TimeoutClock.ComputeDisplayMs(50_000) != 30_000 {
 		t.Fatalf("unexpected review used as a timeout: %+v", state)
 	}
-	must(t, game.EndTimeout(100_000))
+	bout.EndTimeout(100_000)
 }
 
 func TestReviewsResetForEachPeriodAndNeverCarryForward(t *testing.T) {
-	game := afterOneJam(t, shortPeriodRules())
-	must(t, game.StartOfficialReview(15_000, engine.Home))
-	must(t, game.SetOfficialReviewRetained(16_000, engine.Home, true))
-	must(t, game.EndTimeout(20_000))
-	must(t, game.StartOfficialReview(21_000, engine.Home))
-	must(t, game.EndTimeout(25_000))
-	must(t, game.StartJam(41_000))
-	must(t, game.EndJam(90_000))
-	if teams := game.State().Teams; teams[0].ReviewsLeft != 0 || !teams[0].ReviewRetained || teams[1].ReviewsLeft != 1 {
+	bout := boutAfterOneJam(t, shortPeriodRules())
+	bout.StartOfficialReview(15_000, engine.Home)
+	bout.SetOfficialReviewRetained(16_000, engine.Home, true)
+	bout.EndTimeout(20_000)
+	bout.StartOfficialReview(21_000, engine.Home)
+	bout.EndTimeout(25_000)
+	bout.StartJam(41_000)
+	bout.EndJam(90_000)
+	if teams := bout.State().Teams; teams[0].ReviewsLeft != 0 || !teams[0].ReviewRetained || teams[1].ReviewsLeft != 1 {
 		t.Fatalf("the first period's reviews should stay with it until the next period starts, got %+v", teams)
 	}
-	must(t, game.StartJam(130_000))
-	teams := game.State().Teams
+	bout.StartJam(130_000)
+	teams := bout.State().Teams
 	if teams[0].ReviewsLeft != 1 || teams[0].ReviewRetained || teams[0].ReviewRetainable || teams[1].ReviewsLeft != 1 || teams[1].ReviewRetained {
 		t.Fatalf("each team should begin the second period with one review and no retain, got %+v", teams)
 	}
-	must(t, game.EndJam(140_000))
-	must(t, game.StartOfficialReview(145_000, engine.Home))
-	must(t, game.SetOfficialReviewRetained(146_000, engine.Home, true))
+	bout.EndJam(140_000)
+	bout.StartOfficialReview(145_000, engine.Home)
+	bout.SetOfficialReviewRetained(146_000, engine.Home, true)
 }
 
 func TestATeamCanReviewAfterThePeriodEnds(t *testing.T) {
-	game := newGame(t, shortPeriodRules())
-	must(t, game.StartJam(1_000))
-	must(t, game.EndJam(70_000))
-	must(t, game.StartOfficialReview(100_000, engine.Home))
-	state := game.State()
+	bout := newBout(t, shortPeriodRules())
+	bout.StartJam(1_000)
+	bout.EndJam(70_000)
+	bout.StartOfficialReview(100_000, engine.Home)
+	state := bout.State()
 	if state.Phase != engine.PhaseOfficialTimeout || state.Period != 1 || state.TimeoutKind != engine.TimeoutOfficialReview || !state.Teams[0].ReviewRetainable {
 		t.Fatalf("unexpected review after the period: %+v", state)
 	}
-	must(t, game.SetOfficialReviewRetained(110_000, engine.Home, true))
-	must(t, game.EndTimeout(120_000))
-	closed := game.State()
+	bout.SetOfficialReviewRetained(110_000, engine.Home, true)
+	bout.EndTimeout(120_000)
+	closed := bout.State()
 	if closed.Phase != engine.PhaseBetweenPeriods || closed.Period != 1 || closed.PeriodClock.Running || closed.PeriodClock.BaseMs != 0 || closed.TimeoutKind != engine.TimeoutNone {
 		t.Fatalf("ending the review should return to the closed period, got %+v", closed)
 	}
-	must(t, game.StartJam(150_000))
-	if state := game.State(); state.Period != 2 || state.Jam != 1 || state.Teams[0].ReviewsLeft != 1 || state.Teams[0].ReviewRetained {
+	bout.StartJam(150_000)
+	if state := bout.State(); state.Period != 2 || state.Jam != 1 || state.Teams[0].ReviewsLeft != 1 || state.Teams[0].ReviewRetained {
 		t.Fatalf("the next jam should still open the next period, got %+v", state)
 	}
 
-	last := newGame(t, shortPeriodRules())
-	ended := endRegulation(t, last)
-	must(t, last.StartOfficialReview(ended+10_000, engine.Away))
-	must(t, last.EndTimeout(ended+20_000))
+	last := newBout(t, shortPeriodRules())
+	ended := last.EndRegulation()
+	last.StartOfficialReview(ended+10_000, engine.Away)
+	last.EndTimeout(ended + 20_000)
 	if state := last.State(); state.Phase != engine.PhaseRegulationEnded || state.Period != 2 {
 		t.Fatalf("ending the review should return to the end of regulation, got %+v", state)
 	}
-	must(t, last.StartAdditionalJam(ended+21_000))
+	last.StartAdditionalJam(ended + 21_000)
 }
 
 func TestTeamsCanCallATimeoutAfterAnOfficialTimeoutAtTheEndOfAPeriod(t *testing.T) {
-	newTimeoutGame := func() *engine.Game {
-		game := newGame(t, lastPeriodRules(140_000))
-		must(t, game.StartJam(1_000))
-		must(t, game.EndJam(121_000))
-		must(t, game.StartOfficialTimeout(122_000))
-		must(t, game.EndTimeout(125_000))
-		if state := game.State(); state.Phase != engine.PhaseAfterTimeout {
+	newTimeoutGame := func() *bout {
+		bout := newBout(t, lastPeriodRules(140_000))
+		bout.StartJam(1_000)
+		bout.EndJam(121_000)
+		bout.StartOfficialTimeout(122_000)
+		bout.EndTimeout(125_000)
+		if state := bout.State(); state.Phase != engine.PhaseAfterTimeout {
 			t.Fatalf("expected the post-timeout wait, got %+v", state)
 		}
-		return game
+		return bout
 	}
 
-	startNextJam := func(t *testing.T, game *engine.Game, nowMs, remainingMs int64) {
+	startNextJam := func(t *testing.T, b *bout, nowMs, remainingMs int64) {
 		t.Helper()
-		must(t, game.StartJam(nowMs))
-		if state := game.State(); state.Phase != engine.PhaseJam || state.Jam != 2 || state.JamStartLate || !state.PeriodClock.Running ||
+		b.StartJam(nowMs)
+		if state := b.State(); state.Phase != engine.PhaseJam || state.Jam != 2 || state.JamStartLate || !state.PeriodClock.Running ||
 			state.PeriodClock.StartedAtServerMs != nowMs || state.PeriodClock.ComputeDisplayMs(nowMs) != remainingMs {
 			t.Fatalf("the jam after the team timeout or review should restart the period clock, got %+v", state)
 		}
 	}
 
-	game := newTimeoutGame()
-	must(t, game.StartTeamTimeout(126_000, engine.Home))
-	must(t, game.EndTimeout(190_000))
-	startNextJam(t, game, 191_500, 19_000)
+	teamTimeout := newTimeoutGame()
+	teamTimeout.StartTeamTimeout(126_000, engine.Home)
+	teamTimeout.EndTimeout(190_000)
+	startNextJam(t, teamTimeout, 191_500, 19_000)
 
 	review := newTimeoutGame()
-	must(t, review.StartOfficialReview(126_000, engine.Away))
-	must(t, review.EndTimeout(140_000))
+	review.StartOfficialReview(126_000, engine.Away)
+	review.EndTimeout(140_000)
 	startNextJam(t, review, 151_000, 19_000)
 
 	asTimeout := newTimeoutGame()
-	must(t, asTimeout.UseOfficialReviewAsTimeout(126_000, engine.Home))
-	must(t, asTimeout.EndTimeout(190_000))
+	asTimeout.UseOfficialReviewAsTimeout(126_000, engine.Home)
+	asTimeout.EndTimeout(190_000)
 	startNextJam(t, asTimeout, 191_500, 19_000)
 
 	undone := newTimeoutGame()
-	must(t, undone.StartTeamTimeout(126_000, engine.Home))
-	must(t, undone.ClockUndo(127_000))
-	must(t, undone.EndPeriod(128_000))
+	undone.StartTeamTimeout(126_000, engine.Home)
+	undone.ClockUndo(127_000)
+	undone.EndPeriod(128_000)
 	if state := undone.State(); state.Phase != engine.PhaseRegulationEnded || state.Teams[0].TimeoutsLeft != 3 {
 		t.Fatalf("undoing the team timeout should restore the officials' ability to end the period, got %+v", state)
 	}
 
 	declined := newTimeoutGame()
-	must(t, declined.EndPeriod(126_000))
+	declined.EndPeriod(126_000)
 	if state := declined.State(); state.Phase != engine.PhaseRegulationEnded || state.Teams[0].TimeoutsLeft != 3 {
 		t.Fatalf("declining should end the period untouched, got %+v", state)
 	}
 
-	fromLineup := func(start func(*engine.Game, int64) error) {
+	fromLineup := func(start func(*bout, int64)) {
 		t.Helper()
-		game := newGame(t, lastPeriodRules(140_000))
-		must(t, game.StartJam(1_000))
-		must(t, game.EndJam(121_000))
-		if state := game.State(); state.Phase != engine.PhaseLineup || state.PeriodClock.ComputeDisplayMs(121_000) != 20_000 {
+		bout := newBout(t, lastPeriodRules(140_000))
+		bout.StartJam(1_000)
+		bout.EndJam(121_000)
+		if state := bout.State(); state.Phase != engine.PhaseLineup || state.PeriodClock.ComputeDisplayMs(121_000) != 20_000 {
 			t.Fatalf("expected a short leftover lineup, got %+v", state)
 		}
-		must(t, start(game, 122_000))
-		must(t, game.EndTimeout(130_000))
-		startNextJam(t, game, 151_000, 19_000)
+		start(bout, 122_000)
+		bout.EndTimeout(130_000)
+		startNextJam(t, bout, 151_000, 19_000)
 	}
-	fromLineup(func(game *engine.Game, now int64) error { return game.StartTeamTimeout(now, engine.Home) })
-	fromLineup(func(game *engine.Game, now int64) error { return game.StartOfficialReview(now, engine.Away) })
+	fromLineup(func(b *bout, now int64) { b.StartTeamTimeout(now, engine.Home) })
+	fromLineup(func(b *bout, now int64) { b.StartOfficialReview(now, engine.Away) })
 }
 
 func TestTeamTimeoutsAndReviewsDuringTheOvertimeLineupKeepOvertimeOpen(t *testing.T) {
-	game := newGame(t, shortPeriodRules())
-	ended := endRegulation(t, game)
-	must(t, game.StartOvertime(ended))
-	must(t, game.StartTeamTimeout(ended+10_000, engine.Home))
-	state := game.State()
+	bout := newBout(t, shortPeriodRules())
+	ended := bout.EndRegulation()
+	bout.StartOvertime(ended)
+	bout.StartTeamTimeout(ended+10_000, engine.Home)
+	state := bout.State()
 	if state.Phase != engine.PhaseOfficialTimeout || !state.InOvertime || state.Period != 2 || state.PeriodClock.Running || state.PeriodClock.BaseMs != 0 ||
 		state.LineupClock.Running || state.Teams[0].TimeoutsLeft != 2 {
 		t.Fatalf("unexpected overtime timeout: %+v", state)
 	}
-	must(t, game.EndTimeout(ended+20_000))
-	must(t, game.StartOfficialReview(ended+21_000, engine.Away))
-	must(t, game.SetOfficialReviewRetained(ended+22_000, engine.Away, true))
-	must(t, game.EndTimeout(ended+30_000))
-	waiting := game.State()
+	bout.EndTimeout(ended + 20_000)
+	bout.StartOfficialReview(ended+21_000, engine.Away)
+	bout.SetOfficialReviewRetained(ended+22_000, engine.Away, true)
+	bout.EndTimeout(ended + 30_000)
+	waiting := bout.State()
 	if waiting.Phase != engine.PhaseAfterTimeout || !waiting.InOvertime || waiting.Period != 2 || waiting.PeriodClock.Running || waiting.PeriodClock.BaseMs != 0 ||
 		waiting.Teams[1].ReviewsLeft != 1 {
 		t.Fatalf("the overtime should stay open after the timeouts, got %+v", waiting)
 	}
-	must(t, game.StartJam(ended+60_000))
-	if jam := game.State(); jam.Phase != engine.PhaseJam || !jam.InOvertime || jam.PeriodClock.Running || jam.JamStartLate {
+	bout.StartJam(ended + 60_000)
+	if jam := bout.State(); jam.Phase != engine.PhaseJam || !jam.InOvertime || jam.PeriodClock.Running || jam.JamStartLate {
 		t.Fatalf("the next jam should be overtime, got %+v", jam)
 	}
 }

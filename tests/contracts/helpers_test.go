@@ -1,8 +1,6 @@
 package contracts
 
 import (
-	"errors"
-	"slices"
 	"testing"
 
 	"jamline/internal/engine"
@@ -21,14 +19,6 @@ func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
-	}
-}
-
-func refuses(t *testing.T, game *engine.Game, want error, command func() error) {
-	t.Helper()
-	before, undo := game.State(), game.UndoableTransitions()
-	if err := command(); !errors.Is(err, want) || game.State() != before || !slices.Equal(game.UndoableTransitions(), undo) {
-		t.Fatalf("the command should be refused with %v and no trace, got %v and %+v", want, err, game.State())
 	}
 }
 
@@ -73,11 +63,6 @@ func lastPeriodRules(periodMs int64) engine.Ruleset {
 	rules.Periods = 1
 	rules.PeriodDurationMs = periodMs
 	return rules
-}
-
-func refusesAdditionalJam(t *testing.T, game *engine.Game, nowMs int64) {
-	t.Helper()
-	refuses(t, game, engine.ErrInvalidTransition, func() error { return game.StartAdditionalJam(nowMs) })
 }
 
 func recordScoringTrip(t *testing.T, game *engine.Game, jam engine.JamID, team engine.TeamSide, points int) {

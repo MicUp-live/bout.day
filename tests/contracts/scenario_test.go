@@ -2,6 +2,7 @@ package contracts
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"jamline/internal/engine"
@@ -33,6 +34,12 @@ type boutTrip struct {
 func newBout(t *testing.T, rules engine.Ruleset) *bout {
 	t.Helper()
 	return &bout{t: t, game: newGame(t, rules)}
+}
+
+// boutAfterOneJam returns a bout in the lineup after a ten-second jam that ended at 11s.
+func boutAfterOneJam(t *testing.T, rules engine.Ruleset) *bout {
+	t.Helper()
+	return &bout{t: t, game: afterOneJam(t, rules)}
 }
 
 func (b *bout) Accepts(err error) {
@@ -75,6 +82,22 @@ func (b *bout) Refuses(want error, why string, command func()) {
 	}
 }
 
+func (b *bout) RefusesLeavingState(want error, why string, command func()) {
+	b.t.Helper()
+	before := b.State()
+	if got := b.attempt(command); !errors.Is(got, want) || b.State() != before {
+		b.t.Fatalf("%s: want %v and unchanged state, got %v and %+v", why, want, got, b.State())
+	}
+}
+
+func (b *bout) RefusesWithoutTrace(want error, why string, command func()) {
+	b.t.Helper()
+	before, undo := b.State(), b.UndoableTransitions()
+	if got := b.attempt(command); !errors.Is(got, want) || b.State() != before || !slices.Equal(b.UndoableTransitions(), undo) {
+		b.t.Fatalf("%s: want %v and no trace, got %v and %+v", why, want, got, b.State())
+	}
+}
+
 func (b *bout) StartJam(atMs int64) *bout {
 	b.t.Helper()
 	b.Accepts(b.game.StartJam(atMs))
@@ -85,6 +108,90 @@ func (b *bout) EndJam(atMs int64) *bout {
 	b.t.Helper()
 	b.Accepts(b.game.EndJam(atMs))
 	return b
+}
+
+func (b *bout) ClockUndo(atMs int64) *bout {
+	b.t.Helper()
+	b.Accepts(b.game.ClockUndo(atMs))
+	return b
+}
+
+func (b *bout) StartOfficialTimeout(atMs int64) *bout {
+	b.t.Helper()
+	b.Accepts(b.game.StartOfficialTimeout(atMs))
+	return b
+}
+
+func (b *bout) EndOfficialTimeout(atMs int64) *bout {
+	b.t.Helper()
+	b.Accepts(b.game.EndOfficialTimeout(atMs))
+	return b
+}
+
+func (b *bout) StartTeamTimeout(atMs int64, team engine.TeamSide) *bout {
+	b.t.Helper()
+	b.Accepts(b.game.StartTeamTimeout(atMs, team))
+	return b
+}
+
+func (b *bout) StartOfficialReview(atMs int64, team engine.TeamSide) *bout {
+	b.t.Helper()
+	b.Accepts(b.game.StartOfficialReview(atMs, team))
+	return b
+}
+
+func (b *bout) SetOfficialReviewRetained(atMs int64, team engine.TeamSide, retained bool) *bout {
+	b.t.Helper()
+	b.Accepts(b.game.SetOfficialReviewRetained(atMs, team, retained))
+	return b
+}
+
+func (b *bout) UseOfficialReviewAsTimeout(atMs int64, team engine.TeamSide) *bout {
+	b.t.Helper()
+	b.Accepts(b.game.UseOfficialReviewAsTimeout(atMs, team))
+	return b
+}
+
+func (b *bout) EndTimeout(atMs int64) *bout {
+	b.t.Helper()
+	b.Accepts(b.game.EndTimeout(atMs))
+	return b
+}
+
+func (b *bout) SetPeriodClock(atMs, remainingMs int64) *bout {
+	b.t.Helper()
+	b.Accepts(b.game.SetPeriodClock(atMs, remainingMs))
+	return b
+}
+
+func (b *bout) SetNextJamClock(atMs, remainingMs int64) *bout {
+	b.t.Helper()
+	b.Accepts(b.game.SetNextJamClock(atMs, remainingMs))
+	return b
+}
+
+func (b *bout) EndPeriod(atMs int64) *bout {
+	b.t.Helper()
+	b.Accepts(b.game.EndPeriod(atMs))
+	return b
+}
+
+func (b *bout) StartOvertime(atMs int64) *bout {
+	b.t.Helper()
+	b.Accepts(b.game.StartOvertime(atMs))
+	return b
+}
+
+func (b *bout) StartAdditionalJam(atMs int64) *bout {
+	b.t.Helper()
+	b.Accepts(b.game.StartAdditionalJam(atMs))
+	return b
+}
+
+// EndRegulation plays one jam per period that outlasts the period clock and returns the regulation end time.
+func (b *bout) EndRegulation() int64 {
+	b.t.Helper()
+	return endRegulation(b.t, b.game)
 }
 
 func (b *bout) MarksInjuryContinuation(atMs int64, upcoming bool) *bout {
@@ -116,12 +223,6 @@ func (b *bout) State() engine.GameState {
 func (b *bout) UndoableTransitions() []engine.Transition {
 	b.t.Helper()
 	return b.game.UndoableTransitions()
-}
-
-func (b *bout) UndoesClock(atMs int64) *bout {
-	b.t.Helper()
-	b.Accepts(b.game.ClockUndo(atMs))
-	return b
 }
 
 func (b *bout) ExpectScore(home, away int, why string) {

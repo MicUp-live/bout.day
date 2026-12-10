@@ -138,7 +138,7 @@ func TestUndoingEndJamPreservesScorekeeperFlags(t *testing.T) {
 	if got := bout.UndoableTransitions()[0]; got != engine.TransitionEndJam {
 		t.Fatalf("EndJam should be undoable, got %v", got)
 	}
-	bout.UndoesClock(8_000)
+	bout.ClockUndo(8_000)
 	home, away := jam.Home().Scorecard(), jam.Away().Scorecard()
 	if state := bout.State(); state.Phase != engine.PhaseJam || !home.Injury || !away.Injury || home.Calloff || !home.DisplayLead() {
 		t.Fatalf("clock undo should resume the jam while preserving scorekeeper flags, got %+v home %+v away %+v", state, home, away)
@@ -204,7 +204,7 @@ func TestUndoingEndJamRestartsTheJamWithLead(t *testing.T) {
 	if card := home.Scorecard(); card.Calloff {
 		t.Fatalf("stopping the jam must not auto-record call-off, got %+v", card)
 	}
-	bout.UndoesClock(17_000)
+	bout.ClockUndo(17_000)
 	if state, card := bout.State(), home.Scorecard(); state.Phase != engine.PhaseJam || card.Calloff || !card.DisplayLead() {
 		t.Fatalf("undo should resume the jam with lead and no call-off, got %+v home %+v", state, card)
 	}
