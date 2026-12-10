@@ -248,6 +248,12 @@ type CoachPlan struct {
 	UpdatedAt    time.Time
 }
 
+type UserKeybindings struct {
+	UserID       string
+	BindingsJSON string
+	UpdatedAt    time.Time
+}
+
 type BoutCoHNSO struct {
 	BoutID    string
 	UserID    string
@@ -359,6 +365,9 @@ type Tx interface {
 	HasStatsbookTemplate(ctx context.Context, userID string) (bool, error)
 	StatsbookTemplateKey(ctx context.Context, userID string) (string, error)
 	DeleteStatsbookTemplate(ctx context.Context, userID string) error
+
+	UserKeybindings(ctx context.Context, userID string) (UserKeybindings, error)
+	UpsertUserKeybindings(ctx context.Context, userID, bindingsJSON string) error
 
 	UpsertCoachPlan(ctx context.Context, p CoachPlan) error
 	CoachPlan(ctx context.Context, boutID, side string) (CoachPlan, error)

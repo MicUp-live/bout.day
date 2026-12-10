@@ -733,8 +733,8 @@ func TestOwnerCanDeleteBoutAndPurgeAllBoutData(t *testing.T) {
 }
 
 // Story: an authenticated user exercises right-to-forget via DELETE /api/auth/me with email confirmation; their user row,
-// credentials, passkeys, recovery codes, StatsBook template, teams, skaters, sponsors, owned bouts, co-HNSO links, and
-// backing objects are all erased, the session cookie is cleared, and another user's data is untouched.
+// credentials, passkeys, recovery codes, StatsBook template, keyboard shortcuts, teams, skaters, sponsors, owned bouts,
+// co-HNSO links, and backing objects are all erased, the session cookie is cleared, and another user's data is untouched.
 func TestDeleteAccountErasesProfileAndOwnedData(t *testing.T) {
 	objs := &fakeObjects{}
 	b := newBackendWith(t, func(c *service.Config, h *service.HandlerConfig) {
@@ -758,6 +758,9 @@ func TestDeleteAccountErasesProfileAndOwnedData(t *testing.T) {
 	}
 	if r := alice.post("/api/auth/recovery-codes/regenerate", map[string]any{}); r.status != http.StatusOK {
 		t.Fatalf("generate recovery codes: %d %s", r.status, r.raw)
+	}
+	if r := alice.do(http.MethodPut, "/api/auth/keybindings", nil, map[string]string{"sbo.toggle_jam": "F13"}); r.status != http.StatusOK {
+		t.Fatalf("save keyboard shortcuts: %d %s", r.status, r.raw)
 	}
 	must(t, b.repo.WithTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
 		return tx.InsertPasskey(ctx, store.UserPasskey{
@@ -831,6 +834,7 @@ func assertDeletedUserTablesEmpty(t *testing.T, b *backend, userID, homeTeamID, 
 		{"passkeys", `SELECT COUNT(*) FROM user_passkeys WHERE user_id = $1`, []any{userID}},
 		{"recovery codes", `SELECT COUNT(*) FROM user_recovery_codes WHERE user_id = $1`, []any{userID}},
 		{"statsbook template row", `SELECT COUNT(*) FROM user_statsbook_templates WHERE user_id = $1`, []any{userID}},
+		{"keyboard shortcuts", `SELECT COUNT(*) FROM user_keybindings WHERE user_id = $1`, []any{userID}},
 		{"teams", `SELECT COUNT(*) FROM teams WHERE owner_id = $1`, []any{userID}},
 		{"skaters", `SELECT COUNT(*) FROM skaters WHERE team_id IN ($1, $2)`, []any{homeTeamID, awayTeamID}},
 		{"sponsors", `SELECT COUNT(*) FROM sponsors WHERE owner_id = $1`, []any{userID}},

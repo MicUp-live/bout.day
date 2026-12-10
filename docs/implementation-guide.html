@@ -704,6 +704,12 @@ CREATE TABLE IF NOT EXISTS statsbook_exports (
 CREATE TABLE IF NOT EXISTS user_statsbook_templates (
   user_id      TEXT PRIMARY KEY,
   s3_key       TEXT NOT NULL  -- private templates/{user_id}/statsbook.xlsx
+);
+
+CREATE TABLE IF NOT EXISTS user_keybindings (
+  user_id       TEXT PRIMARY KEY,
+  bindings_json TEXT NOT NULL, -- {"sbo.toggle_jam": "F13", ...}; "" unbinds
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );</pre>
     </div>
   </section>
@@ -835,7 +841,7 @@ type Broadcaster interface {
           <tr>
             <td><code>POST /api/auth/register</code>, <code>/login</code>, <code>PUT /username</code> &amp; <code>DELETE /api/auth/me</code></td>
             <td>Public -&gt; HNSO Cookie</td>
-            <td><strong>We don't want your Personal Information:</strong> username-only HNSO auth (e.g. <code>DerbyName@League</code>; no email collected or sent; legacy email-registered accounts keep their email as their initial username and can rename via <code>PUT /api/auth/username</code>); supports password, passkeys, and one-time recovery codes; sets <code>HttpOnly; Secure; SameSite=Lax</code> cookie; cookie mutations require <code>Origin</code>/<code>Sec-Fetch-Site: same-origin</code> + <code>application/json</code> (<code>GET /me</code>, <code>POST /logout</code>); <code>DELETE /api/auth/me</code> requires <code>confirm_username</code> and erases the user, auth credentials, template, teams/rosters, sponsors, owned bouts, co-HNSO links, and backing S3 objects (right to forget)</td>
+            <td><strong>We don't want your Personal Information:</strong> username-only HNSO auth (e.g. <code>DerbyName@League</code>; no email collected or sent; legacy email-registered accounts keep their email as their initial username and can rename via <code>PUT /api/auth/username</code>); supports password, passkeys, and one-time recovery codes; sets <code>HttpOnly; Secure; SameSite=Lax</code> cookie; cookie mutations require <code>Origin</code>/<code>Sec-Fetch-Site: same-origin</code> + <code>application/json</code> (<code>GET /me</code>, <code>POST /logout</code>); <code>DELETE /api/auth/me</code> requires <code>confirm_username</code> and erases the user, auth credentials, template, keyboard shortcuts, teams/rosters, sponsors, owned bouts, co-HNSO links, and backing S3 objects (right to forget)</td>
           </tr>
           <tr>
             <td><code>POST</code> / <code>PUT</code> / <code>DELETE /api/bouts</code> &amp; <code>POST</code> / <code>PUT</code> / <code>DELETE /api/teams</code></td>
@@ -891,6 +897,11 @@ type Broadcaster interface {
             <td><code>GET</code> / <code>PUT</code> / <code>DELETE /api/auth/statsbook-template</code></td>
             <td>HNSO / Co-HNSO</td>
             <td>Validates blank US Letter/A4 WFTDA workbook (rejects bout data, macros, active content) and stores it privately in S3 at <code>templates/{user_id}/statsbook.xlsx</code>; never served back for download</td>
+          </tr>
+          <tr>
+            <td><code>GET</code> / <code>PUT /api/auth/keybindings</code></td>
+            <td>HNSO / Co-HNSO</td>
+            <td>Returns <code>{ bindings, updated_at }</code> (<code>{}</code> + <code>null</code> before the first save); <code>PUT</code> replaces the map of station action id → <code>Ctrl+Alt+Shift+Meta+</code><code>KeyboardEvent.code</code> combo (<code>""</code> unbinds) and rejects unknown actions, malformed or duplicate combos, and bodies over 4 KiB with <code>400</code>; volunteers keep shortcuts in <code>localStorage</code> with JSON export/import</td>
           </tr>
           <tr>
             <td><code>POST</code> &amp; <code>GET /api/bouts/:id/statsbook</code></td>

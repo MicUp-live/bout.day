@@ -288,3 +288,9 @@ CREATE TABLE IF NOT EXISTS user_recovery_codes (
   created_at TEXT NOT NULL,
   PRIMARY KEY (user_id, code_hash)
 );
+
+CREATE TABLE IF NOT EXISTS user_keybindings (
+  user_id TEXT PRIMARY KEY,
+  bindings_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);

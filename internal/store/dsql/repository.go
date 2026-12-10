@@ -600,6 +600,19 @@ func (t txn) DeleteStatsbookTemplate(ctx context.Context, userID string) error {
 	return t.exec(ctx, `DELETE FROM user_statsbook_templates WHERE user_id = $1`, userID)
 }
 
+func (t txn) UserKeybindings(ctx context.Context, userID string) (store.UserKeybindings, error) {
+	k := store.UserKeybindings{UserID: userID}
+	err := t.tx.QueryRow(ctx, `SELECT bindings_json, updated_at FROM user_keybindings WHERE user_id = $1`, userID).
+		Scan(&k.BindingsJSON, &k.UpdatedAt)
+	return k, notFound(err)
+}
+
+func (t txn) UpsertUserKeybindings(ctx context.Context, userID, bindingsJSON string) error {
+	return t.exec(ctx, `INSERT INTO user_keybindings (user_id, bindings_json, updated_at) VALUES ($1, $2, NOW())
+		ON CONFLICT (user_id) DO UPDATE SET bindings_json = EXCLUDED.bindings_json, updated_at = EXCLUDED.updated_at`,
+		userID, bindingsJSON)
+}
+
 func (t txn) StatsbookExport(ctx context.Context, boutID string) (store.StatsbookExport, error) {
 	var e store.StatsbookExport
 	err := t.tx.QueryRow(ctx, `SELECT bout_id, status, COALESCE(s3_key, ''), updated_at FROM statsbook_exports WHERE bout_id = $1`, boutID).
@@ -692,6 +705,7 @@ func (t txn) DeleteUser(ctx context.Context, userID string) error {
 		`DELETE FROM bout_co_hnsos WHERE user_id = $1`,
 		`UPDATE bout_co_hnsos SET added_by = '' WHERE added_by = $1`,
 		`DELETE FROM user_statsbook_templates WHERE user_id = $1`,
+		`DELETE FROM user_keybindings WHERE user_id = $1`,
 		`DELETE FROM user_passkeys WHERE user_id = $1`,
 		`DELETE FROM webauthn_challenges WHERE user_id = $1`,
 		`DELETE FROM user_recovery_codes WHERE user_id = $1`,

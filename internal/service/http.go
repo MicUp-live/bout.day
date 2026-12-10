@@ -88,6 +88,7 @@ func NewHandler(s *Service, cfg HandlerConfig) http.Handler {
 
 	a.registerAuthRoutes(mux)
 	a.registerStatsbookTemplateRoutes(mux)
+	a.registerKeybindingRoutes(mux)
 	a.registerTeamRoutes(mux)
 	a.registerBoutRoutes(mux)
 	a.registerLiveRoutes(mux)
@@ -760,6 +761,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		status, code = http.StatusBadRequest, "IDEMPOTENCY_KEY_REQUIRED"
 	case errors.Is(err, ErrIdempotencyKeyReused):
 		status, code = http.StatusUnprocessableEntity, "IDEMPOTENCY_KEY_REUSED"
+	case errors.Is(err, ErrInvalidKeybindings):
+		status, code = http.StatusBadRequest, "INVALID_KEYBINDINGS"
 	case errors.Is(err, ErrUnknownCommand), errors.Is(err, ErrInvalidCommand), errors.Is(err, ErrInvalidRoleRequest),
 		errors.Is(err, ErrInvalidInput), errors.Is(err, ErrWeakPassword), errors.Is(err, ErrPasswordMismatch), errors.Is(err, ErrInvalidChallenge):
 		status, code = http.StatusBadRequest, "INVALID_REQUEST"

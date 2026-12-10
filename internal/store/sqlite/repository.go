@@ -79,7 +79,7 @@ func Open(ctx context.Context, path string) (*Repository, error) {
 	return &Repository{db: db}, nil
 }
 
-const currentSchemaVersion = 4
+const currentSchemaVersion = 5
 
 // applySchema tracks schema evolution via PRAGMA user_version while safely upgrading existing unversioned jamline.db files.
 func applySchema(ctx context.Context, db *sql.DB) error {
@@ -667,6 +667,24 @@ func (t txn) DeleteStatsbookTemplate(ctx context.Context, userID string) error {
 	return t.exec(ctx, `DELETE FROM user_statsbook_templates WHERE user_id = ?`, userID)
 }
 
+func (t txn) UserKeybindings(ctx context.Context, userID string) (store.UserKeybindings, error) {
+	k := store.UserKeybindings{UserID: userID}
+	var updatedStr string
+	err := t.tx.QueryRowContext(ctx, `SELECT bindings_json, updated_at FROM user_keybindings WHERE user_id = ?`, userID).
+		Scan(&k.BindingsJSON, &updatedStr)
+	if err != nil {
+		return k, notFound(err)
+	}
+	k.UpdatedAt, err = parseTime(updatedStr)
+	return k, err
+}
+
+func (t txn) UpsertUserKeybindings(ctx context.Context, userID, bindingsJSON string) error {
+	return t.exec(ctx, `INSERT INTO user_keybindings (user_id, bindings_json, updated_at) VALUES (?, ?, ?)
+		ON CONFLICT (user_id) DO UPDATE SET bindings_json = EXCLUDED.bindings_json, updated_at = EXCLUDED.updated_at`,
+		userID, bindingsJSON, nowStr())
+}
+
 func (t txn) StatsbookExport(ctx context.Context, boutID string) (store.StatsbookExport, error) {
 	var e store.StatsbookExport
 	var updatedStr string
@@ -775,6 +793,7 @@ func (t txn) DeleteUser(ctx context.Context, userID string) error {
 		`DELETE FROM bout_co_hnsos WHERE user_id = ?`,
 		`UPDATE bout_co_hnsos SET added_by = '' WHERE added_by = ?`,
 		`DELETE FROM user_statsbook_templates WHERE user_id = ?`,
+		`DELETE FROM user_keybindings WHERE user_id = ?`,
 		`DELETE FROM user_passkeys WHERE user_id = ?`,
 		`DELETE FROM webauthn_challenges WHERE user_id = ?`,
 		`DELETE FROM user_recovery_codes WHERE user_id = ?`,
