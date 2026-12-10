@@ -2,6 +2,7 @@ import { useRef } from 'preact/hooks';
 import { useSignal, useSignalEffect } from '@preact/signals';
 import { get, post, api } from '../state/api.js';
 import { navigate } from '../main.jsx';
+import { releaseAccountKeybindings, syncAccountKeybindings } from '../state/keybindings.js';
 
 const tiers = ['presenting', 'intermission', 'banner', 'ticker'];
 
@@ -62,10 +63,14 @@ export function Dashboard() {
     get('/api/auth/me')
       .then((u) => {
         me.value = u;
+        void syncAccountKeybindings();
         return Promise.all([reloadTeams(), reloadBouts(), reloadSponsors()]);
       })
       .catch((err) => {
-        if (err.status === 401) navigate('/login');
+        if (err.status === 401) {
+          releaseAccountKeybindings();
+          navigate('/login');
+        }
         else error.value = err.message;
       });
   });
@@ -256,6 +261,7 @@ export function Dashboard() {
 
   const logout = async () => {
     await post('/api/auth/logout');
+    releaseAccountKeybindings();
     navigate('/login');
   };
 

@@ -9,7 +9,7 @@ import { QrCode } from '../components/QrCode.jsx';
 import { copyReversed } from '../state/compat.js';
 import { bindDialogLightDismiss } from '../components/dialogLightDismiss.js';
 import { ShortcutsButton } from '../components/KeybindingsDialog.jsx';
-import { syncAccountKeybindings } from '../state/keybindings.js';
+import { releaseAccountKeybindings, syncAccountKeybindings } from '../state/keybindings.js';
 
 function PenaltyAudit({ ctx, onBack }) {
   const filter = useSignal('all');
@@ -1032,8 +1032,10 @@ export function HnsoConsole({ code, search = '' }) {
       void syncAccountKeybindings();
     })().catch((err) => {
       if (cancelled) return;
-      if (err.status === 401) navigate('/login');
-      else error.value = `${err.code ?? 'ERROR'}: ${err.message}`;
+      if (err.status === 401) {
+        releaseAccountKeybindings();
+        navigate('/login');
+      } else error.value = `${err.code ?? 'ERROR'}: ${err.message}`;
     });
     return () => {
       cancelled = true;

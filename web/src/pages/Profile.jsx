@@ -4,7 +4,7 @@ import { api, get, post, put } from '../state/api.js';
 import { navigate } from '../main.jsx';
 import { StatsbookTemplateSettings } from '../components/StatsbookTemplateSettings.jsx';
 import { ShortcutsButton } from '../components/KeybindingsDialog.jsx';
-import { syncAccountKeybindings } from '../state/keybindings.js';
+import { releaseAccountKeybindings, syncAccountKeybindings } from '../state/keybindings.js';
 import { attachFormValidationAria, syncFieldAria } from '../state/formAria.js';
 import {
   aaguidProviderName,
@@ -98,8 +98,10 @@ export function Profile() {
       })
       .catch((err) => {
         if (!active) return;
-        if (err.status === 401) navigate('/login');
-        else error.value = err.message;
+        if (err.status === 401) {
+          releaseAccountKeybindings();
+          navigate('/login');
+        } else error.value = err.message;
       });
     return () => {
       active = false;
@@ -246,6 +248,7 @@ export function Profile() {
         if (k?.startsWith('jamline.')) localStorage.removeItem(k);
       }
       deleteAccountDialog.current?.close();
+      releaseAccountKeybindings();
       navigate('/login');
     } catch (err) {
       error.value = err.message || 'Could not delete account.';
@@ -257,6 +260,7 @@ export function Profile() {
 
   const logout = async () => {
     await post('/api/auth/logout');
+    releaseAccountKeybindings();
     navigate('/login');
   };
 

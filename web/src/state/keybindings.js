@@ -92,9 +92,13 @@ export function validateBindings(map) {
   return '';
 }
 
-function readLocal() {
+const VOLUNTEER_KEY = STORAGE_KEY;
+const ACCOUNT_PREFIX = `${STORAGE_KEY}.account.`;
+const ACTIVE_ACCOUNT_KEY = `${STORAGE_KEY}.active-account`;
+
+function readStored(key) {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
+    const saved = JSON.parse(localStorage.getItem(key) ?? 'null');
     if (saved && !validateBindings(saved.bindings)) return { bindings: saved.bindings, unsynced: saved.unsynced === true };
   } catch {
     // A corrupt cache falls back to defaults rather than blocking the station.
@@ -102,7 +106,38 @@ function readLocal() {
   return { bindings: {}, unsynced: false };
 }
 
-const stored = signal(readLocal());
+function writeStored(key, value) {
+  try {
+    if (value) localStorage.setItem(key, JSON.stringify(value));
+    else localStorage.removeItem(key);
+  } catch {
+    // Private-mode storage quotas only cost persistence across reloads.
+  }
+}
+
+// null means this browser is on the volunteer set; otherwise it is the opaque u_<hex> id of the signed-in HNSO.
+function readActiveAccount() {
+  try {
+    return localStorage.getItem(ACTIVE_ACCOUNT_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+const accountId = signal(readActiveAccount());
+const cacheKey = (id) => (id ? ACCOUNT_PREFIX + id : VOLUNTEER_KEY);
+const stored = signal(readStored(cacheKey(accountId.value)));
+
+function useAccount(id) {
+  accountId.value = id;
+  stored.value = readStored(cacheKey(id));
+  try {
+    if (id) localStorage.setItem(ACTIVE_ACCOUNT_KEY, id);
+    else localStorage.removeItem(ACTIVE_ACCOUNT_KEY);
+  } catch {
+    // Ignored like writeStored.
+  }
+}
 
 // Saved maps are partial; actions missing from them use their default unless a saved binding already took that combo.
 export const activeBindings = computed(() => {
@@ -129,42 +164,67 @@ export function ariaShortcuts(...ids) {
   return list.length ? list.join(' ') : undefined;
 }
 
-const linked = signal(false);
-export const keybindingsLinked = computed(() => linked.value);
+export const keybindingsLinked = computed(() => accountId.value !== null);
+
+let pushAbort = null;
 
 function persist(bindings, unsynced) {
   stored.value = { bindings, unsynced };
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ bindings, unsynced }));
-  } catch {
-    // Private-mode storage quotas only cost persistence across reloads.
-  }
+  writeStored(cacheKey(accountId.value), stored.value);
 }
 
 async function pushToAccount() {
+  const id = accountId.value;
   const { bindings, unsynced } = stored.value;
-  if (!linked.value || !unsynced) return;
+  if (!id || !unsynced) return;
+  pushAbort?.abort();
+  const abort = new AbortController();
+  pushAbort = abort;
   try {
-    await put(API_PATH, bindings);
-    if (stored.value.bindings === bindings) persist(bindings, false);
+    await put(API_PATH, bindings, { signal: abort.signal });
+    if (accountId.value === id && stored.value.bindings === bindings) persist(bindings, false);
   } catch (err) {
-    if (err.status === 401) linked.value = false;
+    if (err.status === 401 && accountId.value === id) releaseAccountKeybindings();
   }
 }
 
-// syncAccountKeybindings runs once a signed-in HNSO page loads: unsynced local edits win, otherwise the account copy does.
+// discardAccount drops one account's cache and, if it is the active one, returns this browser to the volunteer set.
+function discardAccount(id) {
+  if (!id) return;
+  pushAbort?.abort();
+  writeStored(ACCOUNT_PREFIX + id, null);
+  if (accountId.value === id) useAccount(null);
+}
+
+// releaseAccountKeybindings runs on sign-out, account deletion, and any 401 the app treats as signed out.
+export function releaseAccountKeybindings() {
+  discardAccount(accountId.value ?? readActiveAccount());
+}
+
+// syncAccountKeybindings runs once a signed-in HNSO page loads. Only this account's own unsynced edits are pushed; a cache
+// left by another account (expired session, closed tab) is deleted, never uploaded.
 export async function syncAccountKeybindings() {
+  let me;
+  try {
+    me = await get('/api/auth/me');
+  } catch (err) {
+    if (err.status === 401) releaseAccountKeybindings();
+    return;
+  }
+  const previous = readActiveAccount();
+  if (previous && previous !== me.user_id) discardAccount(previous);
+  if (accountId.value !== me.user_id) useAccount(me.user_id);
+  if (stored.value.unsynced) {
+    await pushToAccount();
+    return;
+  }
   let remote;
   try {
     remote = await get(API_PATH);
   } catch {
     return;
   }
-  linked.value = true;
-  if (stored.value.unsynced) {
-    await pushToAccount();
-    return;
-  }
+  if (accountId.value !== me.user_id) return;
   const bindings = Object.fromEntries(Object.entries(remote?.bindings ?? {}).filter(([id]) => actionById.has(id)));
   if (!validateBindings(bindings)) persist(bindings, false);
 }
@@ -189,7 +249,15 @@ export function applyMasterControlPreset() {
   return cleared;
 }
 
-if (typeof window !== 'undefined') addEventListener('online', () => void pushToAccount());
+if (typeof window !== 'undefined') {
+  addEventListener('online', () => void pushToAccount());
+  // Another tab signing in or out moves this tab to the same set.
+  addEventListener('storage', (e) => {
+    if (e.key !== null && e.key !== ACTIVE_ACCOUNT_KEY && e.key !== cacheKey(accountId.value)) return;
+    accountId.value = readActiveAccount();
+    stored.value = readStored(cacheKey(accountId.value));
+  });
+}
 
 const mounted = new Set();
 
@@ -219,7 +287,11 @@ export function useKeymap(handlers, { enabled = true } = {}) {
   entry.current.enabled = enabled;
   useEffect(() => {
     const me = entry.current;
-    if (!mounted.size) document.addEventListener('keydown', onKeyDown);
+    if (!mounted.size) {
+      document.addEventListener('keydown', onKeyDown);
+      // Stations are reached without an HNSO page, so confirm here that a remembered account is still signed in.
+      if (accountId.value) void syncAccountKeybindings();
+    }
     mounted.add(me);
     return () => {
       mounted.delete(me);
