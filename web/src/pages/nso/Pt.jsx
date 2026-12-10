@@ -4,6 +4,7 @@ import { useSignal } from '@preact/signals';
 import { pinnedTeam } from './roles.js';
 import { bindDialogLightDismiss } from '../../components/dialogLightDismiss.js';
 import { usePenaltyCountSync } from './usePenaltyCountSync.js';
+import { copyReversed } from '../../state/compat.js';
 
 export const penaltyCodes = [
   ['B', 'Back block'], ['A', 'High block'], ['L', 'Low block'], ['E', 'Leg block'],
@@ -37,8 +38,7 @@ function stepPrompt(step) {
 
 function findRecentMatch(penalties, recent) {
   if (!recent) return null;
-  return (penalties ?? [])
-    .toReversed()
+  return copyReversed(penalties ?? [])
     .find(
       (p) =>
         p.team === recent.team &&

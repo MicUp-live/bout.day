@@ -4,6 +4,7 @@ import { now } from '../../state/clockSync.js';
 import { formatClock } from '../../state/optimisticReducer.js';
 import { bindDialogLightDismiss } from '../../components/dialogLightDismiss.js';
 import { usePenaltyCountSync } from './usePenaltyCountSync.js';
+import { copyReversed } from '../../state/compat.js';
 
 let audio;
 // A short square-wave chirp carries over crowd noise better than a sine; the context is created on the first toggle tap.
@@ -73,7 +74,7 @@ export function Pbt({ ctx }) {
   const canSub = s.phase !== 'jam' && s.phase !== 'scheduled' && s.phase !== 'regulation_ended';
 
   const allPenalties = nso.penalties ?? [];
-  const recentPenalties = allPenalties.toReversed().slice(0, 12);
+  const recentPenalties = copyReversed(allPenalties).slice(0, 12);
   const jamCodesBySkater = new Map();
   for (const p of allPenalties) {
     if (p.period === s.period && p.jam === s.jam) {

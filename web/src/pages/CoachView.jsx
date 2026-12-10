@@ -6,6 +6,7 @@ import { now, startTicker, syncClock } from '../state/clockSync.js';
 import { formatClock } from '../state/optimisticReducer.js';
 import { ClockText } from '../components/Scoreboard.jsx';
 import { useWakeLock } from '../components/wakeLock.js';
+import { copySorted } from '../state/compat.js';
 import { coachRoles, roleNames } from './nso/roles.js';
 
 const refreshEvents = new Set([
@@ -233,7 +234,7 @@ function collectPlanWarnings(pickedIds, byId, inBoxIds) {
 }
 
 function sortRosterList(rosterMetrics, mode) {
-  return rosterMetrics.toSorted((a, b) => {
+  return copySorted(rosterMetrics, (a, b) => {
     if (mode === 'rest') {
       if (a.ineligible !== b.ineligible) return a.ineligible ? 1 : -1;
       const ra = a.restValue === null ? Number.POSITIVE_INFINITY : a.restValue;

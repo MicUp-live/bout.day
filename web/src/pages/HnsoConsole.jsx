@@ -6,6 +6,7 @@ import { panels, StationFrame, useStation } from './nso/Station.jsx';
 import { penaltyCodes } from './nso/Pt.jsx';
 import { roleNames, stationGroups } from './nso/roles.js';
 import { QrCode } from '../components/QrCode.jsx';
+import { copyReversed } from '../state/compat.js';
 import { bindDialogLightDismiss } from '../components/dialogLightDismiss.js';
 
 function PenaltyAudit({ ctx, onBack }) {
@@ -22,8 +23,7 @@ function PenaltyAudit({ ctx, onBack }) {
 
   const rosterOf = (t) => nso.teams[t]?.roster ?? [];
   const numberOf = (t, id) => rosterOf(t).find((r) => r.id === id)?.number ?? '?';
-  const list = (nso.penalties ?? [])
-    .toReversed()
+  const list = copyReversed(nso.penalties ?? [])
     .filter((p) => filter.value === 'all' || p.team === filter.value);
 
   const openEdit = (pen) => {
