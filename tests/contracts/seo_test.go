@@ -60,7 +60,7 @@ func TestHomepageIsCrawlableWithoutJavaScript(t *testing.T) {
 	}
 	for _, want := range []string{
 		"<title>" + homepageTitle + "</title>",
-		`<meta name="description" content="Free WFTDA roller derby scoreboard and NSO tools`,
+		`<meta name="description" content="Free flat track roller derby scoreboard and NSO tools`,
 		`<link rel="canonical" href="` + siteOrigin + `/" />`,
 		`<meta property="og:title" content="` + homepageTitle + `" />`,
 		`<meta property="og:url" content="` + siteOrigin + `/" />`,
@@ -69,7 +69,7 @@ func TestHomepageIsCrawlableWithoutJavaScript(t *testing.T) {
 		`<meta name="twitter:title" content="` + homepageTitle + `" />`,
 		`<h1><span>bout`,
 		`Free roller derby scoreboard</span></h1>`,
-		`A free WFTDA roller derby scoreboard and NSO tools`,
+		`A free flat track roller derby scoreboard and NSO tools`,
 		`<li><strong>Live scoreboard</strong>`,
 		`<li><strong>NSO crew stations</strong>`,
 	} {

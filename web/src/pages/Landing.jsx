@@ -66,7 +66,7 @@ export function Landing() {
             <span class="hero-kicker">Free roller derby scoreboard</span>
           </h1>
         </div>
-        <p class="hero-sub">A free WFTDA roller derby scoreboard and NSO tools, run by your crew from any browser.</p>
+        <p class="hero-sub">A free flat track roller derby scoreboard and NSO tools, run by your crew from any browser.</p>
       </header>
       <form class="card hero-card" onSubmit={go}>
         <label class="stack">
