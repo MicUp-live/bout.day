@@ -90,6 +90,13 @@ Copy `infra/terraform.tfvars.example` to `infra/terraform.tfvars` (gitignored), 
 mise run infra:deploy
 ```
 
+## Supporting Derby
+
+bout.day is free and open source, has no ads on officiating screens, and its hosting is covered out of pocket. The homepage shows last month's AWS hosting cost, published monthly by `.github/workflows/update-cost.yml` to `cost.json` in the site bucket.
+
+* Support the non-profit derby leagues of the developers who maintain bout.day: [Brookings Area Roller Derby (BARD)](https://www.venmo.com/u/BrookingsAreaRollerDerby), a 501(c)(3), via Venmo Charity or its [Bonfire merch store](https://www.bonfire.com/store/brookings-area-roller-derby-merch/).
+* Help maintain bout.day? Open a PR adding your non-profit league to `web/src/state/maintainerLeagues.js`.
+
 ## Upstream Attribution & License
 
 bout.day's flat-track ruleset behavior and StatsBook export structure owe a huge debt to the volunteers behind [CRG ScoreBoard (`rollerderby/scoreboard`)](https://github.com/rollerderby/scoreboard).
