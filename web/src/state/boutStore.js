@@ -50,21 +50,26 @@ export function ingest(store, delta) {
   if (delta.type) store.lastEvent.value = delta;
 }
 
+async function replayNsoEvents({ boutId, token, store }) {
+  const page = await get(`/api/bouts/${boutId}/events?after_ts=${store.lastEventTs.value}`, { token });
+  for (const ev of page.events ?? []) {
+    if (ev.event_id && !rememberEvent(store.seenEvents, ev.event_id)) continue;
+    if (ev.type) store.lastEvent.value = ev;
+  }
+  ingest(store, { state: page.state, last_event_ts: page.last_event_ts });
+}
+
+async function rereadPublicSnapshot({ code, store }) {
+  const snap = await get(`/api/bouts/${code}/public-snapshot`);
+  store.snapshot.value = snap;
+  ingest(store, { state: snap.state, last_event_ts: snap.last_event_ts });
+  if (snap.status === 'final') store.final.value = true;
+}
+
 async function catchUpBout({ boutId, code, realtime, token, store }) {
   try {
-    if (token) {
-      const page = await get(`/api/bouts/${boutId}/events?after_ts=${store.lastEventTs.value}`, { token });
-      for (const ev of page.events ?? []) {
-        if (ev.event_id && !rememberEvent(store.seenEvents, ev.event_id)) continue;
-        if (ev.type) store.lastEvent.value = ev;
-      }
-      ingest(store, { state: page.state, last_event_ts: page.last_event_ts });
-    } else {
-      const snap = await get(`/api/bouts/${code}/public-snapshot`);
-      store.snapshot.value = snap;
-      ingest(store, { state: snap.state, last_event_ts: snap.last_event_ts });
-      if (snap.status === 'final') store.final.value = true;
-    }
+    if (token) await replayNsoEvents({ boutId, token, store });
+    else await rereadPublicSnapshot({ code, store });
     if (!realtime && store.connection.value === 'offline') {
       store.connection.value = 'polling';
     }
