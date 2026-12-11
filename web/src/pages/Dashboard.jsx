@@ -68,7 +68,9 @@ export function Dashboard() {
       .then((u) => {
         me.value = u;
         void syncAccountKeybindings();
-        return Promise.all([reloadTeams(), reloadBouts(), reloadSponsors(), get('/api/rulesets').then((p) => (presets.value = p))]);
+        return Promise.all([reloadTeams(), reloadBouts(), reloadSponsors(), get('/api/rulesets')]).then(([, , , p]) => {
+          presets.value = p;
+        });
       })
       .catch((err) => {
         if (err.status === 401) {

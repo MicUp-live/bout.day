@@ -5,6 +5,11 @@ import { bindDialogLightDismiss } from '../../components/dialogLightDismiss.js';
 import { useResponsiveTablist } from './useResponsiveTablist.js';
 import { rulesOf } from '../../state/rules.js';
 
+function injuryDescription(teamName, sitOut) {
+  if (sitOut <= 0) return `Records the ${teamName} skater's injury (and stops the jam if currently running).`;
+  return `Marks the ${teamName} skater ineligible for the next ${sitOut} ${sitOut === 1 ? 'jam' : 'jams'} (and stops the jam if currently running).`;
+}
+
 function injuryLabel(rules) {
   return rules.injury_sit_out_jams > 0 ? `Injury (Sit ${rules.injury_sit_out_jams})` : 'Injury';
 }
@@ -293,9 +298,7 @@ export function Plt({ ctx, role }) {
         <form class="stack" onSubmit={recordInjury}>
           <h2>{sitOut > 0 ? `Record Injury (${sitOut}-Jam Sit-Out)` : 'Record Injury'}</h2>
           <p class="muted">
-            {sitOut > 0
-              ? `Marks the ${nso.teams[injuryTeam.value]?.name ?? injuryTeam.value} skater ineligible for the next ${sitOut} ${sitOut === 1 ? 'jam' : 'jams'} (and stops the jam if currently running).`
-              : `Records the ${nso.teams[injuryTeam.value]?.name ?? injuryTeam.value} skater's injury (and stops the jam if currently running).`}
+            {injuryDescription(nso.teams[injuryTeam.value]?.name ?? injuryTeam.value, sitOut)}
           </p>
           <label class="stack">
             <span>Injured skater</span>

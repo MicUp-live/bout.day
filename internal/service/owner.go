@@ -628,23 +628,47 @@ func (s *Service) Bout(ctx context.Context, sess Session, boutID string) (BoutVi
 	return v, err
 }
 
-func (s *Service) UpdateBout(ctx context.Context, sess Session, boutID string, in BoutUpdateInput) (BoutView, error) {
+func updatedBoutSponsors(ctx context.Context, tx store.Tx, sess Session, boutID string, ids *[]string) ([]string, error) {
+	if ids == nil {
+		return tx.BoutSponsorIDs(ctx, boutID)
+	}
+	dedup := slices.Compact(slices.Clone(*ids))
+	for _, id := range dedup {
+		if _, err := tx.Sponsor(ctx, sess.UserID, id); err != nil {
+			return nil, ErrNotFound
+		}
+	}
+	if err := tx.ReplaceBoutSponsors(ctx, boutID, sess.UserID, dedup); err != nil {
+		return nil, err
+	}
+	return dedup, nil
+}
+
+func cleanBoutUpdate(in BoutUpdateInput) (title, venue, body string, err error) {
 	title, ok1 := cleanText(in.Title, 120)
 	venue, ok2 := cleanText(in.Venue, 120)
 	body, ok3 := cleanText(in.SanctioningBody, 64)
 	if !ok1 || !ok2 || !ok3 || (in.EventDate != "" && !eventDate.MatchString(in.EventDate)) {
-		return BoutView{}, ErrInvalidInput
+		return "", "", "", ErrInvalidInput
 	}
 	if in.EventDate != "" {
 		if _, err := time.Parse(time.DateOnly, in.EventDate); err != nil {
-			return BoutView{}, ErrInvalidInput
+			return "", "", "", ErrInvalidInput
 		}
 	}
 	if in.SponsorIDs != nil && len(*in.SponsorIDs) > 50 {
-		return BoutView{}, ErrInvalidInput
+		return "", "", "", ErrInvalidInput
+	}
+	return title, venue, body, nil
+}
+
+func (s *Service) UpdateBout(ctx context.Context, sess Session, boutID string, in BoutUpdateInput) (BoutView, error) {
+	title, venue, body, err := cleanBoutUpdate(in)
+	if err != nil {
+		return BoutView{}, err
 	}
 	var v BoutView
-	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+	err = s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		changesRules := in.RulesetID != nil || len(in.RulesetOverride) > 0
 		b, err := ownedBout(ctx, tx, sess, boutID, changesRules)
 		if err != nil {
@@ -659,23 +683,9 @@ func (s *Service) UpdateBout(ctx context.Context, sess Session, boutID string, i
 			return err
 		}
 		b.Title, b.Venue, b.EventDate, b.SanctioningBody = title, venue, in.EventDate, body
-		var sponsorIDs []string
-		if in.SponsorIDs != nil {
-			dedup := slices.Compact(slices.Clone(*in.SponsorIDs))
-			for _, id := range dedup {
-				if _, err := tx.Sponsor(ctx, sess.UserID, id); err != nil {
-					return ErrNotFound
-				}
-			}
-			if err := tx.ReplaceBoutSponsors(ctx, boutID, sess.UserID, dedup); err != nil {
-				return err
-			}
-			sponsorIDs = dedup
-		} else {
-			sponsorIDs, err = tx.BoutSponsorIDs(ctx, boutID)
-			if err != nil {
-				return err
-			}
+		sponsorIDs, err := updatedBoutSponsors(ctx, tx, sess, boutID, in.SponsorIDs)
+		if err != nil {
+			return err
 		}
 		v = boutView(b)
 		v.Shared = b.OwnerID != sess.UserID
@@ -683,6 +693,21 @@ func (s *Service) UpdateBout(ctx context.Context, sess Session, boutID string, i
 		return nil
 	})
 	return v, err
+}
+
+// readyStatsbookKey is the stored export object to remove with its bout, or "" when none is ready.
+func readyStatsbookKey(ctx context.Context, tx store.Tx, boutID string) (string, error) {
+	exp, err := tx.StatsbookExport(ctx, boutID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if exp.Status == store.ExportReady {
+		return exp.S3Key, nil
+	}
+	return "", nil
 }
 
 func (s *Service) DeleteBout(ctx context.Context, sess Session, boutID string) error {
@@ -696,11 +721,8 @@ func (s *Service) DeleteBout(ctx context.Context, sess Session, boutID string) e
 		if err != nil {
 			return err
 		}
-		if exp, err := tx.StatsbookExport(ctx, boutID); err == nil {
-			if exp.Status == store.ExportReady && exp.S3Key != "" {
-				statsbookKey = exp.S3Key
-			}
-		} else if !errors.Is(err, store.ErrNotFound) {
+		statsbookKey, err = readyStatsbookKey(ctx, tx, boutID)
+		if err != nil {
 			return err
 		}
 		return tx.DeleteBout(ctx, boutID)

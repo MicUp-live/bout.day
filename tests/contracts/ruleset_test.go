@@ -15,16 +15,7 @@ func TestRulesetPresetsAreListedForTheBoutForm(t *testing.T) {
 	b := newBackend(t)
 	var presets []engine.RulesetPreset
 	b.browser(t).into(b.browser(t).get("/api/rulesets"), &presets)
-	byID := map[string]engine.Ruleset{}
-	for _, p := range presets {
-		if p.Name == "" || p.Summary == "" {
-			t.Fatalf("preset %q needs a name and summary: %+v", p.ID, p)
-		}
-		if _, err := engine.NewGame(p.Ruleset); err != nil {
-			t.Fatalf("preset %q is not a valid ruleset: %v", p.ID, err)
-		}
-		byID[p.ID] = p.Ruleset
-	}
+	byID := presetsByID(t, presets)
 	if len(presets) == 0 || presets[0].ID != engine.StandardFlatTrackPresetID || byID["standard-flat-track"] != engine.StandardFlatTrackRules() {
 		t.Fatalf("standard flat track must come first and match the root ruleset, got %+v", presets)
 	}
@@ -40,11 +31,33 @@ func TestRulesetPresetsAreListedForTheBoutForm(t *testing.T) {
 	if s := byID["single-period-30"]; s.Periods != 1 || s.PeriodDurationMs != 30*60_000 || s.TeamTimeouts != 2 || s.OfficialReviewsPerPeriod != 1 {
 		t.Fatalf("single period, got %+v", s)
 	}
-	raw := b.browser(t).get("/api/rulesets").raw
+	assertSnakeCaseRuleset(t, b.browser(t).get("/api/rulesets").raw)
+}
+
+func presetsByID(t *testing.T, presets []engine.RulesetPreset) map[string]engine.Ruleset {
+	t.Helper()
+	byID := map[string]engine.Ruleset{}
+	for _, p := range presets {
+		if p.Name == "" || p.Summary == "" {
+			t.Fatalf("preset %q needs a name and summary: %+v", p.ID, p)
+		}
+		if _, err := engine.NewGame(p.Ruleset); err != nil {
+			t.Fatalf("preset %q is not a valid ruleset: %v", p.ID, err)
+		}
+		byID[p.ID] = p.Ruleset
+	}
+	return byID
+}
+
+func assertSnakeCaseRuleset(t *testing.T, raw []byte) {
+	t.Helper()
 	var wire []map[string]any
-	must(t, json.Unmarshal([]byte(raw), &wire))
-	if r := wire[0]["ruleset"].(map[string]any); r["foul_out_limit"] != float64(7) || r["injury_sit_out_jams"] != float64(3) || r["penalty_standing_cue_ms"] != float64(10_000) {
-		t.Fatalf("rulesets are served with snake_case fields, got %v", r)
+	must(t, json.Unmarshal(raw, &wire))
+	r, _ := wire[0]["ruleset"].(map[string]any)
+	for key, want := range map[string]float64{"foul_out_limit": 7, "injury_sit_out_jams": 3, "penalty_standing_cue_ms": 10_000} {
+		if r[key] != want {
+			t.Fatalf("rulesets are served with snake_case fields, got %v", r)
+		}
 	}
 }
 
