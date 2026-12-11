@@ -7,6 +7,7 @@ Go 1.26 (ARM64 Lambda) | Vite+Preact+Signals | Aurora DSQL (PG16 local) | AppSyn
 - internal/engine: zero external deps. Anchor clocks only; never tick clocks server-side.
 - Engine/rules/StatsBook: reference CRG ScoreBoard (https://github.com/rollerderby/scoreboard) source and tests, porting core cases into tests/contracts/ and noting intentional deltas in tests or why-comments. Confirm suspected CRG bugs in their code before filing upstream issues.
 - cmd/local (offline executable) is optional post-v1. If built, keep it portable across Linux, macOS, and Windows and smoke-test offline startup on each OS before shipping it.
+- Secrets live only in SSM SecureStrings written by `mise run secrets:*` (status, generate, set, rotate). Never put a secret value in OpenTofu resources, Lambda env vars, logs, or argv; never print them.
 - Comments: ONLY non-obvious "why" (concurrency, fencing, browser quirks). Zero "what" comments.
 - Docs/Prompts: terse imperative bullets only. Zero fluff.
 - No governing-body hardcoding; use ruleset config + bouts.sanctioning_body.

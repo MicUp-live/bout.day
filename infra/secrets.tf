@@ -1,21 +1,40 @@
-# Standard SecureString parameters cost $0/mo (vs. $0.40/secret/mo in Secrets Manager).
-# Rotate token_key (>=32 random bytes) out-of-band before deploying; the Lambdas refuse to start on the placeholder.
-resource "aws_ssm_parameter" "token_key" {
-  name        = "/${var.environment}/jamline/token-key"
-  description = "HMAC key for JamLine role tokens and Head NSO session cookies (set out-of-band)"
-  type        = "SecureString"
-  tier        = "Standard"
-  value       = "PLACEHOLDER_ROTATE_VIA_SSM_BEFORE_DEPLOY"
+# SecureString secrets live only in SSM, written out-of-band by `mise run secrets:*`. OpenTofu never holds their
+# values: a value in a resource ends up in state (and every old state version), where a plan role could read it.
+# Lambdas get the parameter names as env vars and read them at cold start. Standard SecureStrings cost $0/mo.
+#
+# `removed` with destroy = false makes OpenTofu forget the two parameters it used to manage without deleting them,
+# so the live values keep working across the apply that drops them from state.
+removed {
+  from = aws_ssm_parameter.token_key
 
   lifecycle {
-    ignore_changes = [value]
+    destroy = false
   }
 }
 
-resource "aws_ssm_parameter" "origin_verify" {
-  name        = "/${var.environment}/jamline/origin-verify"
-  description = "Shared X-Origin-Verify header value enforced between CloudFront and API Gateway"
-  type        = "SecureString"
-  tier        = "Standard"
-  value       = var.origin_verify_secret
+removed {
+  from = aws_ssm_parameter.origin_verify
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+locals {
+  ssm_prefix = "/${var.environment}/jamline"
+
+  # HMAC key for role tokens and Head NSO session cookies. previous_token_key still verifies tokens signed before
+  # the last rotation; it is optional and absent until the first `secrets:rotate token-key`.
+  token_key_param          = "${local.ssm_prefix}/token-key"
+  previous_token_key_param = "${local.ssm_prefix}/previous-token-key"
+  # Shared X-Origin-Verify value: CloudFront sends var.origin_verify_secret and the API Lambda compares it with this
+  # parameter, so the two must always match (see mise-tasks/secrets/set).
+  origin_verify_param = "${local.ssm_prefix}/origin-verify"
+
+  ssm_arn_prefix = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter"
+  token_key_arns = [
+    "${local.ssm_arn_prefix}${local.token_key_param}",
+    "${local.ssm_arn_prefix}${local.previous_token_key_param}",
+  ]
+  origin_verify_arn = "${local.ssm_arn_prefix}${local.origin_verify_param}"
 }
