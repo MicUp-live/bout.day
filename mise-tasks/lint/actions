@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Lint GitHub Actions workflows (actionlint, with shellcheck on run: scripts)"
+set -euo pipefail
+
+exec actionlint "$@"

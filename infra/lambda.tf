@@ -64,11 +64,10 @@ data "aws_iam_policy_document" "api" {
   }
   statement {
     actions = ["ssm:GetParameter"]
-    resources = [
-      aws_ssm_parameter.token_key.arn,
-      aws_ssm_parameter.origin_verify.arn,
+    resources = concat(local.token_key_arns, [
       aws_ssm_parameter.appsync_public_key.arn,
-    ]
+      local.origin_verify_arn,
+    ])
   }
   # Presigned sponsor uploads and StatsBook downloads are signed with this role, so it needs the object rights itself.
   statement {
@@ -100,7 +99,7 @@ data "aws_iam_policy_document" "worker" {
   }
   statement {
     actions   = ["ssm:GetParameter"]
-    resources = [aws_ssm_parameter.token_key.arn]
+    resources = local.token_key_arns
   }
   statement {
     actions   = ["s3:PutObject"]
@@ -119,7 +118,7 @@ data "aws_iam_policy_document" "appsync_auth" {
   }
   statement {
     actions   = ["ssm:GetParameter"]
-    resources = [aws_ssm_parameter.token_key.arn]
+    resources = local.token_key_arns
   }
 }
 
@@ -157,8 +156,9 @@ resource "aws_lambda_function" "api" {
   environment {
     variables = {
       DSQL_ENDPOINT            = local.dsql_endpoint
-      TOKEN_KEY_PARAM          = aws_ssm_parameter.token_key.name
-      ORIGIN_VERIFY_PARAM      = aws_ssm_parameter.origin_verify.name
+      TOKEN_KEY_PARAM          = local.token_key_param
+      PREVIOUS_TOKEN_KEY_PARAM = local.previous_token_key_param
+      ORIGIN_VERIFY_PARAM      = local.origin_verify_param
       APPSYNC_HTTP_DOMAIN      = aws_appsync_api.jamline.dns["HTTP"]
       APPSYNC_REALTIME_DOMAIN  = aws_appsync_api.jamline.dns["REALTIME"]
       APPSYNC_PUBLIC_KEY_PARAM = aws_ssm_parameter.appsync_public_key.name
@@ -167,6 +167,7 @@ resource "aws_lambda_function" "api" {
       STATSBOOK_BUCKET         = aws_s3_bucket.statsbooks.bucket
       STATSBOOK_QUEUE_URL      = aws_sqs_queue.statsbook.url
       DISABLE_REGISTRATION     = tostring(var.disable_registration)
+      LOG_LEVEL                = var.log_level
     }
   }
 
@@ -193,9 +194,11 @@ resource "aws_lambda_function" "worker" {
 
   environment {
     variables = {
-      DSQL_ENDPOINT    = local.dsql_endpoint
-      TOKEN_KEY_PARAM  = aws_ssm_parameter.token_key.name
-      STATSBOOK_BUCKET = aws_s3_bucket.statsbooks.bucket
+      DSQL_ENDPOINT            = local.dsql_endpoint
+      TOKEN_KEY_PARAM          = local.token_key_param
+      PREVIOUS_TOKEN_KEY_PARAM = local.previous_token_key_param
+      STATSBOOK_BUCKET         = aws_s3_bucket.statsbooks.bucket
+      LOG_LEVEL                = var.log_level
     }
   }
 
@@ -222,7 +225,9 @@ resource "aws_lambda_function" "appsync_auth" {
 
   environment {
     variables = {
-      TOKEN_KEY_PARAM = aws_ssm_parameter.token_key.name
+      TOKEN_KEY_PARAM          = local.token_key_param
+      PREVIOUS_TOKEN_KEY_PARAM = local.previous_token_key_param
+      LOG_LEVEL                = var.log_level
     }
   }
 

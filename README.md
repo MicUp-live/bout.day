@@ -91,7 +91,7 @@ mise run docs:publish
 
 ## Deployment
 
-Production deploys run from the **Deploy production** GitHub Actions workflow. To deploy locally, copy `infra/terraform.tfvars.example` to `infra/terraform.tfvars` (gitignored), set `alert_email` and `origin_verify_secret`, verify your AWS credentials, and run:
+Merging a pull request to `main` deploys production through the **Deploy production** workflow: it re-verifies `main`, plans, and stops before applying if the plan would delete or replace stateful resources (`mise run deploy:guard`), then tags the release. To deploy locally, copy `infra/terraform.tfvars.example` to `infra/terraform.tfvars` (gitignored), set `alert_email` and `origin_verify_secret`, verify your AWS credentials, and run:
 
 ```bash
 mise run infra:deploy

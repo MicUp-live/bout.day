@@ -128,26 +128,41 @@ resource "aws_cloudfront_function" "spa_rewrite" {
   runtime = "cloudfront-js-2.0"
   publish = true
   code    = <<-JS
+    function querySuffix(request) {
+      var qs = Object.keys(request.querystring || {}).map(function(k) {
+        var v = request.querystring[k];
+        if (v && v.multiValue && v.multiValue.length > 0) {
+          return v.multiValue.map(function(mv) {
+            return mv.value ? encodeURIComponent(k) + '=' + encodeURIComponent(mv.value) : encodeURIComponent(k);
+          }).join('&');
+        }
+        return v && v.value ? encodeURIComponent(k) + '=' + encodeURIComponent(v.value) : encodeURIComponent(k);
+      }).join('&');
+      return qs ? '?' + qs : '';
+    }
+
     function handler(event) {
       var request = event.request;
       var uri = request.uri;
       var host = request.headers.host && request.headers.host.value;
 
       if (host && host.startsWith('www.')) {
-        var qs = Object.keys(request.querystring || {}).map(function(k) {
-          var v = request.querystring[k];
-          if (v && v.multiValue && v.multiValue.length > 0) {
-            return v.multiValue.map(function(mv) {
-              return mv.value ? encodeURIComponent(k) + '=' + encodeURIComponent(mv.value) : encodeURIComponent(k);
-            }).join('&');
-          }
-          return v && v.value ? encodeURIComponent(k) + '=' + encodeURIComponent(v.value) : encodeURIComponent(k);
-        }).join('&');
         return {
           statusCode: 301,
           statusDescription: 'Moved Permanently',
           headers: {
-            location: { value: 'https://' + host.slice(4) + uri + (qs ? '?' + qs : '') }
+            location: { value: 'https://' + host.slice(4) + uri + querySuffix(request) }
+          }
+        };
+      }
+
+      // One homepage URL for crawlers: /index.html would otherwise be a duplicate of /.
+      if (uri === '/index.html') {
+        return {
+          statusCode: 301,
+          statusDescription: 'Moved Permanently',
+          headers: {
+            location: { value: '/' + querySuffix(request) }
           }
         };
       }
@@ -175,7 +190,7 @@ resource "aws_cloudfront_function" "spa_rewrite" {
       }
 
       // Only the homepage is indexable; every other route gets the shell whose <meta name="robots"> says noindex.
-      request.uri = uri === '/' || uri === '/index.html' ? '/index.html' : '/app.html';
+      request.uri = uri === '/' ? '/index.html' : '/app.html';
       return request;
     }
   JS

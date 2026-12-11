@@ -1,6 +1,12 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+const HELP_BASE_URL = 'https://bout.day/docs/help/';
+
+export function helpPageUrl(slug) {
+  return slug === 'index' ? HELP_BASE_URL : `${HELP_BASE_URL}${slug}.html`;
+}
+
 export function escapeHtml(str) {
   return String(str ?? '')
     .replaceAll('&', '&amp;')
@@ -813,6 +819,7 @@ function renderShell({ activeSlug, title, chapters, roleGuides, content }) {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>${escapeHtml(title)} — bout.day Help</title>
+  <link rel="canonical" href="${helpPageUrl(activeSlug)}" />
   <link rel="stylesheet" href="walkthrough.css" />
 </head>
 <body>
@@ -1064,6 +1071,16 @@ export function writeHelpCenter(outDir, chapters, findings) {
   writeFileSync(
     join(outDir, 'index.html'),
     renderShell({ activeSlug: 'index', title: 'Help Center', chapters, roleGuides: roleNavList, content: hubContent }),
+  );
+  // Published under /docs/help/ separately from the SPA, so robots.txt lists this sitemap beside the homepage one.
+  const pageSlugs = ['index', ...REFERENCE_GUIDES.map((g) => g.slug), ...chapters.map((c) => c.slug), ...roleNavList.map((r) => r.slug)];
+  writeFileSync(
+    join(outDir, 'sitemap.xml'),
+    `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${pageSlugs.map((slug) => `  <url>\n    <loc>${escapeHtml(helpPageUrl(slug))}</loc>\n  </url>`).join('\n')}
+</urlset>
+`,
   );
   writeFileSync(
     join(outDir, 'manifest.json'),

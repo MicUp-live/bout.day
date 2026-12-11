@@ -7,6 +7,7 @@ Go 1.26 (ARM64 Lambda) | Vite+Preact+Signals | Aurora DSQL (PG16 local) | AppSyn
 - internal/engine: zero external deps. Anchor clocks only; never tick clocks server-side.
 - Engine/rules/StatsBook: reference CRG ScoreBoard (https://github.com/rollerderby/scoreboard) source and tests, porting core cases into tests/contracts/ and noting intentional deltas in tests or why-comments. Confirm suspected CRG bugs in their code before filing upstream issues.
 - cmd/local (offline executable) is optional post-v1. If built, keep it portable across Linux, macOS, and Windows and smoke-test offline startup on each OS before shipping it.
+- Secrets live only in SSM SecureStrings written by `mise run secrets:*` (status, generate, set, rotate). Never put a secret value in OpenTofu resources, Lambda env vars, logs, or argv; never print them.
 - Comments: ONLY non-obvious "why" (concurrency, fencing, browser quirks). Zero "what" comments.
 - Docs/Prompts: terse imperative bullets only. Zero fluff.
 - No governing-body hardcoding; use ruleset config + bouts.sanctioning_body.
@@ -23,9 +24,9 @@ Go 1.26 (ARM64 Lambda) | Vite+Preact+Signals | Aurora DSQL (PG16 local) | AppSyn
 
 ## Pre-Commit Gate
 - Run `mise install` and `mise exec -- lefthook install` after cloning.
-- Run `mise run check` to invoke the same checks as the Lefthook pre-commit hook.
+- Run `mise run check` (Go lint, shellcheck, actionlint, tests, OpenTofu validate, legacy-scan) to invoke the same checks as the Lefthook pre-commit hook.
 - Run `mise run db:up` first; skip database stories only with `JAMLINE_SKIP_DB_TESTS=1`.
-- Check changed files with SonarQube and resolve actionable quality/security findings before committing.
+- Lefthook also runs `mise run lint:sonar` on staged files: secrets block, quality findings warn. Resolve actionable findings; never `--no-verify`.
 
 ## Commits
 - Review the changes and resolve actionable findings before proposing a commit.

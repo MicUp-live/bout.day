@@ -1,12 +1,16 @@
 name: ci
 
+# Pull-request gate: a green PR means the merge commit should deploy cleanly, because merging to main is what
+# deploys production (deploy.yml). "Plan infrastructure" is the only job with AWS credentials.
 on:
-  push:
-    branches: [main]
   pull_request:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   check:
@@ -34,11 +38,14 @@ jobs:
 
   plan:
     name: Plan infrastructure
-    # Pushes to main only (already-reviewed code). Pull requests never get an
-    # OIDC token: a PR branch can edit this workflow, and the plan role's
-    # ReadOnlyAccess can read Terraform state and SSM SecureString parameters.
-    # The plan role trusts only the refs/heads/main subject to match.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # A PR branch can edit this workflow, so anything the plan role can read is readable by anyone who can push a
+    # branch. AWS_PR_PLAN_ROLE_ARN stays unset until no secret value lives in OpenTofu state and the role trusts only
+    # this repository's pull_request subject with explicit secret, old-state-version, and data-read denies. Forks get
+    # no OIDC token and Dependabot cannot request one, so both skip.
+    if: >-
+      vars.AWS_PR_PLAN_ROLE_ARN != '' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]'
     needs: check
     runs-on: ubuntu-24.04
     permissions:
@@ -52,59 +59,14 @@ jobs:
       - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
       - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
         with:
-          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          role-to-assume: ${{ vars.AWS_PR_PLAN_ROLE_ARN }}
           aws-region: us-east-2
-      - name: Preview production plan (read-only, no lock)
-        run: mise run infra:plan -- -lock=false
-
-  tag:
-    name: Tag release
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: check
-    runs-on: ubuntu-24.04
-    concurrency:
-      group: ci-tag-main
-      cancel-in-progress: false
-    permissions:
-      contents: write
-    outputs:
-      tag: ${{ steps.version.outputs.tag }}
-      created: ${{ steps.version.outputs.created }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
-      - name: Tag version if convco detects a bump
-        id: version
-        run: |
-          set -euo pipefail
-          CURRENT="$(mise exec -- convco version --print-prefix)"
-          NEXT="$(mise exec -- convco version --bump --print-prefix)"
-          echo "convco current=${CURRENT} next=${NEXT}"
-          if [[ "$NEXT" == "$CURRENT" ]]; then
-            echo "No bump-worthy commits since ${CURRENT}; skipping tag."
-            echo "created=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if git rev-parse -q --verify "refs/tags/${NEXT}" >/dev/null; then
-            echo "Tag ${NEXT} already exists; skipping."
-            echo "created=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$NEXT" -m "Release $NEXT"
-          git push origin "refs/tags/${NEXT}"
-          echo "tag=${NEXT}" >> "$GITHUB_OUTPUT"
-          echo "created=true" >> "$GITHUB_OUTPUT"
-
-  release:
-    name: Publish offline binary release
-    if: needs.tag.outputs.created == 'true'
-    needs: tag
-    permissions:
-      contents: write
-    uses: ./.github/workflows/release.yml
-    with:
-      tag: ${{ needs.tag.outputs.tag }}
+      # The plan role cannot write the S3 lock file. Plan files hold full resource attributes, so they never leave
+      # the runner.
+      - name: Plan (read-only, no lock)
+        run: mise run infra:plan -- --no-lock
+      - name: Destructive-change guard
+        run: mise run deploy:guard
+      - name: Remove plan files
+        if: always()
+        run: rm -f infra/tfplan infra/tfplan.json

@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+#MISE description="Scan staged files with the SonarQube CLI: secrets block the commit; quality findings warn (SONAR_BLOCK=1 to block); skips cleanly when offline or unauthenticated"
+set -uo pipefail
+
+# Exit codes (sonar analyze): 0 clean, 51 findings, 1 failed (offline, auth, or
+# no Vortex subscription on the SonarCloud org), 2 invalid flags.
+project="${SONAR_PROJECT:-MicUp-live_jamline}"
+
+if ! command -v sonar >/dev/null 2>&1; then
+  echo "lint:sonar: sonar CLI not installed (run 'mise install'); skipping."
+  exit 0
+fi
+
+mapfile -d '' -t staged < <(git diff --cached --name-only --diff-filter=ACMR -z)
+if [[ ${#staged[@]} -eq 0 ]]; then
+  echo "lint:sonar: no staged files; skipping."
+  exit 0
+fi
+
+# Secrets detection is local (no network or login) and always blocks.
+sonar analyze secrets "${staged[@]}"
+rc=$?
+if [[ ${rc} -ne 0 ]]; then
+  echo "lint:sonar: secrets scan failed (exit ${rc}); commit blocked." >&2
+  exit 1
+fi
+
+out="$(sonar analyze agentic --staged --project "${project}" 2>&1)"
+rc=$?
+case ${rc} in
+  0)
+    echo "${out}"
+    ;;
+  51)
+    echo "${out}"
+    if [[ "${SONAR_BLOCK:-0}" == "1" ]]; then
+      echo "lint:sonar: new Sonar issues on staged files; commit blocked (SONAR_BLOCK=1)." >&2
+      exit 1
+    fi
+    echo "lint:sonar: WARNING new Sonar issues on staged files (warn-only; SONAR_BLOCK=1 to block)."
+    ;;
+  *)
+    echo "lint:sonar: code-quality analysis skipped (exit ${rc}: offline, not logged in, or no Vortex subscription)."
+    echo "${out}" | tail -n 3
+    ;;
+esac
+exit 0

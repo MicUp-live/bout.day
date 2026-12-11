@@ -1,8 +1,19 @@
 #!/usr/bin/env bash
-#MISE description="Build Lambda zips and preview the production OpenTofu plan"
+#MISE description="Build Lambda zips and save the production OpenTofu plan to infra/tfplan and infra/tfplan.json (--no-lock for read-only roles)"
 #MISE depends=["infra:validate", "build:api", "build:appsync-auth", "build:worker"]
 set -euo pipefail
 
+# The read-only plan roles cannot write the S3 lock file, so they pass --no-lock.
+args=()
+for arg in "$@"; do
+  if [[ "$arg" == "--no-lock" ]]; then
+    args+=(-lock=false)
+  else
+    args+=("$arg")
+  fi
+done
+
 cd infra
 tofu init -input=false
-tofu plan -input=false -var-file=prod.tfvars "$@"
+tofu plan -input=false -var-file=prod.tfvars -out=tfplan ${args[@]+"${args[@]}"}
+tofu show -json tfplan > tfplan.json

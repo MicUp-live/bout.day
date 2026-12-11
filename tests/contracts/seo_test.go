@@ -8,8 +8,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -143,14 +146,16 @@ func fetchBody(t *testing.T, srv *httptest.Server, path string) string {
 	return body
 }
 
-// Story: crawlers read robots.txt (allow everything, point at the sitemap) and sitemap.xml (only the homepage), both served
+// Story: crawlers read robots.txt (allow everything, point at the homepage sitemap and the separately published Help
+// Center sitemap) and sitemap.xml (only the homepage), both served
 // as real files rather than the SPA shell.
 func TestRobotsAndSitemapAreServed(t *testing.T) {
 	srv := seoSite(t)
 	res, robots := fetchPage(t, srv, "/robots.txt")
 	if res.StatusCode != http.StatusOK || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/plain") ||
 		!strings.Contains(robots, "User-agent: *") || !strings.Contains(robots, "Allow: /\n") ||
-		!strings.Contains(robots, "Sitemap: "+siteOrigin+"/sitemap.xml") {
+		!strings.Contains(robots, "Sitemap: "+siteOrigin+"/sitemap.xml\n") ||
+		!strings.Contains(robots, "Sitemap: "+siteOrigin+"/docs/help/sitemap.xml\n") {
 		t.Fatalf("robots.txt: %d %q\n%s", res.StatusCode, res.Header.Get("Content-Type"), robots)
 	}
 
@@ -176,7 +181,7 @@ func TestCloudFrontRewriteMatchesLocalShellRouting(t *testing.T) {
 	must(t, err)
 	tf := string(raw)
 	for _, want := range []string{
-		`request.uri = uri === '/' || uri === '/index.html' ? '/index.html' : '/app.html';`,
+		`request.uri = uri === '/' ? '/index.html' : '/app.html';`,
 		"webmanifest|xml)$/i",
 	} {
 		if !strings.Contains(tf, want) {
@@ -217,5 +222,141 @@ func TestShareImageIsServedAsAPNG(t *testing.T) {
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "image/png" || res.Header.Get("X-Robots-Tag") != "" {
 		t.Fatalf("/og.png: %d %q robots %q", res.StatusCode, res.Header.Get("Content-Type"), res.Header.Get("X-Robots-Tag"))
+	}
+}
+
+func requireNode(t *testing.T) string {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH; run through mise (mise run test:contracts)")
+	}
+	return node
+}
+
+// cloudFrontRequest runs the deployed viewer-request function from infra/cloudfront.tf under node for one request.
+func cloudFrontRequest(t *testing.T, node, host, uri string, query map[string]string) map[string]any {
+	t.Helper()
+	raw, err := os.ReadFile("../../infra/cloudfront.tf")
+	must(t, err)
+	m := regexp.MustCompile(`(?s)resource "aws_cloudfront_function" "spa_rewrite".*?code\s*=\s*<<-JS\n(.*?)\n\s*JS\n`).FindSubmatch(raw)
+	if m == nil {
+		t.Fatal("spa_rewrite function code not found in infra/cloudfront.tf")
+	}
+	qs := map[string]map[string]string{}
+	for k, v := range query {
+		qs[k] = map[string]string{"value": v}
+	}
+	event, _ := json.Marshal(map[string]any{"request": map[string]any{
+		"uri": uri, "querystring": qs, "headers": map[string]any{"host": map[string]string{"value": host}},
+	}})
+	script := string(m[1]) + "\nprocess.stdout.write(JSON.stringify(handler(" + string(event) + ")));\n"
+	out, err := exec.Command(node, "-e", script).Output()
+	must(t, err)
+	var res map[string]any
+	must(t, json.Unmarshal(out, &res))
+	return res
+}
+
+func redirectLocation(res map[string]any) string {
+	if res["statusCode"] != float64(http.StatusMovedPermanently) {
+		return ""
+	}
+	loc, _ := res["headers"].(map[string]any)["location"].(map[string]any)["value"].(string)
+	return loc
+}
+
+// Story: crawlers see one URL per page. CloudFront 301s /index.html to / (keeping the query), www to the apex, and
+// /docs/help to /docs/help/, while "/" itself serves the homepage and app routes get the noindex shell.
+func TestCloudFrontCanonicalRedirects(t *testing.T) {
+	node := requireNode(t)
+	for _, tc := range []struct {
+		host, uri string
+		query     map[string]string
+		location  string
+		rewrite   string
+	}{
+		{host: "bout.day", uri: "/index.html", location: "/"},
+		{host: "bout.day", uri: "/index.html", query: map[string]string{"utm_source": "flyer"}, location: "/?utm_source=flyer"},
+		{host: "www.bout.day", uri: "/index.html", location: "https://bout.day/index.html"},
+		{host: "bout.day", uri: "/docs/help", location: "/docs/help/"},
+		{host: "bout.day", uri: "/", rewrite: "/index.html"},
+		{host: "bout.day", uri: "/nso/pt", rewrite: "/app.html"},
+		{host: "bout.day", uri: "/docs/help/", rewrite: "/docs/help/index.html"},
+		{host: "bout.day", uri: "/docs/help/sitemap.xml", rewrite: "/docs/help/sitemap.xml"},
+	} {
+		res := cloudFrontRequest(t, node, tc.host, tc.uri, tc.query)
+		if tc.location != "" {
+			if got := redirectLocation(res); got != tc.location {
+				t.Fatalf("%s%s: want 301 %s, got %v", tc.host, tc.uri, tc.location, res)
+			}
+			continue
+		}
+		if _, isRedirect := res["statusCode"]; isRedirect || res["uri"] != tc.rewrite {
+			t.Fatalf("%s%s: want origin uri %s, got %v", tc.host, tc.uri, tc.rewrite, res)
+		}
+	}
+}
+
+// Story: local and offline servers match production: /index.html redirects to the homepage instead of serving a
+// duplicate copy of it.
+func TestLocalIndexHTMLRedirectsToTheHomepage(t *testing.T) {
+	srv := seoSite(t)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Get(srv.URL + "/index.html")
+	must(t, err)
+	res.Body.Close()
+	loc, err := res.Location()
+	must(t, err)
+	if res.StatusCode != http.StatusMovedPermanently || loc.Path != "/" {
+		t.Fatalf("/index.html: %d %v", res.StatusCode, loc)
+	}
+}
+
+// Story: every generated Help Center page names its own canonical bout.day URL (the hub as /docs/help/), and the Help
+// Center sitemap that robots.txt advertises lists exactly those pages.
+func TestHelpCenterPagesAreCanonicalAndListedInTheirSitemap(t *testing.T) {
+	node := requireNode(t)
+	dir := t.TempDir()
+	lib, err := filepath.Abs("../../scripts/vignettes/lib/help-center.mjs")
+	must(t, err)
+	script := `import { writeHelpCenter } from ` + strconv.Quote("file://"+lib) + `;
+writeHelpCenter(process.argv[1], [{ slug: 'setup', title: 'Setup', shortTitle: 'Setup', steps: [{ title: 'One', roles: ['hnso'], shots: [] }] }], []);`
+	if out, err := exec.Command(node, "--input-type=module", "-e", script, dir).CombinedOutput(); err != nil {
+		t.Fatalf("generate Help Center: %v\n%s", err, out)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "sitemap.xml"))
+	must(t, err)
+	var sm struct {
+		URL []struct {
+			Loc string `xml:"loc"`
+		} `xml:"url"`
+	}
+	must(t, xml.Unmarshal(raw, &sm))
+	var listed []string
+	for _, u := range sm.URL {
+		listed = append(listed, u.Loc)
+	}
+	pages, err := filepath.Glob(filepath.Join(dir, "*.html"))
+	must(t, err)
+	canonicalRe := regexp.MustCompile(`<link rel="canonical" href="([^"]+)" />`)
+	var canonicals []string
+	for _, p := range pages {
+		html, err := os.ReadFile(p)
+		must(t, err)
+		m := canonicalRe.FindAllSubmatch(html, -1)
+		want := siteOrigin + "/docs/help/" + filepath.Base(p)
+		if filepath.Base(p) == "index.html" {
+			want = siteOrigin + "/docs/help/"
+		}
+		if len(m) != 1 || string(m[0][1]) != want {
+			t.Fatalf("%s: want one canonical %s, got %q", filepath.Base(p), want, m)
+		}
+		canonicals = append(canonicals, want)
+	}
+	slices.Sort(listed)
+	slices.Sort(canonicals)
+	if len(pages) < 3 || !slices.Equal(listed, canonicals) {
+		t.Fatalf("sitemap must list exactly the generated pages:\nsitemap %v\npages   %v", listed, canonicals)
 	}
 }

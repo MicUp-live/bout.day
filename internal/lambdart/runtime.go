@@ -13,6 +13,8 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	"jamline/internal/logging"
 )
 
 type Handler func(ctx context.Context, event json.RawMessage) (any, error)
@@ -54,10 +56,11 @@ func Serve(ctx context.Context, base string, client *http.Client, h Handler) err
 		if trace := resp.Header.Get("Lambda-Runtime-Trace-Id"); trace != "" {
 			_ = os.Setenv("_X_AMZN_TRACE_ID", trace)
 		}
-		out, herr := invokeWithDeadline(ctx, h, resp.Header.Get("Lambda-Runtime-Deadline-Ms"), event)
+		invCtx := logging.WithRequestID(ctx, id)
+		out, herr := invokeWithDeadline(invCtx, h, resp.Header.Get("Lambda-Runtime-Deadline-Ms"), event)
 		path, body := base+"/invocation/"+id+"/response", out
 		if herr != nil {
-			slog.Error("invocation failed", "request_id", id, "error", herr)
+			slog.ErrorContext(invCtx, "invocation failed", "error", herr)
 			path = base + "/invocation/" + id + "/error"
 			body, _ = json.Marshal(map[string]string{"errorMessage": herr.Error(), "errorType": "HandlerError"})
 		}

@@ -1,6 +1,9 @@
 lefthook: mise exec -- lefthook
 
 pre-commit:
+  parallel: true
   jobs:
     - name: check
       run: mise run check
+    - name: sonar
+      run: mise run lint:sonar

@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-#MISE description="Build, apply OpenTofu, migrate Aurora DSQL, and publish the SPA"
-#MISE depends=["infra:validate", "build"]
+#MISE description="Build, plan, run the destructive-change guard, apply the saved plan, migrate Aurora DSQL, and publish the SPA"
+#MISE depends=["build:web"]
 set -euo pipefail
 
+mise run infra:plan -- "$@"
+mise run deploy:guard
+
 cd infra
-tofu init -input=false
-tofu apply "$@" -auto-approve
+# A saved plan applies exactly what the guard checked and fails if state changed since the plan.
+tofu apply -input=false tfplan
+rm -f tfplan tfplan.json
 endpoint="$(tofu output -raw dsql_endpoint)"
 bucket="$(tofu output -raw site_bucket)"
 distribution="$(tofu output -raw cloudfront_distribution_id)"
