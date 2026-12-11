@@ -58,7 +58,7 @@ function boutRouteTitle(parts) {
 }
 
 function routeTitle(parts) {
-  if (parts.length === 0) return 'bout.day — Live Roller Derby Scoreboards';
+  if (parts.length === 0) return 'bout.day: free roller derby scoreboard and NSO tools';
   if (STATIC_ROUTE_TITLES[parts[0]]) return STATIC_ROUTE_TITLES[parts[0]];
   if (parts[0] === 'b' && parts[1]) return boutRouteTitle(parts);
   return 'Not Found — bout.day';

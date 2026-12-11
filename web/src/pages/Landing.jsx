@@ -6,6 +6,15 @@ import { get } from '../state/api.js';
 // The server sets the secret-free signed_in cookie alongside the session cookie, so signed-out visitors skip /api/auth/me.
 const hasSignedInHint = () => document.cookie.split(';').some((c) => c.trim() === 'signed_in=1');
 
+const features = [
+  ['Live scoreboard', 'Jam and period clocks, scores, timeouts and penalties on any phone, tablet or laptop, followed with a 6-character bout code.'],
+  ['Venue displays', 'Arena TV, gym projector, LED wall and OBS overlay modes.'],
+  ['NSO crew stations', 'Scoreboard operator, jam timer, scorekeepers, penalty and lineup trackers, and penalty box timer. Volunteers join with a code, no account.'],
+  ['Bench coach view', 'Live penalty box countdowns and a next-jam lineup planner.'],
+  ['Head NSO tools', 'Manage teams, rosters, sponsors and bouts, and share a bout with a co-Head NSO.'],
+  ['Built for bout night', 'Keeps working through brief Wi-Fi drops, and collects no personal information.'],
+];
+
 function TrackMark() {
   return (
     <svg class="brand-mark" viewBox="0 0 512 380" width="56" height="42" aria-hidden="true">
@@ -52,9 +61,12 @@ export function Landing() {
       <header class="hero">
         <div class="brand-lockup">
           <TrackMark />
-          <h1>bout<span style={{ color: '#ff4d4d' }}>.</span>day</h1>
+          <h1>
+            <span>bout<span style={{ color: '#ff4d4d' }}>.</span>day</span>
+            <span class="hero-kicker">Free roller derby scoreboard</span>
+          </h1>
         </div>
-        <p class="hero-sub">Live roller derby scoreboards, run by your NSO crew from any browser.</p>
+        <p class="hero-sub">A free WFTDA roller derby scoreboard and NSO tools, run by your crew from any browser.</p>
       </header>
       <form class="card hero-card" onSubmit={go}>
         <label class="stack">
@@ -72,6 +84,14 @@ export function Landing() {
         </label>
         <button class="primary tap-lg" type="submit">Watch bout</button>
       </form>
+      <section class="landing-features" aria-labelledby="landing-features-title">
+        <h2 id="landing-features-title">Everything for bout night</h2>
+        <ul class="list-reset">
+          {features.map(([name, text]) => (
+            <li key={name}><strong>{name}</strong><span>{text}</span></li>
+          ))}
+        </ul>
+      </section>
       <p class="landing-foot muted">
         Head NSO? <a href="/login">Sign in</a> to set up teams and bouts, or read the <a href="/docs/help/">help &amp; walkthroughs</a>.
       </p>

@@ -1,7 +1,7 @@
 // Offline shell: keeps the SPA and broadcast fonts working through venue Wi-Fi blips.
 // API calls are never cached here; IndexedDB outbox owns NSO taps and public snapshots use CDN caching.
-const CACHE = 'jamline-shell-v2';
-const PRECACHE = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
+const CACHE = 'jamline-shell-v3';
+const PRECACHE = ['/', '/index.html', '/app.html', '/manifest.webmanifest', '/icon.svg'];
 const FONT_ORIGINS = new Set(['https://fonts.googleapis.com', 'https://fonts.gstatic.com']);
 
 self.addEventListener('install', (event) => {
@@ -49,7 +49,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (event.request.mode === 'navigate') {
-    event.respondWith(fetch(event.request).catch(() => caches.match('/index.html')));
+    event.respondWith(fetch(event.request).catch(() => caches.match(url.pathname === '/' ? '/index.html' : '/app.html')));
     return;
   }
   event.respondWith(cacheFirstAsset(event.request, url));

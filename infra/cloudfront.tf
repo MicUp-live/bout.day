@@ -170,11 +170,12 @@ resource "aws_cloudfront_function" "spa_rewrite" {
       if (uri.startsWith('/api/') || uri.startsWith('/sponsors/') || uri.startsWith('/assets/')) {
         return request;
       }
-      if (/\/[^\/]+\.(css|gif|ico|jpg|jpeg|js|json|map|mjs|png|svg|txt|webp|woff|woff2|webmanifest)$/i.test(uri)) {
+      if (/\/[^\/]+\.(css|gif|ico|jpg|jpeg|js|json|map|mjs|png|svg|txt|webp|woff|woff2|webmanifest|xml)$/i.test(uri)) {
         return request;
       }
 
-      request.uri = '/index.html';
+      // Only the homepage is indexable; every other route gets the shell whose <meta name="robots"> says noindex.
+      request.uri = uri === '/' || uri === '/index.html' ? '/index.html' : '/app.html';
       return request;
     }
   JS

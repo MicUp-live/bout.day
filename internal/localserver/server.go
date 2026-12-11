@@ -156,6 +156,17 @@ func resolveWebFS(webDir string, embedded fs.FS) (fs.FS, error) {
 	return nil, nil
 }
 
+// readShell returns the crawlable homepage for "/" and the noindex app shell for every other route, as CloudFront does;
+// bundles built before app.html existed fall back to index.html.
+func readShell(root fs.FS, home bool) ([]byte, error) {
+	if !home {
+		if shell, err := fs.ReadFile(root, "app.html"); err == nil {
+			return shell, nil
+		}
+	}
+	return fs.ReadFile(root, "index.html")
+}
+
 // SPAHandler serves static files and falls back to index.html for extensionless SPA routes, mirroring CloudFront routing.
 func SPAHandler(root fs.FS) http.Handler {
 	if root == nil {
@@ -185,13 +196,16 @@ func SPAHandler(root fs.FS) http.Handler {
 			return
 		}
 		if path.Ext(p) == "" {
-			index, err := fs.ReadFile(root, "index.html")
+			shell, err := readShell(root, p == "/")
 			if err != nil {
 				http.Error(w, "index.html missing from web bundle", http.StatusInternalServerError)
 				return
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write(index)
+			if p != "/" {
+				w.Header().Set("X-Robots-Tag", "noindex")
+			}
+			_, _ = w.Write(shell)
 			return
 		}
 		files.ServeHTTP(w, r)
