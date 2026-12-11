@@ -239,10 +239,17 @@ func TestHeadNSOStatsbookTemplatesArePrivateAndReusable(t *testing.T) {
 		t.Fatalf("finalize without a template: %d, jobs %v", r.status, q.jobs)
 	}
 
-	save := func(account *owner, workbook []byte) response {
-		return account.do(http.MethodPut, path, nil, map[string][]byte{"workbook": workbook})
-	}
-	if r := save(o, ownerBook); r.status != http.StatusOK {
+	assertTemplateSaveRules(t, o, co, path, base, ownerBook, coBook)
+	assertTemplatesSelectIndependentlyOnExport(t, b, o, co, q, objects, path, base)
+}
+
+func saveStatsbookTemplate(account *owner, path string, workbook []byte) response {
+	return account.do(http.MethodPut, path, nil, map[string][]byte{"workbook": workbook})
+}
+
+func assertTemplateSaveRules(t *testing.T, o, co *owner, path, base string, ownerBook, coBook []byte) {
+	t.Helper()
+	if r := saveStatsbookTemplate(o, path, ownerBook); r.status != http.StatusOK {
 		t.Fatalf("save owner template: %d %s", r.status, r.raw)
 	}
 	assertTemplateConfigured(t, o, path, true)
@@ -253,14 +260,17 @@ func TestHeadNSOStatsbookTemplatesArePrivateAndReusable(t *testing.T) {
 	if r := co.do(http.MethodPut, path, map[string]string{"Sec-Fetch-Site": "cross-site"}, map[string][]byte{"workbook": coBook}); r.status != http.StatusForbidden {
 		t.Fatalf("cross-site template upload: %d %s", r.status, r.raw)
 	}
-	if r := save(co, coBook); r.status != http.StatusOK {
+	if r := saveStatsbookTemplate(co, path, coBook); r.status != http.StatusOK {
 		t.Fatalf("save Co-HNSO template: %d %s", r.status, r.raw)
 	}
-	if r := save(co, []byte("previous bout")); r.code() != "INVALID_STATSBOOK_TEMPLATE" {
+	if r := saveStatsbookTemplate(co, path, []byte("previous bout")); r.code() != "INVALID_STATSBOOK_TEMPLATE" {
 		t.Fatalf("invalid replacement: %d %s", r.status, r.raw)
 	}
 	assertTemplateConfigured(t, co, path, true)
+}
 
+func assertTemplatesSelectIndependentlyOnExport(t *testing.T, b *backend, o, co *owner, q *fakeQueue, objects *memObjects, path, base string) {
+	t.Helper()
 	mustPostStatus(t, o, base+"/statsbook", map[string]string{}, http.StatusAccepted)
 	mustPostStatus(t, co, base+"/statsbook", map[string]string{}, http.StatusAccepted)
 	if len(q.jobs) != 2 || q.jobs[0].UserID == q.jobs[1].UserID || q.jobs[0].RequestID == q.jobs[1].RequestID {
