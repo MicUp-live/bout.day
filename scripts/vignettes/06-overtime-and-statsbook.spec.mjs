@@ -52,7 +52,7 @@ test('tied Period 2 overtime tiebreaker, HNSO finalize lock, and StatsBook .xlsx
   };
 
   await runDownPeriod();
-  await expect(fan.getByText(/Intermission/)).toBeVisible();
+  await expect(fan.locator('.phase-line', { hasText: 'Intermission' })).toBeVisible();
 
   // Start Period 2 and run it down still tied 4-4 -> Overtime & Additional Jam unlock
   await expect(async () => {

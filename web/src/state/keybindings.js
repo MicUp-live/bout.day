@@ -35,7 +35,7 @@ export const keyActions = [
   { id: 'sk.home_star_pass', group: SCORE_GROUP, team: 'home', label: 'Home star pass / clear', preset: 'KeyR' },
   { id: 'sk.home_plus_1', group: SCORE_GROUP, team: 'home', label: 'Home trip points +1', preset: 'KeyA' },
   { id: 'sk.home_minus_1', group: SCORE_GROUP, team: 'home', label: 'Home trip points −1', preset: 'KeyS' },
-  { id: 'sk.home_trip_4', group: SCORE_GROUP, team: 'home', label: 'Home trip = 4 points', preset: 'KeyD' },
+  { id: 'sk.home_trip_4', group: SCORE_GROUP, team: 'home', label: 'Home trip = max points', preset: 'KeyD' },
   { id: 'sk.home_next_trip', group: SCORE_GROUP, team: 'home', label: 'Home next trip', preset: 'KeyF' },
   { id: 'sk.away_lead', group: SCORE_GROUP, team: 'away', label: 'Away lead', preset: 'KeyU' },
   { id: 'sk.away_lost', group: SCORE_GROUP, team: 'away', label: 'Away lost', preset: 'KeyI' },
@@ -43,7 +43,7 @@ export const keyActions = [
   { id: 'sk.away_star_pass', group: SCORE_GROUP, team: 'away', label: 'Away star pass / clear', preset: 'KeyP' },
   { id: 'sk.away_plus_1', group: SCORE_GROUP, team: 'away', label: 'Away trip points +1', preset: 'KeyJ' },
   { id: 'sk.away_minus_1', group: SCORE_GROUP, team: 'away', label: 'Away trip points −1', preset: 'KeyK' },
-  { id: 'sk.away_trip_4', group: SCORE_GROUP, team: 'away', label: 'Away trip = 4 points', preset: 'KeyL' },
+  { id: 'sk.away_trip_4', group: SCORE_GROUP, team: 'away', label: 'Away trip = max points', preset: 'KeyL' },
   { id: 'sk.away_next_trip', group: SCORE_GROUP, team: 'away', label: 'Away next trip', preset: 'Semicolon' },
 ];
 

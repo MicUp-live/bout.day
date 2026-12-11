@@ -1170,7 +1170,7 @@
     }
 
     &.points {
-      grid-template-columns: repeat(5, 1fr);
+      grid-template-columns: repeat(var(--trip-cols, 5), 1fr);
 
       & > button {
         min-inline-size: 0;
@@ -1264,7 +1264,7 @@
     }
     &.points {
       gap: 0.4rem;
-      grid-template-columns: repeat(5, 1fr);
+      grid-template-columns: repeat(var(--trip-cols, 5), 1fr);
 
       & > button {
         min-inline-size: 0;

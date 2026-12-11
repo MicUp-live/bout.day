@@ -2,6 +2,7 @@ import { useEffect } from 'preact/hooks';
 import { useComputed, useSignal } from '@preact/signals';
 import { now } from '../../state/clockSync.js';
 import { computeDisplayMs, formatClock } from '../../state/optimisticReducer.js';
+import { lineupMaxMs } from '../../state/rules.js';
 
 let audio;
 function chirp(freq = 880, ms = 140) {
@@ -24,7 +25,7 @@ export function JtCue({ state }) {
     if (!s) return -1;
     const inLineup = s.phase === 'lineup' || s.phase === 'after_timeout';
     if (!inLineup) return -1;
-    const maxMs = s.lineup_clock?.max_ms || (s.in_overtime ? 60_000 : 30_000);
+    const maxMs = lineupMaxMs(s);
     const elapsed = computeDisplayMs(s.lineup_clock, now.value);
     return Math.ceil(Math.max(0, maxMs - elapsed) / 1000);
   });

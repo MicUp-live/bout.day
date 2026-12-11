@@ -1,3 +1,5 @@
+import { rulesOf } from './rules.js';
+
 // computeDisplayMs mirrors engine.ClockAnchor.ComputeDisplayMs so local clocks agree with the Go contract tests.
 export function computeDisplayMs(anchor, serverNowMs) {
   if (!anchor) return 0;
@@ -53,7 +55,7 @@ export function applyOptimistic(state, cmd, at) {
     case 'start_jam':
       if (s.phase !== 'lineup' && s.phase !== 'scheduled' && s.phase !== 'after_timeout') return state;
       s.phase = 'jam';
-      s.jam_clock = run({ ...s.jam_clock, base_ms: s.jam_clock.max_ms || 120000, count_down: true }, at);
+      s.jam_clock = run({ ...s.jam_clock, base_ms: s.jam_clock.max_ms || rulesOf(s).jam_duration_ms, count_down: true }, at);
       s.period_clock = run(s.period_clock, at);
       s.lineup_clock = stop(s.lineup_clock, at);
       return s;

@@ -7,6 +7,7 @@ import { formatClock } from '../state/optimisticReducer.js';
 import { ClockText } from '../components/Scoreboard.jsx';
 import { useWakeLock } from '../components/wakeLock.js';
 import { copySorted } from '../state/compat.js';
+import { rulesOf } from '../state/rules.js';
 import { coachRoles, roleNames } from './nso/roles.js';
 
 const refreshEvents = new Set([
@@ -43,18 +44,18 @@ function compareSkaterNum(a, b) {
   return a.number.localeCompare(b.number, undefined, { numeric: true, sensitivity: 'base' });
 }
 
-function boxCue(sec) {
+function boxCue(sec, standCueSec) {
   if (sec === 0) return 'done';
-  if (sec <= 10) return 'stand';
+  if (sec <= standCueSec) return 'stand';
   return '';
 }
 
-function BoxCountdown({ trip }) {
+function BoxCountdown({ trip, standCueSec }) {
   const sec = useComputed(() => {
     const raw = trip.running ? Math.max(0, trip.remaining_ms - (now.value - trip.as_of_server_ms)) : trip.remaining_ms;
     return Math.ceil(raw / 1000);
   });
-  const cue = useComputed(() => boxCue(sec.value));
+  const cue = useComputed(() => boxCue(sec.value, standCueSec));
   const text = useComputed(() => formatClock(sec.value * 1000));
   return (
     <span class="coach-box-timer mono" data-cue={cue.value}>
@@ -203,9 +204,10 @@ function computePlanChange(pos, id, current, curJ, curP, curB) {
   return { nextJ, nextP, nextB, nextMode };
 }
 
-function penaltyBadgeClass(sk) {
-  if (sk.ineligible || sk.penalties >= 6) return 'coach-pen-danger';
-  if (sk.penalties === 5) return 'coach-pen-warn';
+// The warning steps count down from the ruleset's foul-out limit: one away is danger, two away is a warning.
+function penaltyBadgeClass(sk, foulOutLimit) {
+  if (sk.ineligible || (foulOutLimit > 0 && sk.penalties >= foulOutLimit - 1)) return 'coach-pen-danger';
+  if (foulOutLimit > 1 && sk.penalties === foulOutLimit - 2) return 'coach-pen-warn';
   return '';
 }
 
@@ -214,17 +216,17 @@ function restCellContent(sk) {
   return sk.restValue === null ? '—' : sk.restValue;
 }
 
-function collectPlanWarnings(pickedIds, byId, inBoxIds) {
+function collectPlanWarnings(pickedIds, byId, inBoxIds, foulOutLimit) {
   const warnings = [];
   for (const id of pickedIds) {
     const sk = byId.get(id);
     if (!sk) continue;
     if (sk.ineligible) {
       warnings.push(`#${sk.number} ${sk.name} is ineligible (${sk.ineligibleReason})`);
-    } else if (sk.penalties >= 6) {
+    } else if (foulOutLimit > 0 && sk.penalties >= foulOutLimit - 1) {
       warnings.push(`#${sk.number} ${sk.name} has ${sk.penalties} penalties (1 from fouling out)`);
-    } else if (sk.penalties === 5) {
-      warnings.push(`#${sk.number} ${sk.name} has 5 penalties`);
+    } else if (foulOutLimit > 1 && sk.penalties === foulOutLimit - 2) {
+      warnings.push(`#${sk.number} ${sk.name} has ${sk.penalties} penalties`);
     }
     if (inBoxIds.has(id)) {
       warnings.push(`#${sk.number} ${sk.name} is currently in the penalty box`);
@@ -336,7 +338,7 @@ function CoachTopStrip({ data, side, ownMeta, liveState, ownTeamState, store }) 
   );
 }
 
-function CoachRosterRow({ sk, assignedPos, boxTrip, onTap }) {
+function CoachRosterRow({ sk, assignedPos, boxTrip, onTap, rules }) {
   return (
     <tr
       class={`coach-roster-row ${sk.ineligible ? 'coach-row-ineligible' : ''}`}
@@ -374,12 +376,12 @@ function CoachRosterRow({ sk, assignedPos, boxTrip, onTap }) {
       <td class="mono" data-testid={`rest-${sk.number}`}>{restCellContent(sk)}</td>
       <td>
         <div class="row coach-pen-cell">
-          <span class={`badge mono ${penaltyBadgeClass(sk)}`} data-testid={`pen-${sk.number}`}>{sk.penalties}</span>
+          <span class={`badge mono ${penaltyBadgeClass(sk, rules.foul_out_limit)}`} data-testid={`pen-${sk.number}`}>{sk.penalties}</span>
           {sk.ineligibleReason && <span class="badge coach-pen-danger">{sk.ineligibleReason}</span>}
           {boxTrip && (
             <span class="coach-box-inline-wrap row" data-testid={`box-${sk.number}`}>
               <span class="badge coach-box-inline">{boxTripStatus(boxTrip)}</span>
-              {!boxTrip.in_queue && <BoxCountdown trip={boxTrip} />}
+              {!boxTrip.in_queue && <BoxCountdown trip={boxTrip} standCueSec={rules.penalty_standing_cue_ms / 1000} />}
             </span>
           )}
         </div>
@@ -537,6 +539,7 @@ export function CoachView({ code, role }) {
   const ownMeta = data.teams[side];
   const liveState = store.state.value ?? data.state;
   const ownTeamState = liveState.teams?.[side];
+  const rules = rulesOf(liveState);
   const activeBox = data.box ?? [];
   const rosterMetrics = computeRosterMetrics(data, liveState);
   const byId = new Map(rosterMetrics.map((sk) => [sk.id, sk]));
@@ -616,7 +619,7 @@ export function CoachView({ code, role }) {
   };
 
   const pickedIds = [planJammer.value, planPivot.value, ...planBlockers.value].filter(Boolean);
-  const planWarnings = collectPlanWarnings(pickedIds, byId, inBoxIds);
+  const planWarnings = collectPlanWarnings(pickedIds, byId, inBoxIds, rules.foul_out_limit);
   const numOf = (id) => (id ? `#${byId.get(id)?.number ?? '?'}` : '');
   const modeMeta = (pos) => {
     if (pos === 'jammer') return planJammer.value ? numOf(planJammer.value) : '—';
@@ -711,6 +714,7 @@ export function CoachView({ code, role }) {
                   assignedPos={assignedPosOf(sk.id)}
                   boxTrip={boxBySkater.get(sk.id)}
                   onTap={tapSkater}
+                  rules={rules}
                 />
               ))}
             </tbody>
