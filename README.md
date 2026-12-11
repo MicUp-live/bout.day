@@ -11,7 +11,7 @@ Inspired by the upstream [CRG ScoreBoard (`rollerderby/scoreboard`)](https://git
 
 > **We don't want your Personal Information:** bout.day never collects, verifies, or sends email. Head NSO accounts use a plain **username** (for example, `DerbyName@League`)—existing accounts created with an email address keep that email as their username and can rename it anytime in **Account & Security** (`/profile`). Volunteer NSOs and coaches never create accounts at all.
 
-> **Note:** This repository is open-sourced under the Apache-2.0 License primarily for reference and community transparency. The production Terraform/OpenTofu backend is configured for `bout.day`.
+> **Note:** bout.day is open source under the Apache-2.0 License (see [License](#upstream-attribution--license)). Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Key Features
 
@@ -38,7 +38,7 @@ Inspired by the upstream [CRG ScoreBoard (`rollerderby/scoreboard`)](https://git
 
 ## Offline Local Binary (No Cloud Required)
 
-For offline or single-machine operation, JamLine builds into a single `jamline` executable (`cmd/local`) with the web UI, Help Center, SQLite database, local object storage, in-process StatsBook export, and Server-Sent Events (SSE) live updates. Configure a blank workbook before using StatsBook export.
+For offline or single-machine operation, bout.day builds into a single `jamline` executable (`cmd/local`) with the web UI, Help Center, SQLite database, local object storage, in-process StatsBook export, and Server-Sent Events (SSE) live updates. Configure a blank workbook before using StatsBook export.
 
 Download a prebuilt archive from [GitHub Releases](../../releases) (Linux `amd64`/`arm64`, macOS `amd64`/`arm64`, Windows `amd64`), or build locally:
 
@@ -52,7 +52,7 @@ On startup, `jamline` prints both the `http://localhost:8080` URL and any detect
 Common flags:
 * `-listen :8080` (`JAMLINE_LISTEN`): HTTP bind address (`:8080` for venue LAN, `127.0.0.1:8080` for localhost only)
 * `-data-dir <path>` (`JAMLINE_DATA_DIR`): directory for `jamline.db`, auto-generated `token.key`, and local sponsor/StatsBook files
-* `-statsbook-template <path>` (`STATSBOOK_TEMPLATE`): path to a blank StatsBook `.xlsx` workbook. JamLine also checks for `statsbook-blank.xlsx` beside the executable.
+* `-statsbook-template <path>` (`STATSBOOK_TEMPLATE`): path to a blank StatsBook `.xlsx` workbook. It also checks for `statsbook-blank.xlsx` beside the executable.
 * `-secure-cookies`: set when serving behind a local HTTPS reverse proxy
 
 ## Local Development
@@ -61,6 +61,13 @@ Install tools with [`mise`](https://mise.jdx.dev/):
 
 ```bash
 mise install
+mise exec -- lefthook install
+```
+
+`db:up` runs PostgreSQL 16 in Docker, so Docker must be running. Start the local stack (database, migrations, the Go API on `127.0.0.1:8080` and the Vite dev server on `http://127.0.0.1:5173`) and stop it with Ctrl-C:
+
+```bash
+mise run dev
 ```
 
 Run the fast local check suite (Go lint, shellcheck, OpenTofu validation, Chrome Modern Web Guidance legacy-scan, engine parity tests, and contract tests):
@@ -79,12 +86,12 @@ mise run docs:publish
 ### StatsBook Export Template
 
 * Download a fresh blank US Letter or A4 workbook from [WFTDA StatsBook resources](https://resources.wftda.org/competition/statsbook/).
-* Upload the workbook once in **Account & Security**. JamLine checks the layout and rejects workbooks with existing entries. Each Head NSO or Co-HNSO uses their own template when requesting an export.
+* Upload the workbook once in **Account & Security**. bout.day checks the layout and rejects workbooks with existing entries. Each Head NSO or Co-HNSO uses their own template when requesting an export.
 * For offline installations, optionally set `STATSBOOK_TEMPLATE` or place `statsbook-blank.xlsx` beside `jamline` before startup to provide a fallback for accounts without an uploaded workbook.
 
 ## Deployment
 
-Copy `infra/terraform.tfvars.example` to `infra/terraform.tfvars` (gitignored), verify your AWS credentials, and run:
+Production deploys run from the **Deploy production** GitHub Actions workflow. To deploy locally, copy `infra/terraform.tfvars.example` to `infra/terraform.tfvars` (gitignored), set `alert_email` and `origin_verify_secret`, verify your AWS credentials, and run:
 
 ```bash
 mise run infra:deploy
@@ -95,7 +102,7 @@ mise run infra:deploy
 bout.day is free and open source, has no ads on officiating screens, and its hosting is covered out of pocket. The homepage shows last month's AWS hosting cost, published monthly by `.github/workflows/update-cost.yml` to `cost.json` in the site bucket.
 
 * Support the non-profit derby leagues of the developers who maintain bout.day: [Brookings Area Roller Derby (BARD)](https://www.venmo.com/u/BrookingsAreaRollerDerby), a 501(c)(3), via Venmo Charity or its [Bonfire merch store](https://www.bonfire.com/store/brookings-area-roller-derby-merch/).
-* Help maintain bout.day? Open a PR adding your non-profit league to `web/src/state/maintainerLeagues.js`.
+* Help maintain bout.day? Open a PR adding your non-profit league to `web/src/state/maintainerLeagues.js`. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Upstream Attribution & License
 
