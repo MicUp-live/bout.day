@@ -478,6 +478,20 @@ function CrewHub({ ctx, boutId, code, search }) {
     }
   };
 
+  const copyJoinLink = async (url, flag, timer) => {
+    if (!navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      flag.value = true;
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => {
+        flag.value = false;
+      }, 2000);
+    } catch {
+      // Clipboard access can be denied outside secure contexts.
+    }
+  };
+
   useEffect(() => () => {
     clearTimeout(copyTimer.current);
     clearTimeout(copyCoachTimer.current);
@@ -575,54 +589,17 @@ function CrewHub({ ctx, boutId, code, search }) {
             <>
               <span class="muted">PIN</span>
               <strong class="mono pin-code" data-testid="join-pin">{l.join_pin}</strong>
-              <button class="btn-compact" type="button" onClick={() => qrDialog.current?.showModal()}>Show QR</button>
               <button class="btn-compact" type="button" onClick={() => confirmPin.current?.showModal()}>New PIN</button>
             </>
           )}
         </div>
       </div>
-      <div class="join-strip row">
-        <span class="muted">Crew join link</span>
-        <button
-          class="btn-compact"
-          type="button"
-          onClick={async () => {
-            if (!navigator.clipboard?.writeText) return;
-            try {
-              await navigator.clipboard.writeText(joinUrl);
-              copied.value = true;
-              clearTimeout(copyTimer.current);
-              copyTimer.current = setTimeout(() => {
-                copied.value = false;
-              }, 2000);
-            } catch {
-              // Clipboard access can be denied outside secure contexts.
-            }
-          }}
-        >
+      <div class="join-strip row" aria-label="crew join">
+        <span class="muted">Crew join</span>
+        <button class="btn-compact" type="button" onClick={() => copyJoinLink(joinUrl, copied, copyTimer)}>
           {copied.value ? 'Copied!' : 'Copy link'}
         </button>
-        <span class="muted">Coach join</span>
-        <button
-          class="btn-compact"
-          type="button"
-          onClick={async () => {
-            if (!navigator.clipboard?.writeText) return;
-            try {
-              await navigator.clipboard.writeText(coachJoinUrl);
-              copiedCoach.value = true;
-              clearTimeout(copyCoachTimer.current);
-              copyCoachTimer.current = setTimeout(() => {
-                copiedCoach.value = false;
-              }, 2000);
-            } catch {
-              // Clipboard access can be denied outside secure contexts.
-            }
-          }}
-        >
-          {copiedCoach.value ? 'Copied!' : 'Copy coach link'}
-        </button>
-        <button class="btn-compact" type="button" onClick={() => coachQrDialog.current?.showModal()}>Coach QR</button>
+        <button class="btn-compact" type="button" onClick={() => qrDialog.current?.showModal()}>Show QR</button>
       </div>
       <div class="display-chips row">
         <span class="muted">Displays</span>
@@ -677,6 +654,13 @@ function CrewHub({ ctx, boutId, code, search }) {
         })}
       </div>
 
+      <div class="join-strip row" aria-label="coach join">
+        <span class="muted">Coach join</span>
+        <button class="btn-compact" type="button" onClick={() => copyJoinLink(coachJoinUrl, copiedCoach, copyCoachTimer)}>
+          {copiedCoach.value ? 'Copied!' : 'Copy coach link'}
+        </button>
+        <button class="btn-compact" type="button" onClick={() => coachQrDialog.current?.showModal()}>Coach QR</button>
+      </div>
       <div class="bench-coaches stack" aria-label="bench coaches">
         <span class="station-group-label">Bench Coaches</span>
         <div class="bench-coaches-grid">

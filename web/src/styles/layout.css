@@ -430,7 +430,7 @@
   .join-strip {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
     gap: 0.5rem;
     margin: 0;
     font-size: 0.82rem;
