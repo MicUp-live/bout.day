@@ -195,6 +195,7 @@ export function BoutView({ code, mode, query }) {
       <Scoreboard state={store.state} teams={snap.teams} isFinal={store.final.value} />
       {!arena && ads && <Sponsor sponsor={strip} class={overlay ? 'bug' : 'banner'} />}
       {!overlay && !arena && !led && <PenaltiesModal state={store.state} teams={snap.teams} />}
+      {!overlay && !arena && !led && <footer class="board-credit"><a href="/">Scoreboard by bout.day</a></footer>}
       {arena && (
         <footer class="venue-foot">
           {ads ? <Sponsor sponsor={strip} class="banner" /> : <span />}
