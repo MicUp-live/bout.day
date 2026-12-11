@@ -13,8 +13,8 @@
     min-block-size: 100dvh;
     align-content: center;
     justify-items: center;
-    max-inline-size: 30rem;
-    gap: 1.5rem;
+    max-inline-size: 40rem;
+    gap: 1.1rem;
     text-align: center;
   }
 
@@ -66,7 +66,7 @@
   .landing-features {
     inline-size: 100%;
     display: grid;
-    gap: 0.75rem;
+    gap: 0.6rem;
     text-align: start;
 
     & h2 {
@@ -79,25 +79,27 @@
     }
     & ul {
       display: grid;
-      gap: 0.65rem;
+      gap: 0.6rem 1.5rem;
     }
     & li {
       display: grid;
+      align-content: start;
       gap: 0.1rem;
       padding-inline-start: 0.75rem;
       border-inline-start: 2px solid var(--line-strong);
     }
     & li span {
       color: var(--muted);
-      font-size: 0.92rem;
+      font-size: 0.88rem;
+      line-height: 1.4;
     }
   }
 
   .hero-card {
     inline-size: 100%;
     text-align: start;
-    padding: 1.35rem;
-    gap: 1rem;
+    padding: 1.1rem;
+    gap: 0.8rem;
     background: linear-gradient(180deg, oklch(20% 0.019 255), var(--surface));
   }
 
@@ -116,7 +118,7 @@
     letter-spacing: 0.2em;
     text-transform: uppercase;
     text-align: center;
-    padding-block: 0.85rem;
+    padding-block: 0.65rem;
   }
 
   .tap-lg {
@@ -128,6 +130,45 @@
   .landing-foot {
     margin: 0;
     font-size: 0.92rem;
+  }
+
+  @media (min-width: 36rem) {
+    .landing-features ul {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (min-width: 60rem) {
+    .landing {
+      max-inline-size: 64rem;
+      grid-template-columns: minmax(0, 22rem) minmax(0, 1fr);
+      grid-template-areas:
+        'hero features'
+        'card features'
+        'foot features';
+      justify-items: stretch;
+      align-items: center;
+      column-gap: 3.5rem;
+      row-gap: 1rem;
+      text-align: start;
+
+      & .hero {
+        grid-area: hero;
+        justify-items: start;
+        align-self: end;
+      }
+      & .hero-card {
+        grid-area: card;
+        align-self: start;
+      }
+      & .landing-features {
+        grid-area: features;
+      }
+      & .landing-foot {
+        grid-area: foot;
+        align-self: start;
+      }
+    }
   }
 
   .card {
