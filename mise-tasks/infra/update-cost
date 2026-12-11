@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+#MISE description="Publish last month's AWS hosting cost to s3://<site bucket>/cost.json"
+set -euo pipefail
+
+# First of this month is the exclusive end of the previous calendar month; GNU date handles the month rollover.
+end="$(date -u +%Y-%m-01)"
+start="$(date -u -d "$end -1 month" +%Y-%m-01)"
+month="${start%-01}"
+
+# Cost Explorer lives only in us-east-1, whatever region the job is configured for.
+report="$(aws ce get-cost-and-usage --region us-east-1 \
+  --time-period "Start=$start,End=$end" --granularity MONTHLY --metrics UnblendedCost \
+  --filter '{"Tags":{"Key":"Project","Values":["JamLine"]}}' --output json)"
+
+amount="$(jq -r '.ResultsByTime[0].Total.UnblendedCost.Amount // empty' <<<"$report")"
+if [ -z "$amount" ]; then
+  echo "::error::Cost Explorer returned no $month cost for tag Project=JamLine; the Project cost allocation tag may not be active yet (Billing > Cost allocation tags)."
+  exit 1
+fi
+
+cost="$(jq -n --arg month "$month" --arg updated "$(date -u +%F)" --arg amount "$amount" \
+  '{month: $month, usd: (($amount | tonumber) * 100 | round / 100), updated_at: $updated}')"
+if [ "$(jq '.usd == 0' <<<"$cost")" = true ]; then
+  echo "::warning::Cost Explorer reports \$0 for $month with tag Project=JamLine; skipping the upload. If this is unexpected, the Project cost allocation tag may not be active yet."
+  exit 0
+fi
+
+bucket="$(tofu -chdir=infra init -input=false >/dev/null && tofu -chdir=infra output -raw site_bucket)"
+file="$(mktemp)"
+trap 'rm -f "$file"' EXIT
+printf '%s\n' "$cost" >"$file"
+aws s3 cp "$file" "s3://$bucket/cost.json" --content-type application/json --cache-control "public, max-age=86400"
+echo "Published $month hosting cost: $cost"
