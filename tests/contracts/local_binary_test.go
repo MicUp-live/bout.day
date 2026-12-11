@@ -385,29 +385,51 @@ func assertLocalSSEStream(t *testing.T, ctx context.Context, srv *localserver.Se
 		t.Fatalf("empty SSE bout channel must return 400, got %d", badSSE.StatusCode)
 	}
 
+	reader, closeSSE := openLocalSSE(t, ctx, baseURL+snap.Realtime.SSEURL+"?channel="+service.PublicChannel(bout.ID))
+	defer closeSSE()
+	startJamAsSBO(t, ctx, srv, sess, bout)
+	delta := readLocalSSEDelta(t, reader)
+	if delta["type"] != "start_jam" {
+		t.Fatalf("unexpected SSE delta type: %+v", delta)
+	}
+
+	assertLocalTeamAndBoutLifecycle(t, ctx, srv, sess, bout)
+	assertLocalAccountDeletion(t, ctx, srv, sess)
+}
+
+// openLocalSSE connects and waits for the ": connected" comment so the subscription is registered before anything publishes.
+func openLocalSSE(t *testing.T, ctx context.Context, url string) (*bufio.Reader, func()) {
+	t.Helper()
 	sseCtx, cancelSSE := context.WithTimeout(ctx, 5*time.Second)
-	defer cancelSSE()
-	sseReq, err := http.NewRequestWithContext(sseCtx, http.MethodGet,
-		baseURL+snap.Realtime.SSEURL+"?channel="+service.PublicChannel(bout.ID), nil)
+	sseReq, err := http.NewRequestWithContext(sseCtx, http.MethodGet, url, nil)
 	if err != nil {
+		cancelSSE()
 		t.Fatalf("new SSE request: %v", err)
 	}
 	sseRes, err := http.DefaultClient.Do(sseReq)
 	if err != nil {
+		cancelSSE()
 		t.Fatalf("connect SSE: %v", err)
 	}
-	defer func() { _ = sseRes.Body.Close() }()
+	closeSSE := func() {
+		_ = sseRes.Body.Close()
+		cancelSSE()
+	}
 	if sseRes.StatusCode != http.StatusOK {
+		closeSSE()
 		t.Fatalf("SSE status %d, want 200", sseRes.StatusCode)
 	}
-
 	reader := bufio.NewReader(sseRes.Body)
-	// Read initial ": connected" comment so we know the subscription is registered before publishing.
 	line, err := reader.ReadString('\n')
 	if err != nil || !strings.HasPrefix(line, ": connected") {
+		closeSSE()
 		t.Fatalf("expected SSE connected comment, got %q (err=%v)", line, err)
 	}
+	return reader, closeSSE
+}
 
+func startJamAsSBO(t *testing.T, ctx context.Context, srv *localserver.Server, sess service.Session, bout service.BoutView) {
+	t.Helper()
 	reqRole, err := srv.Service.RequestRole(ctx, bout.ID, service.RoleRequest{
 		JoinPIN: bout.JoinPIN, Role: service.RoleSBO, DeviceID: "dev-1", OfficialName: "SBO",
 	})
@@ -427,7 +449,10 @@ func assertLocalSSEStream(t *testing.T, ctx context.Context, srv *localserver.Se
 	}); err != nil {
 		t.Fatalf("ApplyCommand: %v", err)
 	}
+}
 
+func readLocalSSEDelta(t *testing.T, reader *bufio.Reader) map[string]any {
+	t.Helper()
 	var dataLine string
 	for range 5 {
 		l, err := reader.ReadString('\n')
@@ -446,10 +471,11 @@ func assertLocalSSEStream(t *testing.T, ctx context.Context, srv *localserver.Se
 	if err := json.Unmarshal([]byte(dataLine), &delta); err != nil {
 		t.Fatalf("unmarshal SSE delta: %v", err)
 	}
-	if delta["type"] != "start_jam" {
-		t.Fatalf("unexpected SSE delta type: %+v", delta)
-	}
+	return delta
+}
 
+func assertLocalTeamAndBoutLifecycle(t *testing.T, ctx context.Context, srv *localserver.Server, sess service.Session, bout service.BoutView) {
+	t.Helper()
 	if _, err := srv.Service.UpdateTeam(ctx, sess, bout.HomeTeamID, service.TeamInput{Name: "Updated Home", ColorHex: "#223344"}); err != nil {
 		t.Fatalf("local UpdateTeam: %v", err)
 	}
@@ -468,6 +494,10 @@ func assertLocalSSEStream(t *testing.T, ctx context.Context, srv *localserver.Se
 	if err := srv.Service.DeleteTeam(ctx, sess, bout.HomeTeamID); err != nil {
 		t.Fatalf("local DeleteTeam after bout delete: %v", err)
 	}
+}
+
+func assertLocalAccountDeletion(t *testing.T, ctx context.Context, srv *localserver.Server, sess service.Session) {
+	t.Helper()
 	me, err := srv.Service.Me(ctx, sess)
 	if err != nil {
 		t.Fatalf("local Me: %v", err)
