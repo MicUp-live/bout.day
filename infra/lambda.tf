@@ -167,6 +167,7 @@ resource "aws_lambda_function" "api" {
       STATSBOOK_BUCKET         = aws_s3_bucket.statsbooks.bucket
       STATSBOOK_QUEUE_URL      = aws_sqs_queue.statsbook.url
       DISABLE_REGISTRATION     = tostring(var.disable_registration)
+      LOG_LEVEL                = var.log_level
     }
   }
 
@@ -196,6 +197,7 @@ resource "aws_lambda_function" "worker" {
       DSQL_ENDPOINT    = local.dsql_endpoint
       TOKEN_KEY_PARAM  = aws_ssm_parameter.token_key.name
       STATSBOOK_BUCKET = aws_s3_bucket.statsbooks.bucket
+      LOG_LEVEL        = var.log_level
     }
   }
 
@@ -223,6 +225,7 @@ resource "aws_lambda_function" "appsync_auth" {
   environment {
     variables = {
       TOKEN_KEY_PARAM = aws_ssm_parameter.token_key.name
+      LOG_LEVEL       = var.log_level
     }
   }
 

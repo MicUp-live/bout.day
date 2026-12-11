@@ -127,3 +127,14 @@ variable "activate_cost_allocation_tag" {
   type        = bool
   default     = false
 }
+
+variable "log_level" {
+  description = "Lambda slog level (debug, info, warn, error); Lambdas log JSON lines with request_id"
+  type        = string
+  default     = "info"
+
+  validation {
+    condition     = contains(["debug", "info", "warn", "error"], var.log_level)
+    error_message = "log_level must be debug, info, warn, or error."
+  }
+}

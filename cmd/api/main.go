@@ -8,12 +8,14 @@ import (
 	"os"
 
 	"jamline/internal/lambdart"
+	"jamline/internal/logging"
 	"jamline/internal/service"
 	"jamline/internal/statsbook"
 	"jamline/internal/wiring"
 )
 
 func main() {
+	logging.Setup()
 	ctx := context.Background()
 	env, err := wiring.Load(ctx)
 	if err != nil {

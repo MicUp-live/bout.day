@@ -12,10 +12,12 @@ import (
 
 	"jamline/internal/awsapi"
 	"jamline/internal/lambdart"
+	"jamline/internal/logging"
 	"jamline/internal/service"
 )
 
 func main() {
+	logging.Setup()
 	ctx := context.Background()
 	aws := awsapi.New(os.Getenv("AWS_REGION"), awsapi.EnvCredentials)
 	key, err := param(ctx, aws, "TOKEN_KEY_PARAM")

@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"jamline/internal/logging"
 )
 
 type HandlerConfig struct {
@@ -36,6 +38,8 @@ const (
 type errorBody struct {
 	Error   string `json:"error"`
 	Message string `json:"message,omitempty"`
+	// RequestID on 500s lets a Head NSO's bug report point straight at the matching CloudWatch log line.
+	RequestID string `json:"request_id,omitempty"`
 }
 
 type apiRouter struct {
@@ -786,6 +790,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	body := errorBody{Error: code}
 	if status == http.StatusInternalServerError {
 		slog.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path, "error", err)
+		body.RequestID = logging.RequestID(r.Context())
 	} else {
 		body.Message = err.Error()
 	}
