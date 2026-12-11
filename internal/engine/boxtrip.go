@@ -15,8 +15,6 @@ var (
 
 type BoxTripID int
 
-const standingCueWindowMs = 10_000
-
 // Served runs only while a jam does. The engine never ticks, so a trip whose time ran out mid-jam is realized at its expiry instant by the next command or read.
 type BoxTrip struct {
 	ID                 BoxTripID
@@ -250,8 +248,8 @@ func (g *Game) trimExcessBoxTripPenalties(trip *BoxTrip, newPenalties int) {
 
 func (g *Game) updateStandingAfterPenaltyChange(trip *BoxTrip, limitMs int64, jamActive bool) {
 	rem := trip.RemainingMs(limitMs)
-	if rem > standingCueWindowMs && trip.Role != RoleJammer && g.occupiedBlockerSeatsExcluding(g.boxTrips, trip.Team, limitMs, trip.ID) >= 2 {
-		// Seat was taken while standing in the final 10s, so pushing remaining time >10s queues the skater.
+	if rem > g.rules.PenaltyStandingCueMs && trip.Role != RoleJammer && g.occupiedBlockerSeatsExcluding(g.boxTrips, trip.Team, limitMs, trip.ID) >= 2 {
+		// Seat was taken while standing in the standing cue window, so pushing remaining time past it queues the skater.
 		trip.Standing = false
 		trip.standingViolation = false
 		trip.InQueue = true
@@ -260,7 +258,7 @@ func (g *Game) updateStandingAfterPenaltyChange(trip *BoxTrip, limitMs int64, ja
 		trip.StandingBesideBox = trip.RemovedFromPlay && jamActive
 		return
 	}
-	trip.standingViolation = rem > standingCueWindowMs
+	trip.standingViolation = rem > g.rules.PenaltyStandingCueMs
 	trip.TimingStopped = trip.manualStop || trip.standingViolation
 	if trip.TimingStopped {
 		trip.Served = trip.Served.StopAt(limitMs)
@@ -313,7 +311,7 @@ func (g *Game) SetBoxTripStanding(serverNowMs int64, id BoxTripID, standing bool
 	}
 	rem := trip.RemainingMs(limitMs)
 	trip.Standing = standing
-	trip.standingViolation = !trip.InQueue && ((standing && rem > standingCueWindowMs) || (!standing && rem <= standingCueWindowMs))
+	trip.standingViolation = !trip.InQueue && ((standing && rem > g.rules.PenaltyStandingCueMs) || (!standing && rem <= g.rules.PenaltyStandingCueMs))
 	trip.TimingStopped = trip.manualStop || trip.standingViolation
 	jamActive := g.jamActiveAt(serverNowMs)
 	if trip.TimingStopped {
@@ -322,7 +320,7 @@ func (g *Game) SetBoxTripStanding(serverNowMs int64, id BoxTripID, standing bool
 		trip.Served = trip.Served.StartAt(limitMs)
 	}
 	if standing && !trip.standingViolation && !trip.InQueue && trip.Role != RoleJammer {
-		// WFTDA 4.4.1: a Blocker standing for the final 10s opens their seat for a queued Blocker.
+		// WFTDA 4.4.1: a Blocker standing for the final 10s (the standing cue) opens their seat for a queued Blocker.
 		g.promoteQueuedBlockers(trip.Team, limitMs, jamActive)
 	}
 	g.lastCommandMs = serverNowMs
@@ -505,7 +503,7 @@ func (g *Game) occupiedBlockerSeatsExcluding(trips []BoxTrip, team TeamSide, atM
 		if trip.ID == except || trip.Ended || trip.Team != team || trip.Role == RoleJammer || trip.InQueue {
 			continue
 		}
-		if trip.Standing && trip.RemainingMs(atMs) <= standingCueWindowMs {
+		if trip.Standing && trip.RemainingMs(atMs) <= g.rules.PenaltyStandingCueMs {
 			continue
 		}
 		seated++

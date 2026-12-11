@@ -69,7 +69,7 @@ func (r *liveBout) project(bout store.Bout) projection {
 		timeouts: map[string]store.Timeout{},
 	}
 	if st.Phase == engine.PhaseBetweenPeriods {
-		p.clocks = append(p.clocks, clockRow("intermission", st.LineupClock))
+		p.clocks = append(p.clocks, clockRow("intermission", st.IntermissionClock))
 	}
 	projectJams(r.game, bout, st, &p)
 	served := projectBoxTrips(r.game, bout, r.atMs, &p)

@@ -277,6 +277,10 @@ func (t txn) UpdateBout(ctx context.Context, boutID, title, venue, eventDate, sa
 		title, venue, eventDate, sanctioningBody, boutID)
 }
 
+func (t txn) UpdateBoutRuleset(ctx context.Context, boutID, rulesetID, rulesetJSON string) error {
+	return t.exec(ctx, `UPDATE bouts SET ruleset_id = ?, ruleset_json = ? WHERE bout_id = ?`, rulesetID, rulesetJSON, boutID)
+}
+
 var boutTables = []string{
 	"bout_teams", "jams", "jam_teams", "bout_clocks", "bout_clock_snapshots",
 	"bout_role_leases", "bout_role_locks", "scoring_trips", "fieldings",

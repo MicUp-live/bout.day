@@ -303,6 +303,7 @@ type Tx interface {
 	BoutByShortCode(ctx context.Context, shortCode string) (Bout, error)
 	BoutsByOwner(ctx context.Context, ownerID string) ([]Bout, error)
 	UpdateBout(ctx context.Context, boutID, title, venue, eventDate, sanctioningBody string) error
+	UpdateBoutRuleset(ctx context.Context, boutID, rulesetID, rulesetJSON string) error
 	DeleteBout(ctx context.Context, boutID string) error
 	// LockBoutStatus reads the bout FOR UPDATE; only HNSO actions and status transitions take it, never routine NSO commands.
 	LockBoutStatus(ctx context.Context, boutID string) (Bout, error)
