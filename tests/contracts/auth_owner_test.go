@@ -130,6 +130,28 @@ func responseCookie(t *testing.T, r response, name string) *http.Cookie {
 	return nil
 }
 
+// assertHintPairedWithSession checks one auth response's signed_in cookie against its session cookie: same attributes
+// except HttpOnly, and either set with a positive lifetime or cleared.
+func assertHintPairedWithSession(t *testing.T, step string, r response, secure, cleared bool) {
+	t.Helper()
+	if r.status != http.StatusOK {
+		t.Fatalf("%s: %d %s", step, r.status, r.raw)
+	}
+	session := responseCookie(t, r, service.SessionCookie)
+	hint := responseCookie(t, r, service.SignedInCookie)
+	if hint.HttpOnly || hint.Secure != session.Secure || hint.Secure != secure ||
+		hint.Path != session.Path || hint.SameSite != session.SameSite ||
+		hint.MaxAge != session.MaxAge || !hint.Expires.Equal(session.Expires) {
+		t.Fatalf("%s: signed_in must match the session cookie except HttpOnly: hint %s, session %s", step, hint, session)
+	}
+	if cleared && (hint.MaxAge >= 0 || hint.Value != "") {
+		t.Fatalf("%s: signed_in must be cleared, got %s", step, hint)
+	}
+	if !cleared && (hint.Value != "1" || hint.MaxAge <= 0) {
+		t.Fatalf("%s: signed_in must be 1 with a positive lifetime, got %s", step, hint)
+	}
+}
+
 // Story: every sign-in sets a script-readable signed_in=1 hint cookie with the session cookie's transport attributes and
 // lifetime, and every sign-out (logout, account deletion) clears both, so the homepage can tell signed-in browsers apart
 // without reading the HttpOnly session cookie.
@@ -149,32 +171,11 @@ func TestSignedInHintCookieFollowsSessionCookie(t *testing.T) {
 			username := "hint-" + randomID()
 			credentials := map[string]string{"username": username, "password": ownerPassword}
 
-			assertPaired := func(step string, r response, cleared bool) {
-				t.Helper()
-				if r.status != http.StatusOK {
-					t.Fatalf("%s: %d %s", step, r.status, r.raw)
-				}
-				session := responseCookie(t, r, service.SessionCookie)
-				hint := responseCookie(t, r, service.SignedInCookie)
-				if hint.HttpOnly || hint.Secure != session.Secure || hint.Secure != tc.secure ||
-					hint.Path != session.Path || hint.SameSite != session.SameSite ||
-					hint.MaxAge != session.MaxAge || !hint.Expires.Equal(session.Expires) {
-					t.Fatalf("%s: signed_in must match the session cookie except HttpOnly: hint %s, session %s", step, hint, session)
-				}
-				if cleared {
-					if hint.MaxAge >= 0 || hint.Value != "" {
-						t.Fatalf("%s: signed_in must be cleared, got %s", step, hint)
-					}
-				} else if hint.Value != "1" || hint.MaxAge <= 0 {
-					t.Fatalf("%s: signed_in must be 1 with a positive lifetime, got %s", step, hint)
-				}
-			}
-
-			assertPaired("register", browser.post("/api/auth/register", credentials), false)
-			assertPaired("logout", browser.post("/api/auth/logout", map[string]string{}), true)
-			assertPaired("login", browser.post("/api/auth/login", credentials), false)
+			assertHintPairedWithSession(t, "register", browser.post("/api/auth/register", credentials), tc.secure, false)
+			assertHintPairedWithSession(t, "logout", browser.post("/api/auth/logout", map[string]string{}), tc.secure, true)
+			assertHintPairedWithSession(t, "login", browser.post("/api/auth/login", credentials), tc.secure, false)
 			deleted := browser.do(http.MethodDelete, "/api/auth/me", nil, map[string]string{"confirm_username": username})
-			assertPaired("account deletion", deleted, true)
+			assertHintPairedWithSession(t, "account deletion", deleted, tc.secure, true)
 		})
 	}
 }
@@ -603,6 +604,16 @@ func TestPasskeyCeremonyOptionsAndManagementIsolation(t *testing.T) {
 	alice := b.newOwner(t)
 	bob := b.newOwner(t)
 
+	assertPasskeyCeremonyOptions(t, b, alice)
+	assertPasskeyManagementIsolation(t, b, alice, bob)
+	assertPasskeyMutationsRejectCSRF(t, b, alice)
+	assertExpiredWebAuthnChallengeIsDeleted(t, b)
+	assertIPHostRelyingPartyIsRejected(t)
+	assertRecoveryAttemptsAreRateLimited(t, b)
+}
+
+func assertPasskeyCeremonyOptions(t *testing.T, b *backend, alice *owner) {
+	t.Helper()
 	var list service.PasskeyList
 	alice.into(alice.get("/api/auth/passkeys"), &list)
 	if list.RPID == "" || list.UserID == "" || strings.Contains(list.UserID, "=") || len(list.Passkeys) != 0 {
@@ -624,7 +635,11 @@ func TestPasskeyCeremonyOptionsAndManagementIsolation(t *testing.T) {
 
 	// Verify with missing challenge cookie must be rejected.
 	assertDoStatus(t, b.browser(t), http.MethodPost, "/api/auth/passkeys/login/verify", map[string]any{}, http.StatusBadRequest)
+}
 
+func assertPasskeyManagementIsolation(t *testing.T, b *backend, alice, bob *owner) {
+	t.Helper()
+	var list service.PasskeyList
 	// Seed a passkey for Alice to verify list/rename/delete and cross-owner isolation.
 	var me service.User
 	alice.into(alice.get("/api/auth/me"), &me)
@@ -656,7 +671,10 @@ func TestPasskeyCeremonyOptionsAndManagementIsolation(t *testing.T) {
 	if len(list.Passkeys) != 0 {
 		t.Fatalf("deleted passkey must disappear: %+v", list)
 	}
+}
 
+func assertPasskeyMutationsRejectCSRF(t *testing.T, b *backend, alice *owner) {
+	t.Helper()
 	// Cross-site CSRF must be rejected on passkey and recovery mutations.
 	csrfHeaders := map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"}
 	if r := alice.do(http.MethodPost, "/api/auth/passkeys/register/options", csrfHeaders, map[string]any{}); r.status != http.StatusForbidden || r.code() != "CSRF_REJECTED" {
@@ -667,7 +685,10 @@ func TestPasskeyCeremonyOptionsAndManagementIsolation(t *testing.T) {
 	}); r.status != http.StatusForbidden || r.code() != "CSRF_REJECTED" {
 		t.Fatalf("cross-site recover must 403 CSRF_REJECTED, got %d %s", r.status, r.raw)
 	}
+}
 
+func assertExpiredWebAuthnChallengeIsDeleted(t *testing.T, b *backend) {
+	t.Helper()
 	// Expired WebAuthn challenge must be rejected AND deleted from the table.
 	expID := "wac_expired_" + randomID()
 	must(t, b.repo.WithTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
@@ -694,14 +715,20 @@ func TestPasskeyCeremonyOptionsAndManagementIsolation(t *testing.T) {
 	if n := b.count(t, `SELECT COUNT(*) FROM webauthn_challenges WHERE challenge_id = $1`, expID); n != 0 {
 		t.Fatalf("expired challenge must be deleted after consumption attempt, still found %d rows", n)
 	}
+}
 
+func assertIPHostRelyingPartyIsRejected(t *testing.T) {
+	t.Helper()
 	// Plain IP host (no SiteOrigin) must be rejected cleanly with 400 rather than 500.
 	ipBackend := newBackend(t)
 	ipOwner := ipBackend.newOwner(t)
 	if r := ipOwner.post("/api/auth/passkeys/register/options", map[string]any{}); r.status != http.StatusBadRequest {
 		t.Fatalf("IP-address RP ID must 400, got %d %s", r.status, r.raw)
 	}
+}
 
+func assertRecoveryAttemptsAreRateLimited(t *testing.T, b *backend) {
+	t.Helper()
 	// Repeated failed recovery attempts for an email must be rate-limited (429).
 	targetEmail := "ratelimit-" + randomID() + "@example.org"
 	var lastStatus int
