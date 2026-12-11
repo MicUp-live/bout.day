@@ -23,9 +23,9 @@ Go 1.26 (ARM64 Lambda) | Vite+Preact+Signals | Aurora DSQL (PG16 local) | AppSyn
 
 ## Pre-Commit Gate
 - Run `mise install` and `mise exec -- lefthook install` after cloning.
-- Run `mise run check` to invoke the same checks as the Lefthook pre-commit hook.
+- Run `mise run check` (Go lint, shellcheck, actionlint, tests, OpenTofu validate, legacy-scan) to invoke the same checks as the Lefthook pre-commit hook.
 - Run `mise run db:up` first; skip database stories only with `JAMLINE_SKIP_DB_TESTS=1`.
-- Check changed files with SonarQube and resolve actionable quality/security findings before committing.
+- Lefthook also runs `mise run lint:sonar` on staged files: secrets block, quality findings warn. Resolve actionable findings; never `--no-verify`.
 
 ## Commits
 - Review the changes and resolve actionable findings before proposing a commit.
