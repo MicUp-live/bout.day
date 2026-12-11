@@ -55,8 +55,9 @@ param_path() {
 # Prints the current version of a parameter, or nothing when it is missing.
 # DescribeParameters never returns values.
 param_version() {
+  local path=$1
   aws ssm describe-parameters \
-    --parameter-filters "Key=Name,Option=Equals,Values=$1" \
+    --parameter-filters "Key=Name,Option=Equals,Values=${path}" \
     --query 'Parameters[0].Version' --output text 2>/dev/null | grep -v '^None$' || true
 }
 

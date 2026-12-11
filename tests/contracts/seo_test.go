@@ -287,7 +287,7 @@ func TestCloudFrontCanonicalRedirects(t *testing.T) {
 	} {
 		res := cloudFrontRequest(t, node, tc.host, tc.uri, tc.query)
 		if tc.location != "" {
-			if got := redirectLocation(res); got != tc.location {
+			if redirectLocation(res) != tc.location {
 				t.Fatalf("%s%s: want 301 %s, got %v", tc.host, tc.uri, tc.location, res)
 			}
 			continue
