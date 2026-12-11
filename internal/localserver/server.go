@@ -177,39 +177,48 @@ func SPAHandler(root fs.FS) http.Handler {
 	files := http.FileServer(http.FS(root))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if p == "/docs/walkthrough" || p == "/docs/walkthrough/" {
-			target := "/docs/help/"
-			if r.URL.RawQuery != "" {
-				target += "?" + r.URL.RawQuery
-			}
-			http.Redirect(w, r, target, http.StatusMovedPermanently)
-			return
-		}
-		if strings.HasPrefix(p, "/docs/") {
-			if strings.HasSuffix(p, "/") {
-				if _, err := fs.Stat(root, strings.TrimPrefix(p, "/")+"index.html"); err != nil {
-					http.NotFound(w, r)
-					return
-				}
-			}
+		switch {
+		case p == "/docs/walkthrough" || p == "/docs/walkthrough/":
+			redirectToHelp(w, r)
+		case strings.HasPrefix(p, "/docs/"):
+			serveDocs(w, r, root, files)
+		case path.Ext(p) == "":
+			serveShell(w, root, p == "/")
+		default:
 			files.ServeHTTP(w, r)
-			return
 		}
-		if path.Ext(p) == "" {
-			shell, err := readShell(root, p == "/")
-			if err != nil {
-				http.Error(w, "index.html missing from web bundle", http.StatusInternalServerError)
-				return
-			}
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			if p != "/" {
-				w.Header().Set("X-Robots-Tag", "noindex")
-			}
-			_, _ = w.Write(shell)
-			return
-		}
-		files.ServeHTTP(w, r)
 	})
+}
+
+func redirectToHelp(w http.ResponseWriter, r *http.Request) {
+	target := "/docs/help/"
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery
+	}
+	http.Redirect(w, r, target, http.StatusMovedPermanently)
+}
+
+func serveDocs(w http.ResponseWriter, r *http.Request, root fs.FS, files http.Handler) {
+	if strings.HasSuffix(r.URL.Path, "/") {
+		if _, err := fs.Stat(root, strings.TrimPrefix(r.URL.Path, "/")+"index.html"); err != nil {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	files.ServeHTTP(w, r)
+}
+
+func serveShell(w http.ResponseWriter, root fs.FS, home bool) {
+	shell, err := readShell(root, home)
+	if err != nil {
+		http.Error(w, "index.html missing from web bundle", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if !home {
+		w.Header().Set("X-Robots-Tag", "noindex")
+	}
+	_, _ = w.Write(shell)
 }
 
 // LocalQueue runs StatsBook exports in-process instead of through SQS and tracks in-flight jobs for clean shutdown.
