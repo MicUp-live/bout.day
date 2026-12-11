@@ -117,6 +117,38 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
   await deleteBoutDlg.getByRole('button', { name: 'Delete bout' }).click();
   await expect(scratchRow).toHaveCount(0);
 
+  // Ruleset presets: pick Junior flat track, customize one rule, reset, then return to Standard flat track
+  // so the showcase bout is created with the standard rules the later steps expect.
+  const rulesetPicker = boutForm.locator('.ruleset-editor');
+  await expect(rulesetPicker).toBeVisible();
+  await boutForm.getByLabel('Away').selectOption({ label: 'Track Titans' });
+  await rulesetPicker.getByLabel('Preset').selectOption({ label: 'Junior flat track' });
+  await expect(rulesetPicker.locator('.ruleset-summary')).toContainText('sudden scoring');
+  await rulesetPicker.getByLabel('Preset').selectOption({ label: 'Roller Derby Sevens' });
+  await expect(rulesetPicker.locator('.ruleset-summary')).toContainText('1 × 21m · 2m jams · 0 TO / 0 OR · FO 4');
+  await rulesetPicker.getByLabel('Preset').selectOption({ label: 'Short format, 2 × 20' });
+  await expect(rulesetPicker.locator('.ruleset-summary')).toContainText('2 × 20m · 2m jams · 2 TO / 1 OR');
+  await rulesetPicker.getByText('Customize rules').click();
+  await expect(rulesetPicker.getByRole('group', { name: 'Penalties & injuries' })).toBeVisible();
+  await rulesetPicker.getByLabel('Foul-out limit').fill('6');
+  await expect(rulesetPicker.locator('.ruleset-customized')).toBeVisible();
+  await expect(rulesetPicker.getByRole('button', { name: 'Reset to preset' })).toBeVisible();
+  await rulesetPicker.scrollIntoViewIfNeeded();
+  await wt.step(
+    'Ruleset presets and Customize rules on the New bout form',
+    { 'dashboard-rulesets': hnso },
+    {
+      summary: 'Pick a built-in flat-track preset (Standard flat track, Junior flat track, Roller Derby Sevens, Short format 2 × 20, or Single period 1 × 30) and read its summary, such as "2 × 20m · 2m jams · 2 TO / 1 OR". Open Customize rules to change any setting in the grouped panels—Periods & clocks, Timeouts & reviews, Penalties & injuries, and Scoring & roster. Changed rulesets show a Customized badge and a Reset to preset button.',
+      roles: ['hnso'],
+      fullPage: true,
+    },
+  );
+  await rulesetPicker.getByRole('button', { name: 'Reset to preset' }).click();
+  await expect(rulesetPicker.locator('.ruleset-customized')).toHaveCount(0);
+  await expect(rulesetPicker.getByLabel('Foul-out limit')).toHaveValue('7');
+  await rulesetPicker.getByLabel('Preset').selectOption({ label: 'Standard flat track' });
+  await expect(rulesetPicker.locator('.ruleset-summary')).toContainText('2 × 30m · 2m jams · 3 TO / 1 OR');
+
   await boutForm.getByLabel('Away').selectOption({ label: 'Track Titans' });
   await boutForm.getByLabel('Title').fill('Season Opener');
   await boutForm.getByLabel('Venue').fill('Roller Dome');
@@ -137,6 +169,34 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
       roles: ['hnso'],
     },
   );
+
+  // Pre-bout ruleset edit: switch the scheduled bout to Single period 1 × 30, then back to Standard flat track.
+  await boutRow.getByRole('button', { name: 'Edit' }).click();
+  const editBoutDlg = hnso.getByRole('dialog').filter({ has: hnso.getByRole('heading', { name: /Edit bout/ }) });
+  await expect(editBoutDlg).toBeVisible();
+  const editRuleset = editBoutDlg.locator('.ruleset-editor');
+  await expect(editRuleset.getByLabel('Preset')).toHaveValue('standard-flat-track');
+  await editRuleset.getByLabel('Preset').selectOption({ label: 'Single period, 1 × 30' });
+  await expect(editRuleset.locator('.ruleset-summary')).toContainText('1 × 30m · 2m jams · 2 TO / 1 OR');
+  await wt.step(
+    'Pre-bout ruleset change in the Edit bout dialog',
+    { 'dashboard-edit-bout-ruleset': hnso },
+    {
+      summary: 'Until the first jam starts, Edit on a scheduled bout can switch its ruleset preset or customize individual rules. Once the bout is under way the ruleset is shown read-only and locked, while the title, venue, date, sanctioning body, and sponsors stay editable.',
+      roles: ['hnso'],
+    },
+  );
+  await editBoutDlg.getByRole('button', { name: 'Save bout' }).click();
+  await expect(editBoutDlg).toBeHidden();
+  await boutRow.getByRole('button', { name: 'Edit' }).click();
+  await expect(editRuleset.getByLabel('Preset')).toHaveValue('single-period-30');
+  await editRuleset.getByLabel('Preset').selectOption({ label: 'Standard flat track' });
+  await editBoutDlg.getByRole('button', { name: 'Save bout' }).click();
+  await expect(editBoutDlg).toBeHidden();
+  await boutRow.getByRole('button', { name: 'Edit' }).click();
+  await expect(editRuleset.getByLabel('Preset')).toHaveValue('standard-flat-track');
+  await editBoutDlg.getByRole('button', { name: 'Cancel' }).click();
+  await expect(editBoutDlg).toBeHidden();
 
   // =========================================================================
   // CHAPTER 2: Crew Onboarding & Station Locks

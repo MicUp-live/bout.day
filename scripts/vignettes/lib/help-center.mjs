@@ -112,18 +112,18 @@ export const ROLE_GUIDES = [
     'pt pt1 pt2',
     {
       deviceRec: 'Tablet for Both-Teams tracking (pt) so both team rosters and the Needs code (?) resolver stay visible without scrolling; Phone or Tablet for single-team (pt1 / pt2).',
-      summary: 'Zero-scroll 3-tab penalty entry matching referee call order, 20-second quick Undo, and automatic 7-penalty foul-out tracking.',
+      summary: 'Zero-scroll 3-tab penalty entry matching referee call order, 20-second quick Undo, and automatic foul-out tracking at the bout’s ruleset limit (7 penalties by default).',
       intro: [
         'Switch between By Team (Team → # → Code), By Number (# → Team → Code), and By Penalty (Code → # → Team) depending on how refs call penalties.',
         'Not sure of the signal? Tap ? Unknown to log Team + Number immediately and resolve it from the persistent Needs code strip in 1 tap once confirmed—no HNSO needed.',
-        'Every logged penalty also surfaces a 20-second quick Undo bar, and hitting 7 penalties marks foul-out live across Lineup Trackers and the HNSO Hub.',
+        'Every logged penalty also surfaces a 20-second quick Undo bar, and hitting the foul-out limit (7 penalties by default; 4 in Roller Derby Sevens) marks foul-out live across Lineup Trackers and the HNSO Hub.',
       ],
       playbook: [
         'Pick the entry tab that matches your ref crew: By Team (Team → # → Code), By Number (# → Team → Code), or By Penalty (Code → # → Team).',
         'Tap Team, Skater #, and Penalty Code in order — the 3rd tap logs the penalty immediately.',
         'Missed the hand signal? Tap ? Unknown as the code to record Team + # right away, then tap that entry in the Needs code strip later to assign the code in 1 tap.',
         'Wrong tap? Click Undo or Edit in the 20-second quick-fix bar right after logging.',
-        'Watch for the automatic Foul-out badge at 7 penalties — it updates Lineup Trackers, PBT, and the HNSO Hub automatically.',
+        'Watch for the automatic Foul-out badge at the ruleset’s foul-out limit (7 penalties by default) — it updates Lineup Trackers, PBT, and the HNSO Hub automatically.',
       ],
     },
   ),
@@ -134,18 +134,18 @@ export const ROLE_GUIDES = [
     'plt plt1 plt2',
     {
       deviceRec: 'Phone for infield single-team tracking (plt1 / plt2) — lightweight and thumb-friendly at the pivot line; Tablet for solo Both-Teams tracking (plt) to see both rosters at once.',
-      summary: 'Solo or split lineup declarations with a 1-tap Jammer → Pivot → Blocker selector, Injury (Sit 3) lockouts, and foul-out/expulsion cues.',
+      summary: 'Solo or split lineup declarations with a 1-tap Jammer → Pivot → Blocker selector, injury sit-out lockouts (Injury (Sit 3) by default), and foul-out/expulsion cues.',
       intro: [
         'Assign a full 5-skater lineup in 5 taps: the position bar starts on Jammer, auto-advances to Pivot after your first tap, and then stays on Blocker for the remaining skaters.',
-        'Fouled-out, injured (Sit 3), and expelled skaters are clearly flagged on the roster grid.',
-        'Recording an Injury (Sit 3) stops the jam and tracks the 3-jam sit-out automatically.',
+        'Fouled-out, injured (the Injury (Sit 3) button label follows the bout’s ruleset), and expelled skaters are clearly flagged on the roster grid.',
+        'Recording an Injury (Sit 3) stops the jam and tracks the sit-out automatically (3 jams by default, set by the bout’s ruleset).',
       ],
       playbook: [
         'Select your team (if running solo plt) and verify the position brush at the top starts on Jammer.',
         'Tap the Jammer on the roster grid — the brush automatically advances to Pivot.',
         'Tap the Pivot (or tap Blocker in the brush first if the team is skating without a Pivot) — the brush advances to Blocker.',
         'Tap the remaining Blockers (3 with a Pivot, 4 without); tap any assigned skater again to clear them.',
-        'If a jam stops for an injured skater, tap Injury (Sit 3) and tap the skater to record the injury and start their 3-jam sit-out counter.',
+        'If a jam stops for an injured skater, tap Injury (Sit 3) and tap the skater to record the injury and start their sit-out counter.',
       ],
     },
   ),
@@ -228,7 +228,7 @@ export const REFERENCE_GUIDES = [
       <ol class="guide-list">
         <li><strong>Sign in as Head NSO:</strong> Go to <code>/login</code>, create an account with any username (or sign in with password/passkey—existing users can sign in with their previous email as their username), and open your Dashboard. Click your username in the top bar anytime to open <strong>Account &amp; Security</strong> (<code>/profile</code>) to rename your username, add passkeys, save one-time recovery codes, upload a StatsBook template, or permanently delete your account.</li>
         <li><strong>Create &amp; Edit Teams &amp; Sponsors:</strong> Add Home and Away teams with hex colors and skater rosters (<code>number name</code> per line)—use <strong>Edit</strong> anytime to update a team’s name, color, or roster (or <strong>Delete</strong> unused teams). Optionally upload PNG/WebP/JPEG sponsors and edit their name, tier, link, display duration, image, or active state anytime (see <a href="sponsors.html">Sponsors &amp; Placements</a>).</li>
-        <li><strong>Create &amp; Edit the Bout:</strong> Pick Home/Away, venue, and sanctioning body, then open the <strong>Head NSO Hub</strong> (use <strong>← Dashboard</strong> anytime to return; use <strong>Edit</strong> on the Dashboard to fix a bout’s title, venue, date, sanctioning body, or attached sponsors). Need a second Head NSO? Tap <strong>Share HNSO</strong> to add a Co-HNSO by username, or tap <strong>Edit rosters</strong> for last-minute skater changes.</li>
+        <li><strong>Create &amp; Edit the Bout:</strong> Pick Home/Away, venue, and sanctioning body, choose a <a href="rulesets.html">ruleset preset</a> (and customize it if needed), then open the <strong>Head NSO Hub</strong> (use <strong>← Dashboard</strong> anytime to return; use <strong>Edit</strong> on the Dashboard to fix a bout’s title, venue, date, sanctioning body, ruleset while it is still scheduled, or attached sponsors). Need a second Head NSO? Tap <strong>Share HNSO</strong> to add a Co-HNSO by username, or tap <strong>Edit rosters</strong> for last-minute skater changes.</li>
         <li><strong>Onboard Your Crew:</strong> Tap <strong>Show QR</strong> or share the join link and 6-digit PIN from the HNSO Hub. Volunteers pick their station—no accounts needed—and tap <em>Request station</em>. Approve them in one tap.</li>
         <li><strong>Launch Venue Displays:</strong> Click any Display chip (<strong>Arena TV</strong>, <strong>Projector</strong>, <strong>Low-res LED</strong>, or <strong>OBS overlay</strong>) to open full-screen displays in a new tab.</li>
       </ol>
@@ -250,7 +250,7 @@ export const REFERENCE_GUIDES = [
       <h3>Penalties &amp; Lineup</h3>
       <ul class="guide-list">
         <li><strong>Penalty Tracker — Both Teams (<code>pt</code>), Home (<code>pt1</code>), or Away (<code>pt2</code>):</strong> Zero-scroll 3-tab entry matching ref call order—<strong>By Team</strong> (<em>Team → # → Code</em>), <strong>By Number</strong> (<em># → Team → Code</em>), or <strong>By Penalty</strong> (<em>Code → # → Team</em>). Includes a <strong>20-second quick Edit &amp; Undo</strong> bar right after each entry.</li>
-        <li><strong>Lineup Trackers — Both Teams (<code>plt</code>), Home (<code>plt1</code>), or Away (<code>plt2</code>):</strong> Track lineups for one team or both teams by tapping skaters directly—the <strong>Jammer · Pivot · Blocker</strong> selector auto-advances after each tap (tap Blocker if skating no Pivot, or tap an assigned skater again to clear them). Also records jam-stopping <strong>Injury (Sit 3)</strong> sit-outs and shows an automatic <strong>Forfeit warning</strong> if fewer than 6 eligible skaters remain.</li>
+        <li><strong>Lineup Trackers — Both Teams (<code>plt</code>), Home (<code>plt1</code>), or Away (<code>plt2</code>):</strong> Track lineups for one team or both teams by tapping skaters directly—the <strong>Jammer · Pivot · Blocker</strong> selector auto-advances after each tap (tap Blocker if skating no Pivot, or tap an assigned skater again to clear them). Also records jam-stopping <strong>Injury (Sit 3)</strong> sit-outs and shows an automatic <strong>Forfeit warning</strong> if fewer than 6 eligible skaters remain (both follow the bout’s <a href="rulesets.html">ruleset</a>).</li>
       </ul>
       <h3>Penalty Box &amp; Head NSO</h3>
       <ul class="guide-list">
@@ -289,6 +289,68 @@ export const REFERENCE_GUIDES = [
         <li><strong>OBS Corner Bug:</strong> <code>/b/:code?mode=overlay&amp;sponsors=1&amp;corner-bug</code> — Compact stacked TV-style corner scorebug (Home row, Away row, compact clock bar).</li>
       </ul>
     `,
+  },
+  {
+    slug: 'rulesets',
+    title: 'Rulesets & Game Settings',
+    category: 'Reference Guides',
+    summary: 'Built-in flat-track ruleset presets, customizing rules, pre-bout ruleset edits, and the intermission countdown.',
+    body: `
+      <p>Every bout carries its own <strong>ruleset</strong>. The <strong>New bout</strong> form on your Dashboard starts from <strong>Standard flat track</strong>; pick another preset from the <strong>Ruleset</strong> dropdown and the summary line (for example <code>2 × 20m · 2m jams · 2 TO / 1 OR</code>) updates to show its periods, jam length, team timeouts, and official reviews. Scoreboards, NSO consoles, and the Bench Coach view all read their limits from the bout’s ruleset, so foul-out badges, injury sit-out labels, trip buttons, and timeout/review pips match the format you chose.</p>
+      <h3>Built-In Presets</h3>
+      <ul class="guide-list">
+        <li><strong>Standard flat track:</strong> The Rules of Flat Track Roller Derby as played under WFTDA and MRDA — 2 × 30 minute periods, 2 minute jams, 30 second lineups, 3 team timeouts of 60 seconds per game, 1 official review per period, 30 second penalties, and foul-out at 7 penalties.</li>
+        <li><strong>Junior flat track:</strong> The JRDA edition — standard flat-track clocks and timeouts with <strong>Sudden scoring at halftime</strong> (1 minute jams when the lead is 150+ and the trailing team has 25 or fewer) and <strong>Resume jams called off for injury</strong> turned on.</li>
+        <li><strong>Roller Derby Sevens:</strong> 1 × 21 minute period, standard 2 minute jams, no team timeouts or official reviews, foul-out at 4 penalties, and a maximum roster of 7.</li>
+        <li><strong>Short format, 2 × 20:</strong> A short / tournament format — 2 × 20 minute periods, 2 minute jams, 2 team timeouts per game, and 1 official review per period.</li>
+        <li><strong>Single period, 1 × 30:</strong> A single-period / scrimmage format — 1 × 30 minute period, 2 minute jams, 2 team timeouts, and 1 official review.</li>
+      </ul>
+      <h3>Customize Rules</h3>
+      <p>Open <strong>Customize rules</strong> to adjust any setting in minutes or seconds. The fields are grouped:</p>
+      <ul class="guide-list">
+        <li><strong>Periods &amp; clocks:</strong> number of periods, period length, jam length, lineup and overtime lineup, short-period threshold, intermission length, and restarting jam numbers each period.</li>
+        <li><strong>Timeouts &amp; reviews:</strong> team timeouts per game, timeout length, official reviews per period, and the jam-start limit after a timeout.</li>
+        <li><strong>Penalties &amp; injuries:</strong> penalty length, stand cue, foul-out limit (0 turns foul-outs off), injury sit-out jams (0 records injuries without a sit-out), injuries before removal for the period, and resuming jams called off for injury.</li>
+        <li><strong>Scoring &amp; roster:</strong> max points per trip, late score-correction window, sudden scoring at halftime (with its lead, trailing-score, and jam-length settings), forfeit-warning threshold, and max roster size.</li>
+      </ul>
+      <p>Any change from the preset shows a <strong>Customized</strong> badge; <strong>Reset to preset</strong> puts every field back. Only the changed values are saved on top of the preset.</p>
+      <h3>Changing Rules Before the Bout</h3>
+      <p>Click <strong>Edit</strong> on a scheduled bout to switch its preset or customize its rules along with its title, venue, date, and sponsors. The ruleset <strong>locks once the first jam starts</strong>: after that the Edit bout dialog shows it read-only, while the other bout details stay editable.</p>
+      <h3>Intermission Countdown</h3>
+      <p>Between periods, scoreboards show a display-only <strong>Intermission</strong> countdown (15 minutes by default, or untimed when set to 0). Reaching zero never starts a jam or changes the game — officials still start the next period.</p>
+    `,
+    renderExtra(chapters) {
+      const picks = [
+        {
+          matchTitle: /Ruleset presets and Customize rules/,
+          heading: '1. Ruleset Presets & Customize Rules',
+          note: 'Pick a preset on the New bout form and open Customize rules to adjust the grouped settings; changed rulesets show the Customized badge and Reset to preset.',
+        },
+        {
+          matchTitle: /Pre-bout ruleset change/,
+          heading: '2. Pre-Bout Ruleset Change in Edit Bout',
+          note: 'Edit a scheduled bout to switch its ruleset preset or customize rules. The ruleset locks once the first jam starts.',
+        },
+      ];
+      const ch = chapters.find((c) => c.slug === 'pre-bout-setup');
+      if (!ch) return '';
+      const sections = [];
+      for (const p of picks) {
+        const sIdx = ch.steps.findIndex((s) => p.matchTitle.test(s.title));
+        if (sIdx < 0) continue;
+        sections.push(`
+          <section class="step-card" id="ruleset-${sections.length + 1}">
+            <div class="step-head">
+              <h2>${escapeHtml(p.heading)}</h2>
+              <a class="source-link" href="${ch.slug}.html#step-${sIdx + 1}">In Walkthrough: ${escapeHtml(ch.shortTitle || ch.title)} →</a>
+            </div>
+            <p class="step-summary">${escapeHtml(p.note)}</p>
+            ${renderShots(ch.steps[sIdx].shots)}
+          </section>`);
+      }
+      if (!sections.length) return '';
+      return `${renderViewportBar()}${sections.join('\n')}`;
+    },
   },
   {
     slug: 'sponsors',
