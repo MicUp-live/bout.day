@@ -3,11 +3,13 @@ package contracts
 import (
 	"encoding/json"
 	"encoding/xml"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -64,8 +66,12 @@ func TestHomepageIsCrawlableWithoutJavaScript(t *testing.T) {
 		`<link rel="canonical" href="` + siteOrigin + `/" />`,
 		`<meta property="og:title" content="` + homepageTitle + `" />`,
 		`<meta property="og:url" content="` + siteOrigin + `/" />`,
-		`<meta property="og:image" content="` + siteOrigin + `/icon.svg" />`,
-		`<meta name="twitter:card" content="summary" />`,
+		`<meta property="og:image" content="` + siteOrigin + `/og.png" />`,
+		`<meta property="og:image:width" content="1200" />`,
+		`<meta property="og:image:height" content="630" />`,
+		`<meta property="og:image:alt" content="bout.day logo with the text: Free flat track roller derby scoreboard" />`,
+		`<meta name="twitter:card" content="summary_large_image" />`,
+		`<meta name="twitter:image" content="` + siteOrigin + `/og.png" />`,
 		`<meta name="twitter:title" content="` + homepageTitle + `" />`,
 		`<h1><span>bout`,
 		`Free roller derby scoreboard</span></h1>`,
@@ -176,5 +182,40 @@ func TestCloudFrontRewriteMatchesLocalShellRouting(t *testing.T) {
 		if !strings.Contains(tf, want) {
 			t.Fatalf("infra/cloudfront.tf rewrite lacks %q", want)
 		}
+	}
+}
+
+// Story: social platforms fetch the share image as a static PNG, so the built bundle ships web/public/og.png at exactly
+// 1200x630 and the CloudFront rewrite passes .png files through instead of serving the app shell.
+func TestShareImageIsServedAsAPNG(t *testing.T) {
+	f, err := os.Open("../../web/public/og.png")
+	must(t, err)
+	defer f.Close()
+	cfg, err := png.DecodeConfig(f)
+	must(t, err)
+	if cfg.Width != 1200 || cfg.Height != 630 {
+		t.Fatalf("og.png must be 1200x630, got %dx%d", cfg.Width, cfg.Height)
+	}
+	info, err := f.Stat()
+	must(t, err)
+	if info.Size() > 300<<10 {
+		t.Fatalf("og.png should stay under 300 KiB, got %d bytes", info.Size())
+	}
+
+	raw, err := os.ReadFile("../../infra/cloudfront.tf")
+	must(t, err)
+	static := regexp.MustCompile(`if \(/\\/\[\^\\/\]\+\\\.\(([^)]*)\)\$/i\.test\(uri\)\)`).FindSubmatch(raw)
+	if static == nil || !slices.Contains(strings.Split(string(static[1]), "|"), "png") {
+		t.Fatalf("CloudFront rewrite must pass .png files through, got %q", static)
+	}
+
+	site := fstest.MapFS{"index.html": {Data: []byte("<html></html>")}, "og.png": {Data: []byte("png")}}
+	srv := httptest.NewServer(localserver.SPAHandler(site))
+	defer srv.Close()
+	res, err := http.Get(srv.URL + "/og.png")
+	must(t, err)
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "image/png" || res.Header.Get("X-Robots-Tag") != "" {
+		t.Fatalf("/og.png: %d %q robots %q", res.StatusCode, res.Header.Get("Content-Type"), res.Header.Get("X-Robots-Tag"))
 	}
 }
