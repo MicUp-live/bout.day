@@ -2,3 +2,4 @@ User-agent: *
 Allow: /
 
 Sitemap: https://bout.day/sitemap.xml
+Sitemap: https://bout.day/docs/help/sitemap.xml
