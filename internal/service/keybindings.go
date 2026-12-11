@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"jamline/internal/store"
@@ -23,20 +24,45 @@ var KeybindingActionIDs = []string{
 	"sk.away_plus_1", "sk.away_minus_1", "sk.away_trip_4", "sk.away_next_trip",
 }
 
-// KeyComboPattern is copied verbatim into web/src/state/keybindings.js. Modifiers come in Ctrl+Alt+Shift+Meta order before
-// one layout-independent KeyboardEvent.code; Escape and Tab stay reserved for leaving capture and moving focus.
-const KeyComboPattern = `^(Ctrl[+])?(Alt[+])?(Shift[+])?(Meta[+])?(Key[A-Z]|Digit[0-9]|F[1-9]|F1[0-9]|F2[0-4]|Numpad[0-9]|Numpad(Add|Subtract|Multiply|Divide|Decimal|Enter)|Arrow(Up|Down|Left|Right)|Space|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Minus|Equal|BracketLeft|BracketRight|Backslash|Semicolon|Quote|Backquote|Comma|Period|Slash|IntlBackslash)$`
+// A combo is optional modifiers in Ctrl+Alt+Shift+Meta order followed by one layout-independent KeyboardEvent.code; Escape
+// and Tab stay reserved for leaving capture and moving focus. web/src/state/keybindings.js embeds these pieces verbatim.
+const (
+	KeyModifierPattern = `^(Ctrl[+])?(Alt[+])?(Shift[+])?(Meta[+])?`
+	KeyNamedCodes      = "NumpadAdd NumpadSubtract NumpadMultiply NumpadDivide NumpadDecimal NumpadEnter " +
+		"ArrowUp ArrowDown ArrowLeft ArrowRight Space Enter Backspace Delete Insert Home End PageUp PageDown " +
+		"Minus Equal BracketLeft BracketRight Backslash Semicolon Quote Backquote Comma Period Slash IntlBackslash"
+)
+
+var KeyCodePatterns = []string{`^Key[A-Z]$`, `^Digit\d$`, `^F([1-9]|1\d|2[0-4])$`, `^Numpad\d$`}
 
 const MaxKeybindingsBytes = 4 << 10
 
 var (
 	ErrInvalidKeybindings = errors.New("invalid keyboard shortcuts")
-	keyComboRe            = regexp.MustCompile(KeyComboPattern)
+	keyModifierRe         = regexp.MustCompile(KeyModifierPattern)
+	keyCodeRes            = compilePatterns(KeyCodePatterns)
+	keyNamedCodes         = strings.Fields(KeyNamedCodes)
 )
 
 type KeybindingsView struct {
 	Bindings  map[string]string `json:"bindings"`
 	UpdatedAt *time.Time        `json:"updated_at"`
+}
+
+func compilePatterns(patterns []string) []*regexp.Regexp {
+	out := make([]*regexp.Regexp, len(patterns))
+	for i, p := range patterns {
+		out[i] = regexp.MustCompile(p)
+	}
+	return out
+}
+
+func validKeyCombo(combo string) bool {
+	code := keyModifierRe.ReplaceAllString(combo, "")
+	if slices.Contains(keyNamedCodes, code) {
+		return true
+	}
+	return slices.ContainsFunc(keyCodeRes, func(re *regexp.Regexp) bool { return re.MatchString(code) })
 }
 
 func ValidateKeybindings(bindings map[string]string) error {
@@ -57,7 +83,7 @@ func ValidateKeybindings(bindings map[string]string) error {
 		if combo == "" {
 			continue
 		}
-		if !keyComboRe.MatchString(combo) {
+		if !validKeyCombo(combo) {
 			return fmt.Errorf("%w: %q is not a key combo like Ctrl+Shift+KeyT or F13", ErrInvalidKeybindings, combo)
 		}
 		if other, dup := owner[combo]; dup {

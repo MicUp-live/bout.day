@@ -166,8 +166,13 @@ func TestKeybindingRegistryMatchesTheWebStations(t *testing.T) {
 	if !slices.Equal(goIDs, web) {
 		t.Fatalf("action ids drifted:\n go: %v\nweb: %v", goIDs, web)
 	}
-	if !strings.Contains(src, "'"+service.KeyComboPattern+"'") {
-		t.Fatal("web/src/state/keybindings.js must embed service.KeyComboPattern verbatim")
+	for _, pattern := range append([]string{service.KeyModifierPattern}, service.KeyCodePatterns...) {
+		if !strings.Contains(src, "/"+pattern+"/") {
+			t.Fatalf("web/src/state/keybindings.js must embed the key combo pattern %s verbatim", pattern)
+		}
+	}
+	if !strings.Contains(src, "'"+service.KeyNamedCodes+"'") {
+		t.Fatal("web/src/state/keybindings.js must embed service.KeyNamedCodes verbatim")
 	}
 }
 

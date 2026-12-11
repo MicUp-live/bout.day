@@ -2,13 +2,14 @@ import { computed, signal } from '@preact/signals';
 import { useEffect, useRef } from 'preact/hooks';
 import { get, put } from './api.js';
 
-// Copied verbatim from service.KeyComboPattern; tests/contracts fails when the two drift.
-export const COMBO_PATTERN = '^(Ctrl[+])?(Alt[+])?(Shift[+])?(Meta[+])?(Key[A-Z]|Digit[0-9]|F[1-9]|F1[0-9]|F2[0-4]|Numpad[0-9]|Numpad(Add|Subtract|Multiply|Divide|Decimal|Enter)|Arrow(Up|Down|Left|Right)|Space|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Minus|Equal|BracketLeft|BracketRight|Backslash|Semicolon|Quote|Backquote|Comma|Period|Slash|IntlBackslash)$';
+// Embedded verbatim from service.KeyModifierPattern, KeyCodePatterns and KeyNamedCodes; tests/contracts fails when they drift.
+const modifierPrefix = /^(Ctrl[+])?(Alt[+])?(Shift[+])?(Meta[+])?/;
+const codePatterns = [/^Key[A-Z]$/, /^Digit\d$/, /^F([1-9]|1\d|2[0-4])$/, /^Numpad\d$/];
+const namedCodes = new Set('NumpadAdd NumpadSubtract NumpadMultiply NumpadDivide NumpadDecimal NumpadEnter ArrowUp ArrowDown ArrowLeft ArrowRight Space Enter Backspace Delete Insert Home End PageUp PageDown Minus Equal BracketLeft BracketRight Backslash Semicolon Quote Backquote Comma Period Slash IntlBackslash'.split(' '));
 export const MAX_BINDINGS_BYTES = 4096;
 export const CLOCKS_GROUP = 'Clocks (SBO)';
 export const SCORE_GROUP = 'Score (SK)';
 
-const comboRe = new RegExp(COMBO_PATTERN);
 const modifierCode = /^(Control|Shift|Alt|Meta|OS|AltGraph)(Left|Right)?$/;
 const STORAGE_KEY = 'jamline.keybindings';
 const API_PATH = '/api/auth/keybindings';
@@ -70,7 +71,10 @@ export function comboFromEvent(e) {
   return `${e.ctrlKey ? 'Ctrl+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${e.metaKey ? 'Meta+' : ''}${e.code}`;
 }
 
-export const isValidCombo = (combo) => comboRe.test(combo);
+export function isValidCombo(combo) {
+  const code = combo.replace(modifierPrefix, '');
+  return namedCodes.has(code) || codePatterns.some((re) => re.test(code));
+}
 
 function byteLength(text) {
   return new TextEncoder().encode(text).length;
@@ -85,7 +89,7 @@ export function validateBindings(map) {
     if (!actionById.has(id)) return `Unknown action "${id}".`;
     if (typeof combo !== 'string') return `${actionLabel(id)} must be a key combo string.`;
     if (!combo) continue;
-    if (!comboRe.test(combo)) return `"${combo}" is not a key combo like Ctrl+Shift+KeyT or F13.`;
+    if (!isValidCombo(combo)) return `"${combo}" is not a key combo like Ctrl+Shift+KeyT or F13.`;
     if (owner.has(combo)) return `${formatCombo(combo)} is assigned to both ${actionLabel(owner.get(combo))} and ${actionLabel(id)}.`;
     owner.set(combo, id);
   }
