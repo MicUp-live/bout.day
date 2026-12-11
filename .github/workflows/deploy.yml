@@ -1,23 +1,63 @@
 name: Deploy production
 
+# Every push to main (a merged PR) verifies, deploys, then tags and releases, so a tag means "live in production".
+# Manual runs from main re-deploy, preview the plan, or carry the deliberate destructive-change override.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       plan_only:
-        description: Build artifacts and preview the production OpenTofu plan without applying
+        description: Plan and run the destructive-change guard only (no apply, migrate, sync, or release)
         type: boolean
         default: false
+      allow_destructive:
+        description: >-
+          Destructive override. Type exactly "destroy stateful resources" to let the plan delete or replace DSQL,
+          S3, SQS, CloudFront, AppSync, certificates, or SSM parameters.
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
+# One production pipeline at a time, never cancelled mid-deploy. GitHub keeps only the newest pending run, which
+# contains every earlier commit.
 concurrency:
   group: production-deploy
   cancel-in-progress: false
 
 jobs:
+  verify:
+    # Re-run on main: the merged tree is never exactly what the PR tested. Vignettes run in build-docs.
+    name: Verify main
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: jamline
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: jamline
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U jamline -d jamline"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      JAMLINE_DATABASE_URL: postgres://jamline@127.0.0.1:5432/jamline?sslmode=disable
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+      - run: mise run ci:prep
+      - run: mise run check
+      - run: mise run lint:security
+
   build-docs:
     name: Generate Help Center docs
+    needs: verify
     if: ${{ !inputs.plan_only }}
     runs-on: ubuntu-24.04
     services:
@@ -37,8 +77,6 @@ jobs:
       JAMLINE_DATABASE_URL: postgres://jamline@127.0.0.1:5432/jamline?sslmode=disable
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: main
       - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
       - run: mise run ci:prep
       - run: mise run docs:walkthroughs
@@ -50,20 +88,21 @@ jobs:
 
   deploy:
     name: Deploy production
-    needs: build-docs
-    if: ${{ always() && (inputs.plan_only || needs.build-docs.result == 'success') }}
+    needs: [verify, build-docs]
+    if: ${{ always() && needs.verify.result == 'success' && (inputs.plan_only || needs.build-docs.result == 'success') }}
     runs-on: ubuntu-24.04
-    environment: production
+    environment:
+      name: production
+      url: https://bout.day
     permissions:
       contents: read
       id-token: write
     env:
       TF_VAR_alert_email: ${{ secrets.TF_VAR_ALERT_EMAIL }}
       TF_VAR_origin_verify_secret: ${{ secrets.TF_VAR_ORIGIN_VERIFY_SECRET }}
+      ALLOW_DESTRUCTIVE: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_destructive == 'destroy stateful resources' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: main
       - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
       - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
         with:
@@ -75,9 +114,66 @@ jobs:
         with:
           name: help-docs
           path: web/public/docs/help
-      - name: Preview production plan
+      - name: Preview production plan and guard
         if: ${{ inputs.plan_only }}
-        run: mise run infra:plan
+        run: mise run infra:plan && mise run deploy:guard
+      # infra:deploy plans, fails on stateful deletes or replaces before anything is applied or migrated (unless the
+      # override was typed), then applies that saved plan.
       - name: Build and deploy production
         if: ${{ !inputs.plan_only }}
-        run: mise run infra:deploy -- -var-file=prod.tfvars
+        run: mise run infra:deploy
+      - name: Remove plan files
+        if: always()
+        run: rm -f infra/tfplan infra/tfplan.json
+
+  tag:
+    name: Tag release
+    needs: deploy
+    if: ${{ !inputs.plan_only }}
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: ci-tag-main
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      created: ${{ steps.version.outputs.created }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+      - name: Tag version if convco detects a bump
+        id: version
+        run: |
+          set -euo pipefail
+          CURRENT="$(mise exec -- convco version --print-prefix)"
+          NEXT="$(mise exec -- convco version --bump --print-prefix)"
+          echo "convco current=${CURRENT} next=${NEXT}"
+          if [[ "$NEXT" == "$CURRENT" ]]; then
+            echo "No bump-worthy commits since ${CURRENT}; skipping tag."
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git rev-parse -q --verify "refs/tags/${NEXT}" >/dev/null; then
+            echo "Tag ${NEXT} already exists; skipping."
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$NEXT" -m "Release $NEXT"
+          git push origin "refs/tags/${NEXT}"
+          echo "tag=${NEXT}" >> "$GITHUB_OUTPUT"
+          echo "created=true" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Publish offline binary release
+    if: needs.tag.outputs.created == 'true'
+    needs: tag
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
