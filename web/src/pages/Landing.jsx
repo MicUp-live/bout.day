@@ -2,6 +2,10 @@ import { useEffect } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
 import { navigate } from '../main.jsx';
 import { get } from '../state/api.js';
+import { maintainerLeagues } from '../state/maintainerLeagues.js';
+
+const repoUrl = 'https://github.com/MicUp-live/bout.day';
+const costFallback = 'Runs serverless for ~$5/month';
 
 // The server sets the secret-free signed_in cookie alongside the session cookie, so signed-out visitors skip /api/auth/me.
 const hasSignedInHint = () => document.cookie.split(';').some((c) => c.trim() === 'signed_in=1');
@@ -14,6 +18,30 @@ const features = [
   ['Head NSO tools', 'Manage teams, rosters, sponsors and bouts, and share a bout with a co-Head NSO.'],
   ['Built for bout night', 'Keeps working through brief Wi-Fi drops, and collects no personal information.'],
 ];
+
+// cost.json is optional: it is missing offline, in local mode, and before the first monthly run, so any failure keeps the fallback.
+async function fetchCostLine() {
+  const res = await fetch('/cost.json');
+  if (!res.ok) throw new Error('no cost');
+  const { usd } = await res.json();
+  if (typeof usd !== 'number' || !Number.isFinite(usd) || usd < 0) throw new Error('no cost');
+  return `Last month's AWS hosting cost: $${usd.toFixed(2)} (excluding domain)`;
+}
+
+function ExternalLink({ href, children }) {
+  return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+}
+
+function League({ league }) {
+  return (
+    <li>
+      <strong>{`${league.name} (${league.short})`}</strong>
+      <span>{league.note}</span>
+      {league.donate && <ExternalLink href={league.donate.url}>{`Donate (${league.donate.label})`}</ExternalLink>}
+      {league.merch && <ExternalLink href={league.merch.url}>{`Merch (${league.merch.label})`}</ExternalLink>}
+    </li>
+  );
+}
 
 function TrackMark() {
   return (
@@ -34,6 +62,7 @@ function TrackMark() {
 
 export function Landing() {
   const checking = useSignal(hasSignedInHint());
+  const costLine = useSignal(costFallback);
   useEffect(() => {
     if (!checking.value) return undefined;
     let active = true;
@@ -50,6 +79,16 @@ export function Landing() {
       active = false;
     };
   }, []);
+  useEffect(() => {
+    if (checking.value) return undefined;
+    let active = true;
+    fetchCostLine().then((line) => {
+      if (active) costLine.value = line;
+    }, () => {});
+    return () => {
+      active = false;
+    };
+  }, [checking.value]);
   const go = (e) => {
     e.preventDefault();
     const code = new FormData(e.currentTarget).get('code').trim().toUpperCase();
@@ -95,6 +134,27 @@ export function Landing() {
       <p class="landing-foot muted">
         Head NSO? <a href="/login">Sign in</a> to set up teams and bouts, or read the <a href="/docs/help/">help &amp; walkthroughs</a>.
       </p>
+      <section class="landing-community" aria-labelledby="landing-community-title">
+        <h2 id="landing-community-title">Supporting derby</h2>
+        <div>
+          <p class="community-cost">{costLine.value}</p>
+          <p>
+            Covered out of pocket. bout.day is{' '}
+            <ExternalLink href={repoUrl}>free and open source</ExternalLink>
+            , with no ads on officiating screens.
+          </p>
+        </div>
+        <div>
+          <p>Support the non-profit derby leagues of the developers who maintain bout.day</p>
+          <ul class="list-reset">
+            {maintainerLeagues.map((league) => <League key={league.short} league={league} />)}
+          </ul>
+          <p>
+            Help maintain bout.day on GitHub?{' '}
+            <ExternalLink href={repoUrl}>Open a PR to add your non-profit league.</ExternalLink>
+          </p>
+        </div>
+      </section>
     </main>
   );
 }

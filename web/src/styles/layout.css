@@ -95,6 +95,48 @@
     }
   }
 
+  .landing-community {
+    inline-size: 100%;
+    display: grid;
+    gap: 0.35rem 2rem;
+    padding-block-start: 0.85rem;
+    border-block-start: 1px solid var(--line);
+    text-align: start;
+    font-size: 0.82rem;
+    color: var(--muted);
+
+    & h2 {
+      margin: 0;
+      grid-column: 1 / -1;
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+    & p {
+      margin: 0;
+    }
+    & ul {
+      display: grid;
+      gap: 0.3rem;
+      margin-block: 0.3rem;
+    }
+    & li {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0.15rem 0.75rem;
+    }
+    & li strong {
+      color: var(--text);
+    }
+  }
+
+  .community-cost {
+    color: var(--text);
+    font-weight: 600;
+  }
+
   .hero-card {
     inline-size: 100%;
     text-align: start;
@@ -145,7 +187,8 @@
       grid-template-areas:
         'hero features'
         'card features'
-        'foot features';
+        'foot features'
+        'community community';
       justify-items: stretch;
       align-items: center;
       column-gap: 3.5rem;
@@ -167,6 +210,11 @@
       & .landing-foot {
         grid-area: foot;
         align-self: start;
+      }
+      & .landing-community {
+        grid-area: community;
+        grid-template-columns: minmax(0, 22rem) minmax(0, 1fr);
+        column-gap: 3.5rem;
       }
     }
   }

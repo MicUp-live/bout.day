@@ -30,3 +30,24 @@ func TestCostJSONSurvivesDeploysAndIsServedStatically(t *testing.T) {
 		t.Fatalf("CloudFront rewrite must pass .json files through, got %q", static)
 	}
 }
+
+// Story: the homepage's static markup carries the cost fallback and every maintainer league link, so crawlers and
+// no-JavaScript visitors see the same community section the app renders.
+func TestHomepageMarkupListsEveryMaintainerLeague(t *testing.T) {
+	page, err := os.ReadFile("../../web/index.html")
+	must(t, err)
+	leagues, err := os.ReadFile("../../web/src/state/maintainerLeagues.js")
+	must(t, err)
+	urls := regexp.MustCompile(`url: '([^']+)'`).FindAllStringSubmatch(string(leagues), -1)
+	if len(urls) == 0 {
+		t.Fatal("maintainerLeagues.js lists no league links")
+	}
+	for _, u := range urls {
+		if !strings.Contains(string(page), `href="`+u[1]+`" target="_blank" rel="noopener noreferrer"`) {
+			t.Fatalf("web/index.html must link %s with target=_blank and rel=noopener noreferrer", u[1])
+		}
+	}
+	if !strings.Contains(string(page), "Runs serverless for ~$5/month") {
+		t.Fatal("web/index.html must carry the static cost fallback")
+	}
+}
