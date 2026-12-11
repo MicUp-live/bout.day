@@ -8,9 +8,11 @@ start="$(date -u -d "$end -1 month" +%Y-%m-01)"
 month="${start%-01}"
 
 # Cost Explorer lives only in us-east-1, whatever region the job is configured for.
+# Promotional credits are netted into UnblendedCost, so drop Credit and Refund records to report the gross cost.
+filter='{"And":[{"Tags":{"Key":"Project","Values":["JamLine"]}},{"Not":{"Dimensions":{"Key":"RECORD_TYPE","Values":["Credit","Refund"]}}}]}'
 report="$(aws ce get-cost-and-usage --region us-east-1 \
   --time-period "Start=$start,End=$end" --granularity MONTHLY --metrics UnblendedCost \
-  --filter '{"Tags":{"Key":"Project","Values":["JamLine"]}}' --output json)"
+  --filter "$filter" --output json)"
 
 amount="$(jq -r '.ResultsByTime[0].Total.UnblendedCost.Amount // empty' <<<"$report")"
 if [ -z "$amount" ]; then
@@ -19,9 +21,9 @@ if [ -z "$amount" ]; then
 fi
 
 cost="$(jq -n --arg month "$month" --arg updated "$(date -u +%F)" --arg amount "$amount" \
-  '{month: $month, usd: (($amount | tonumber) * 100 | round / 100), updated_at: $updated}')"
-if [ "$(jq '.usd == 0' <<<"$cost")" = true ]; then
-  echo "::warning::Cost Explorer reports \$0 for $month with tag Project=JamLine; skipping the upload. If this is unexpected, the Project cost allocation tag may not be active yet."
+  '{month: $month, usd: ((($amount | tonumber) * 100 | round / 100) + 0), updated_at: $updated}')"
+if [ "$(jq '.usd <= 0' <<<"$cost")" = true ]; then
+  echo "::warning::Cost Explorer reports $(jq -r .usd <<<"$cost") USD for $month with tag Project=JamLine before credits and refunds; skipping the upload. If this is unexpected, the Project cost allocation tag may not be active yet."
   exit 0
 fi
 

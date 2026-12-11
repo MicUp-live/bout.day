@@ -51,3 +51,14 @@ func TestHomepageMarkupListsEveryMaintainerLeague(t *testing.T) {
 		t.Fatal("web/index.html must carry the static cost fallback")
 	}
 }
+
+// Story: promotional credits net out of UnblendedCost, so the monthly hosting-cost query keeps the Project=JamLine tag
+// filter and excludes Credit and Refund records, reporting what hosting costs before credits.
+func TestCostQueryReportsCostBeforeCredits(t *testing.T) {
+	raw, err := os.ReadFile("../../mise-tasks/infra/update-cost")
+	must(t, err)
+	want := `{"And":[{"Tags":{"Key":"Project","Values":["JamLine"]}},{"Not":{"Dimensions":{"Key":"RECORD_TYPE","Values":["Credit","Refund"]}}}]}`
+	if !strings.Contains(string(raw), want) {
+		t.Fatalf("mise-tasks/infra/update-cost must query Cost Explorer with filter %s", want)
+	}
+}
