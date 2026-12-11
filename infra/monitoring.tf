@@ -1,7 +1,8 @@
-#trivy:ignore:AVD-AWS-0136 AWS-managed alias/aws/sns encrypts alerts at rest without $1/mo KMS CMK cost.
+# CloudWatch alarms cannot publish to a topic encrypted with alias/aws/sns: its key policy cannot grant
+# cloudwatch.amazonaws.com, so every alarm notification would fail silently.
+#trivy:ignore:AVD-AWS-0095 CloudWatch alarms cannot use alias/aws/sns; alarm payloads hold no secrets and a CMK costs $1/mo.
 resource "aws_sns_topic" "alerts" {
-  name              = "${local.name_prefix}-alerts"
-  kms_master_key_id = "alias/aws/sns"
+  name = "${local.name_prefix}-alerts"
 }
 
 resource "aws_sns_topic_subscription" "alert_email" {
