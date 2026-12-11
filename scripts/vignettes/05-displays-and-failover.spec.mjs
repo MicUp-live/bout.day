@@ -173,7 +173,7 @@ test('all venue/broadcast displays, intermission sponsors, offline outbox flush,
   await clock.getByRole('button', { name: 'Set', exact: true }).click();
   await expect(fans.phone.getByText(/^0:00$/).first()).toBeVisible();
   await clock.getByRole('button', { name: 'End timeout' }).click();
-  await expect(fans.phone.getByText(/Intermission/)).toBeVisible();
+  await expect(fans.phone.locator('.phase-line', { hasText: 'Intermission' })).toBeVisible();
   await expect(fans.arena.getByTestId('sponsor-full')).toBeVisible();
 
   // Switch back to displays-and-broadcast? No — keep Intermission sponsor step cleanly in displays-and-broadcast by capturing it right after, or document it in displays-and-broadcast?

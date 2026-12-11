@@ -3,6 +3,7 @@ import { useSignal, useSignalEffect } from '@preact/signals';
 import { get, post, api } from '../state/api.js';
 import { navigate } from '../main.jsx';
 import { releaseAccountKeybindings, syncAccountKeybindings } from '../state/keybindings.js';
+import { RulesetEditor, STANDARD_PRESET_ID, rulesetOverrides } from '../components/RulesetEditor.jsx';
 
 const tiers = ['presenting', 'intermission', 'banner', 'ticker'];
 
@@ -47,6 +48,9 @@ export function Dashboard() {
   const editBoutBody = useSignal('');
   const editBoutSponsors = useSignal([]);
   const editBoutDialog = useRef(null);
+  const editBoutRuleset = useSignal({ presetId: STANDARD_PRESET_ID, rules: null });
+  const presets = useSignal([]);
+  const newRuleset = useSignal({ presetId: STANDARD_PRESET_ID, rules: null });
   const deletingBout = useSignal(null);
   const deleteBoutDialog = useRef(null);
   const editingSponsor = useSignal(null);
@@ -64,7 +68,10 @@ export function Dashboard() {
       .then((u) => {
         me.value = u;
         void syncAccountKeybindings();
-        return Promise.all([reloadTeams(), reloadBouts(), reloadSponsors()]);
+        return Promise.all([reloadTeams(), reloadBouts(), reloadSponsors(), get('/api/rulesets')]);
+      })
+      .then(([, , , p]) => {
+        presets.value = p;
       })
       .catch((err) => {
         if (err.status === 401) {
@@ -128,12 +135,21 @@ export function Dashboard() {
     editBoutDate.value = b.event_date ?? '';
     editBoutBody.value = b.sanctioning_body ?? '';
     editBoutSponsors.value = [...(b.sponsor_ids ?? [])];
+    editBoutRuleset.value = { presetId: b.ruleset_id || STANDARD_PRESET_ID, rules: b.ruleset ?? null };
     editBoutDialog.current?.showModal();
   };
 
   const toggleEditBoutSponsor = (id) => {
     const cur = editBoutSponsors.value;
     editBoutSponsors.value = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+  };
+
+  // editedRuleset sends the ruleset only when it changed, so saving a started bout's details never trips the ruleset lock.
+  const editedRuleset = (b) => {
+    const { presetId, rules } = editBoutRuleset.value;
+    if (b.status !== 'scheduled' || !rules) return {};
+    const unchanged = presetId === b.ruleset_id && JSON.stringify(rules) === JSON.stringify(b.ruleset);
+    return unchanged ? {} : { ruleset_id: presetId, ruleset_overrides: rulesetOverrides(presets.value, presetId, rules) };
   };
 
   const saveBout = async (e) => {
@@ -150,6 +166,7 @@ export function Dashboard() {
           event_date: editBoutDate.value,
           sanctioning_body: editBoutBody.value.trim(),
           sponsor_ids: editBoutSponsors.value,
+          ...editedRuleset(b),
         },
       });
       await reloadBouts();
@@ -212,8 +229,11 @@ export function Dashboard() {
     await post('/api/bouts', {
       home_team_id: f.get('home'), away_team_id: f.get('away'), title: f.get('title'), venue: f.get('venue'),
       event_date: f.get('date'), sanctioning_body: f.get('body'), sponsor_ids: f.getAll('sponsor'),
+      ruleset_id: newRuleset.value.presetId,
+      ruleset_overrides: rulesetOverrides(presets.value, newRuleset.value.presetId, newRuleset.value.rules),
     });
     await reloadBouts();
+    newRuleset.value = { presetId: STANDARD_PRESET_ID, rules: null };
   });
 
   const createSponsor = guard(async (f) => {
@@ -369,6 +389,14 @@ export function Dashboard() {
               </datalist>
             </label>
           </div>
+          {presets.value.length > 0 && (
+            <RulesetEditor
+              presets={presets.value}
+              presetId={newRuleset.value.presetId}
+              rules={newRuleset.value.rules}
+              onChange={(v) => (newRuleset.value = v)}
+            />
+          )}
           {sponsors.value.length > 0 && (
             <fieldset class="dash-sponsors-pick">
               <legend>Sponsors</legend>
@@ -580,6 +608,15 @@ export function Dashboard() {
                 />
               </label>
             </div>
+            {presets.value.length > 0 && (
+              <RulesetEditor
+                presets={presets.value}
+                presetId={editBoutRuleset.value.presetId}
+                rules={editBoutRuleset.value.rules}
+                onChange={(v) => (editBoutRuleset.value = v)}
+                readOnly={editingBout.value.status !== 'scheduled'}
+              />
+            )}
             {sponsors.value.length > 0 && (
               <fieldset class="dash-sponsors-pick">
                 <legend>Sponsors</legend>

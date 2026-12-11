@@ -206,7 +206,7 @@ func (g *Game) restoreBoxServedAnchors(saved []BoxTrip, checkAtMs int64) {
 			trip.Served = ClockAnchor{}
 		}
 		if trip.Standing && !trip.Ended && !trip.InQueue {
-			trip.standingViolation = trip.RemainingMs(checkAtMs) > standingCueWindowMs
+			trip.standingViolation = trip.RemainingMs(checkAtMs) > g.rules.PenaltyStandingCueMs
 			trip.TimingStopped = trip.manualStop || trip.standingViolation
 		}
 	}
@@ -234,7 +234,7 @@ func (g *Game) requeueOverflowBlockers(saved []BoxTrip, checkAtMs int64, jamActi
 	// Enforce the 2-Blocker seat cap even when a standing trip's seat was taken and reclaimed during the undone transition.
 	for i := len(g.boxTrips) - 1; i >= 0; i-- {
 		trip := &g.boxTrips[i]
-		if trip.Standing && trip.RemainingMs(checkAtMs) <= standingCueWindowMs {
+		if trip.Standing && trip.RemainingMs(checkAtMs) <= g.rules.PenaltyStandingCueMs {
 			continue
 		}
 		if g.isOverflowBlockerSeat(trip, checkAtMs) {

@@ -4,6 +4,7 @@ import { pinnedTeam } from './roles.js';
 import { useResponsiveTablist } from './useResponsiveTablist.js';
 import { ariaShortcuts, SCORE_GROUP, useKeymap } from '../../state/keybindings.js';
 import { ShortcutsButton } from '../../components/KeybindingsDialog.jsx';
+import { maxTripPoints, rulesOf } from '../../state/rules.js';
 
 function formatTripCell(t, tripNum, tripsLen, starPassTrip, immediate) {
   const before = t.before_star_pass ?? 0;
@@ -103,16 +104,16 @@ function teamKeyHandlers(ctx, team) {
     const s = ctx.store.state.value;
     const c = s && tripControls(ctx, s, team);
     if (!c?.jam || s.jam === 0) return false;
-    return fn(c);
+    return fn({ ...c, cap: maxTripPoints(rulesOf(s)) });
   };
   return {
     [`sk.${team}_lead`]: act(({ jam, send }) => send('set_lead', { value: !jam.lead })),
     [`sk.${team}_lost`]: act(({ jam, send }) => send('set_lost', { value: !jam.lost })),
     [`sk.${team}_calloff`]: act(({ jam, send }) => send('set_calloff', { value: !jam.calloff })),
     [`sk.${team}_star_pass`]: act(({ jam, trip, send }) => (jam.star_pass_trip > 0 ? send('clear_star_pass') : send('record_star_pass', { trip }))),
-    [`sk.${team}_plus_1`]: act(({ segmentPts, setPoints }) => setPoints(Math.min(4, segmentPts + 1))),
+    [`sk.${team}_plus_1`]: act(({ segmentPts, setPoints, cap }) => setPoints(Math.min(cap, segmentPts + 1))),
     [`sk.${team}_minus_1`]: act(({ segmentPts, setPoints }) => setPoints(Math.max(0, segmentPts - 1))),
-    [`sk.${team}_trip_4`]: act(({ setPoints }) => setPoints(4)),
+    [`sk.${team}_trip_4`]: act(({ setPoints, cap }) => setPoints(cap)),
     [`sk.${team}_next_trip`]: act(({ trip, send }) => send('advance_trip', { trip })),
   };
 }
@@ -138,6 +139,7 @@ function TeamScorer({ ctx, s, team, info, compact, tabId, panelId }) {
   }
   const { trip, afterStar, tripPts, send, setPoints } = tripControls(ctx, s, team);
   const toggle = (type, value) => send(type, { value: !value });
+  const cap = maxTripPoints(rulesOf(s));
 
   return (
     <div
@@ -162,9 +164,9 @@ function TeamScorer({ ctx, s, team, info, compact, tabId, panelId }) {
         <button type="button" aria-pressed={jam.calloff} aria-keyshortcuts={ariaShortcuts(`sk.${team}_calloff`)} onClick={() => toggle('set_calloff', jam.calloff)}>Call off</button>
         <button type="button" aria-pressed={jam.injury} onClick={() => toggle('set_scoresheet_injury', jam.injury)}>Injury</button>
       </div>
-      <div class="nso-grid points">
-        {[0, 1, 2, 3, 4].map((n) => (
-          <button key={n} type="button" aria-pressed={tripPts === n} aria-keyshortcuts={n === 4 ? ariaShortcuts(`sk.${team}_trip_4`) : undefined}
+      <div class="nso-grid points" style={{ '--trip-cols': cap + 1 }}>
+        {Array.from({ length: cap + 1 }, (_, n) => (
+          <button key={n} type="button" aria-pressed={tripPts === n} aria-keyshortcuts={n === cap ? ariaShortcuts(`sk.${team}_trip_4`) : undefined}
             onClick={() => setPoints(n)}>{n}</button>
         ))}
       </div>

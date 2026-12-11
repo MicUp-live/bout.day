@@ -3,6 +3,16 @@ import { useSignal } from '@preact/signals';
 import { pinnedTeam } from './roles.js';
 import { bindDialogLightDismiss } from '../../components/dialogLightDismiss.js';
 import { useResponsiveTablist } from './useResponsiveTablist.js';
+import { rulesOf } from '../../state/rules.js';
+
+function injuryDescription(teamName, sitOut) {
+  if (sitOut <= 0) return `Records the ${teamName} skater's injury (and stops the jam if currently running).`;
+  return `Marks the ${teamName} skater ineligible for the next ${sitOut} ${sitOut === 1 ? 'jam' : 'jams'} (and stops the jam if currently running).`;
+}
+
+function injuryLabel(rules) {
+  return rules.injury_sit_out_jams > 0 ? `Injury (Sit ${rules.injury_sit_out_jams})` : 'Injury';
+}
 
 export function lineupTarget(s) {
   if (s.phase === 'scheduled') return { period: 1, jam: 1 };
@@ -64,14 +74,14 @@ function TeamLineupPanel({
           <div class="row">
             <span class="badge">{count}/5</span>
             {canRecordInjury && (
-              <button type="button" class="btn-compact danger" onClick={() => onOpenInjury(team)}>Injury (Sit 3)</button>
+              <button type="button" class="btn-compact danger" onClick={() => onOpenInjury(team)}>{injuryLabel(rulesOf(s))}</button>
             )}
           </div>
         </div>
       )}
 
       {forfeitWarning && (
-        <p class="error" role="alert">Forfeit warning: fewer than 6 eligible skaters remaining.</p>
+        <p class="error" role="alert">Forfeit warning: fewer than {rulesOf(s).min_eligible_skaters} eligible skaters remaining.</p>
       )}
 
       <div class="plt-modes" role="radiogroup" aria-label={`${teamInfo?.name ?? team} lineup position`}>
@@ -135,7 +145,7 @@ function applyLineupPick(cur, skaterId, pos) {
 }
 
 // Plt records jam lineups (one team on plt1/plt2 or both teams on plt) via a 1-tap position brush that
-// auto-advances Jammer -> Pivot -> Blocker per team, plus jam-stopping Injury (Sit 3).
+// auto-advances Jammer -> Pivot -> Blocker per team, plus jam-stopping injuries with the ruleset's sit-out.
 export function Plt({ ctx, role }) {
   const lockedTeam = pinnedTeam[role] ?? null;
   const activeTeam = useSignal(lockedTeam ?? 'home');
@@ -151,6 +161,8 @@ export function Plt({ ctx, role }) {
   if (!s || !nso) return null;
 
   const target = lineupTarget(s);
+  const rules = rulesOf(s);
+  const sitOut = rules.injury_sit_out_jams;
   const canRecordInjury = s.jam > 0 && s.phase !== 'scheduled' && s.phase !== 'regulation_ended';
   const countOf = (t) => Object.keys(picks.value[t] ?? {}).length;
 
@@ -198,7 +210,7 @@ export function Plt({ ctx, role }) {
       <div class="row" style={{ justifyContent: 'space-between' }}>
         <h2>Lineup · P{target.period} J{target.jam}</h2>
         {lockedTeam && canRecordInjury && (
-          <button type="button" class="btn-compact danger" onClick={() => openInjury(lockedTeam)}>Injury (Sit 3)</button>
+          <button type="button" class="btn-compact danger" onClick={() => openInjury(lockedTeam)}>{injuryLabel(rules)}</button>
         )}
       </div>
 
@@ -284,9 +296,9 @@ export function Plt({ ctx, role }) {
 
       <dialog ref={bindDialogLightDismiss(injuryDialog)} aria-label="record skater injury" closedby="any">
         <form class="stack" onSubmit={recordInjury}>
-          <h2>Record Injury (3-Jam Sit-Out)</h2>
+          <h2>{sitOut > 0 ? `Record Injury (${sitOut}-Jam Sit-Out)` : 'Record Injury'}</h2>
           <p class="muted">
-            Marks the {nso.teams[injuryTeam.value]?.name ?? injuryTeam.value} skater ineligible for the next 3 jams (and stops the jam if currently running).
+            {injuryDescription(nso.teams[injuryTeam.value]?.name ?? injuryTeam.value, sitOut)}
           </p>
           <label class="stack">
             <span>Injured skater</span>

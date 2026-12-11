@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 var (
 	ErrTooManyOpenBouts = errors.New("this account already has the maximum number of open bouts; finalize one first")
 	ErrTeamInUse        = errors.New("team is used by an existing bout; delete that bout first")
+	ErrBoutStarted      = errors.New("the bout has started; its ruleset can no longer change")
 )
 
 // maxOpenBoutsPerOwner caps scheduled+live bouts per account so one account cannot run up shared hosting spend.
@@ -250,23 +252,27 @@ type BoutUpdateInput struct {
 	EventDate       string    `json:"event_date"`
 	SanctioningBody string    `json:"sanctioning_body"`
 	SponsorIDs      *[]string `json:"sponsor_ids,omitempty"`
+	// RulesetID and RulesetOverride replace the ruleset only while the bout is still scheduled; overrides alone keep the current id.
+	RulesetID       *string         `json:"ruleset_id,omitempty"`
+	RulesetOverride json.RawMessage `json:"ruleset_overrides,omitempty"`
 }
 
 type BoutView struct {
-	ID              string   `json:"bout_id"`
-	ShortCode       string   `json:"short_code"`
-	JoinPIN         string   `json:"join_pin"`
-	HomeTeamID      string   `json:"home_team_id"`
-	AwayTeamID      string   `json:"away_team_id"`
-	Title           string   `json:"title"`
-	Venue           string   `json:"venue"`
-	EventDate       string   `json:"event_date,omitempty"`
-	SanctioningBody string   `json:"sanctioning_body"`
-	RulesetID       string   `json:"ruleset_id"`
-	Status          string   `json:"status"`
-	CreatedAt       string   `json:"created_at"`
-	Shared          bool     `json:"shared,omitempty"`
-	SponsorIDs      []string `json:"sponsor_ids,omitempty"`
+	ID              string          `json:"bout_id"`
+	ShortCode       string          `json:"short_code"`
+	JoinPIN         string          `json:"join_pin"`
+	HomeTeamID      string          `json:"home_team_id"`
+	AwayTeamID      string          `json:"away_team_id"`
+	Title           string          `json:"title"`
+	Venue           string          `json:"venue"`
+	EventDate       string          `json:"event_date,omitempty"`
+	SanctioningBody string          `json:"sanctioning_body"`
+	RulesetID       string          `json:"ruleset_id"`
+	Ruleset         *engine.Ruleset `json:"ruleset,omitempty"`
+	Status          string          `json:"status"`
+	CreatedAt       string          `json:"created_at"`
+	Shared          bool            `json:"shared,omitempty"`
+	SponsorIDs      []string        `json:"sponsor_ids,omitempty"`
 }
 
 type CoHNSOView struct {
@@ -276,11 +282,15 @@ type CoHNSOView struct {
 }
 
 func boutView(b store.Bout) BoutView {
-	return BoutView{
+	v := BoutView{
 		ID: b.ID, ShortCode: b.ShortCode, JoinPIN: b.JoinPIN, HomeTeamID: b.HomeTeamID, AwayTeamID: b.AwayTeamID, Title: b.Title,
 		Venue: b.Venue, EventDate: b.EventDate, SanctioningBody: b.SanctioningBody, RulesetID: b.RulesetID, Status: b.Status,
 		CreatedAt: b.CreatedAt.UTC().Format(time.RFC3339),
 	}
+	if rules, err := loadRules(b); err == nil {
+		v.Ruleset = &rules
+	}
+	return v
 }
 
 // Short codes skip 0/O/1/I/L so a code read off an arena screen or a printed QR caption cannot be mistyped.
@@ -304,20 +314,27 @@ func leftPad(s string, n int) string {
 	return strings.Repeat("0", max(0, n-len(s))) + s
 }
 
-// buildRuleset applies data-driven overrides onto the standard flat-track root ruleset; the engine validates the result.
-func buildRuleset(override json.RawMessage) (engine.Ruleset, error) {
-	rules := engine.StandardFlatTrackRules()
-	if len(override) > 0 && string(override) != "null" {
-		dec := json.NewDecoder(strings.NewReader(string(override)))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&rules); err != nil {
-			return engine.Ruleset{}, ErrInvalidInput
-		}
+func rulesetPresets() []engine.RulesetPreset {
+	return engine.RulesetPresets()
+}
+
+// buildRuleset resolves the preset, or the standard root ruleset for a custom id, and applies data-driven overrides; the engine validates the result.
+func buildRuleset(rulesetID string, override json.RawMessage) (engine.Ruleset, string, error) {
+	if rulesetID == "" {
+		rulesetID = engine.StandardFlatTrackPresetID
 	}
-	if _, err := engine.NewGame(rules); err != nil {
-		return engine.Ruleset{}, ErrInvalidInput
+	if !boutKey.MatchString(rulesetID) {
+		return engine.Ruleset{}, "", ErrInvalidInput
 	}
-	return rules, nil
+	rules, err := engine.ResolveRuleset(rulesetID, override)
+	if err != nil {
+		return engine.Ruleset{}, "", ErrInvalidInput
+	}
+	rulesJSON, err := json.Marshal(rules)
+	if err != nil {
+		return engine.Ruleset{}, "", err
+	}
+	return rules, string(rulesJSON), nil
 }
 
 type parsedBoutInput struct {
@@ -339,23 +356,13 @@ func parseBoutInput(in BoutInput) (parsedBoutInput, error) {
 			return parsedBoutInput{}, ErrInvalidInput
 		}
 	}
-	rules, err := buildRuleset(in.RulesetOverride)
+	rules, rulesJSON, err := buildRuleset(in.RulesetID, in.RulesetOverride)
 	if err != nil {
 		return parsedBoutInput{}, err
 	}
-	rulesJSON, err := json.Marshal(rules)
-	if err != nil {
-		return parsedBoutInput{}, err
-	}
-	rulesetID := in.RulesetID
-	if rulesetID == "" {
-		rulesetID = "standard-flat-track"
-	}
-	if !boutKey.MatchString(rulesetID) {
-		return parsedBoutInput{}, ErrInvalidInput
-	}
+	rulesetID := cmp.Or(in.RulesetID, engine.StandardFlatTrackPresetID)
 	return parsedBoutInput{
-		title: title, venue: venue, body: body, rulesetID: rulesetID, rules: rules, rulesJSON: string(rulesJSON),
+		title: title, venue: venue, body: body, rulesetID: rulesetID, rules: rules, rulesJSON: rulesJSON,
 	}, nil
 }
 
@@ -487,6 +494,49 @@ func (s *Service) seedInitialBoutState(ctx context.Context, tx store.Tx, bout st
 	return seeded.persist(ctx, tx, bout.ID, p)
 }
 
+// replaceBoutRuleset re-seeds the clocks and timeout allowances of a scheduled bout from a new ruleset, keeping its rosters.
+func replaceBoutRuleset(ctx context.Context, tx store.Tx, b *store.Bout, in BoutUpdateInput) error {
+	rulesetID := b.RulesetID
+	if in.RulesetID != nil {
+		rulesetID = cmp.Or(*in.RulesetID, engine.StandardFlatTrackPresetID)
+	}
+	rules, rulesJSON, err := buildRuleset(rulesetID, in.RulesetOverride)
+	if err != nil {
+		return err
+	}
+	if b.Status != store.BoutScheduled {
+		return ErrBoutStarted
+	}
+	live, err := loadBout(ctx, tx, *b)
+	if err != nil {
+		return err
+	}
+	before := live.project(*b)
+	if err := live.game.ReplaceRules(rules); errors.Is(err, engine.ErrInvalidTransition) {
+		return ErrBoutStarted
+	} else if err != nil {
+		return ErrInvalidInput
+	}
+	if err := tx.UpdateBoutRuleset(ctx, b.ID, rulesetID, rulesJSON); err != nil {
+		return err
+	}
+	b.RulesetID, b.RulesetJSON = rulesetID, rulesJSON
+	after := live.project(*b)
+	if err := writeProjection(ctx, tx, b.ID, before, after); err != nil {
+		return err
+	}
+	if err := live.persist(ctx, tx, b.ID, after); err != nil {
+		return err
+	}
+	st := live.game.State()
+	for i, id := range []string{b.HomeTeamID, b.AwayTeamID} {
+		if err := tx.UpdateBoutTeam(ctx, b.ID, store.BoutTeam{TeamID: id, TimeoutsLeft: st.Teams[i].TimeoutsLeft, ReviewsLeft: st.Teams[i].ReviewsLeft}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func ownedBout(ctx context.Context, tx store.Tx, sess Session, boutID string, lock bool) (store.Bout, error) {
 	var b store.Bout
 	var err error
@@ -578,48 +628,64 @@ func (s *Service) Bout(ctx context.Context, sess Session, boutID string) (BoutVi
 	return v, err
 }
 
-func (s *Service) UpdateBout(ctx context.Context, sess Session, boutID string, in BoutUpdateInput) (BoutView, error) {
+func updatedBoutSponsors(ctx context.Context, tx store.Tx, sess Session, boutID string, ids *[]string) ([]string, error) {
+	if ids == nil {
+		return tx.BoutSponsorIDs(ctx, boutID)
+	}
+	dedup := slices.Compact(slices.Clone(*ids))
+	for _, id := range dedup {
+		if _, err := tx.Sponsor(ctx, sess.UserID, id); err != nil {
+			return nil, ErrNotFound
+		}
+	}
+	if err := tx.ReplaceBoutSponsors(ctx, boutID, sess.UserID, dedup); err != nil {
+		return nil, err
+	}
+	return dedup, nil
+}
+
+func cleanBoutUpdate(in BoutUpdateInput) (title, venue, body string, err error) {
 	title, ok1 := cleanText(in.Title, 120)
 	venue, ok2 := cleanText(in.Venue, 120)
 	body, ok3 := cleanText(in.SanctioningBody, 64)
 	if !ok1 || !ok2 || !ok3 || (in.EventDate != "" && !eventDate.MatchString(in.EventDate)) {
-		return BoutView{}, ErrInvalidInput
+		return "", "", "", ErrInvalidInput
 	}
 	if in.EventDate != "" {
 		if _, err := time.Parse(time.DateOnly, in.EventDate); err != nil {
-			return BoutView{}, ErrInvalidInput
+			return "", "", "", ErrInvalidInput
 		}
 	}
 	if in.SponsorIDs != nil && len(*in.SponsorIDs) > 50 {
-		return BoutView{}, ErrInvalidInput
+		return "", "", "", ErrInvalidInput
+	}
+	return title, venue, body, nil
+}
+
+func (s *Service) UpdateBout(ctx context.Context, sess Session, boutID string, in BoutUpdateInput) (BoutView, error) {
+	title, venue, body, err := cleanBoutUpdate(in)
+	if err != nil {
+		return BoutView{}, err
 	}
 	var v BoutView
-	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		b, err := ownedBout(ctx, tx, sess, boutID, false)
+	err = s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		changesRules := in.RulesetID != nil || len(in.RulesetOverride) > 0
+		b, err := ownedBout(ctx, tx, sess, boutID, changesRules)
 		if err != nil {
 			return err
+		}
+		if changesRules {
+			if err := replaceBoutRuleset(ctx, tx, &b, in); err != nil {
+				return err
+			}
 		}
 		if err := tx.UpdateBout(ctx, boutID, title, venue, in.EventDate, body); err != nil {
 			return err
 		}
 		b.Title, b.Venue, b.EventDate, b.SanctioningBody = title, venue, in.EventDate, body
-		var sponsorIDs []string
-		if in.SponsorIDs != nil {
-			dedup := slices.Compact(slices.Clone(*in.SponsorIDs))
-			for _, id := range dedup {
-				if _, err := tx.Sponsor(ctx, sess.UserID, id); err != nil {
-					return ErrNotFound
-				}
-			}
-			if err := tx.ReplaceBoutSponsors(ctx, boutID, sess.UserID, dedup); err != nil {
-				return err
-			}
-			sponsorIDs = dedup
-		} else {
-			sponsorIDs, err = tx.BoutSponsorIDs(ctx, boutID)
-			if err != nil {
-				return err
-			}
+		sponsorIDs, err := updatedBoutSponsors(ctx, tx, sess, boutID, in.SponsorIDs)
+		if err != nil {
+			return err
 		}
 		v = boutView(b)
 		v.Shared = b.OwnerID != sess.UserID
@@ -627,6 +693,21 @@ func (s *Service) UpdateBout(ctx context.Context, sess Session, boutID string, i
 		return nil
 	})
 	return v, err
+}
+
+// readyStatsbookKey is the stored export object to remove with its bout, or "" when none is ready.
+func readyStatsbookKey(ctx context.Context, tx store.Tx, boutID string) (string, error) {
+	exp, err := tx.StatsbookExport(ctx, boutID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if exp.Status == store.ExportReady {
+		return exp.S3Key, nil
+	}
+	return "", nil
 }
 
 func (s *Service) DeleteBout(ctx context.Context, sess Session, boutID string) error {
@@ -640,11 +721,8 @@ func (s *Service) DeleteBout(ctx context.Context, sess Session, boutID string) e
 		if err != nil {
 			return err
 		}
-		if exp, err := tx.StatsbookExport(ctx, boutID); err == nil {
-			if exp.Status == store.ExportReady && exp.S3Key != "" {
-				statsbookKey = exp.S3Key
-			}
-		} else if !errors.Is(err, store.ErrNotFound) {
+		statsbookKey, err = readyStatsbookKey(ctx, tx, boutID)
+		if err != nil {
 			return err
 		}
 		return tx.DeleteBout(ctx, boutID)

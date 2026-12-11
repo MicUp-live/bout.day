@@ -1,0 +1,255 @@
+package contracts
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"testing"
+
+	"jamline/internal/engine"
+	"jamline/internal/service"
+)
+
+// Story: the Create bout form lists every preset with the exact rules it will start from.
+func TestRulesetPresetsAreListedForTheBoutForm(t *testing.T) {
+	b := newBackend(t)
+	var presets []engine.RulesetPreset
+	b.browser(t).into(b.browser(t).get("/api/rulesets"), &presets)
+	byID := presetsByID(t, presets)
+	if len(presets) == 0 || presets[0].ID != engine.StandardFlatTrackPresetID || byID["standard-flat-track"] != engine.StandardFlatTrackRules() {
+		t.Fatalf("standard flat track must come first and match the root ruleset, got %+v", presets)
+	}
+	if jr := byID["jrda-flat-track"]; !jr.SuddenScoring || !jr.InjuryContinuation || jr.PeriodDurationMs != 30*60_000 {
+		t.Fatalf("JRDA turns on sudden scoring and injury continuation, got %+v", jr)
+	}
+	if s := byID["sevens"]; s.Periods != 1 || s.PeriodDurationMs != 21*60_000 || s.TeamTimeouts != 0 || s.OfficialReviewsPerPeriod != 0 || s.FoulOutLimit != 4 || s.MaxRosterSize != 7 {
+		t.Fatalf("sevens is one 21-minute period, no timeouts or reviews, foul out at 4, got %+v", s)
+	}
+	if s := byID["short-2x20"]; s.Periods != 2 || s.PeriodDurationMs != 20*60_000 || s.JamDurationMs != 2*60_000 || s.TeamTimeouts != 2 || s.OfficialReviewsPerPeriod != 1 {
+		t.Fatalf("short format, got %+v", s)
+	}
+	if s := byID["single-period-30"]; s.Periods != 1 || s.PeriodDurationMs != 30*60_000 || s.TeamTimeouts != 2 || s.OfficialReviewsPerPeriod != 1 {
+		t.Fatalf("single period, got %+v", s)
+	}
+	assertSnakeCaseRuleset(t, b.browser(t).get("/api/rulesets").raw)
+}
+
+func presetsByID(t *testing.T, presets []engine.RulesetPreset) map[string]engine.Ruleset {
+	t.Helper()
+	byID := map[string]engine.Ruleset{}
+	for _, p := range presets {
+		if p.Name == "" || p.Summary == "" {
+			t.Fatalf("preset %q needs a name and summary: %+v", p.ID, p)
+		}
+		if _, err := engine.NewGame(p.Ruleset); err != nil {
+			t.Fatalf("preset %q is not a valid ruleset: %v", p.ID, err)
+		}
+		byID[p.ID] = p.Ruleset
+	}
+	return byID
+}
+
+func assertSnakeCaseRuleset(t *testing.T, raw []byte) {
+	t.Helper()
+	var wire []map[string]any
+	must(t, json.Unmarshal(raw, &wire))
+	r, _ := wire[0]["ruleset"].(map[string]any)
+	for key, want := range map[string]float64{"foul_out_limit": 7, "injury_sit_out_jams": 3, "penalty_standing_cue_ms": 10_000} {
+		if r[key] != want {
+			t.Fatalf("rulesets are served with snake_case fields, got %v", r)
+		}
+	}
+}
+
+// Story: a Head NSO picks the Sevens preset and tweaks one rule; the bout, its snapshots and timeout allowances follow.
+func TestBoutCreatedFromPresetWithOverrides(t *testing.T) {
+	b := newBackend(t)
+	o := b.newOwner(t)
+	var bout service.BoutView
+	o.into(o.post("/api/bouts", map[string]any{"home_team_id": o.home.ID, "away_team_id": o.away.ID,
+		"ruleset_id": "sevens", "ruleset_overrides": map[string]any{"foul_out_limit": 5}}), &bout)
+	if bout.RulesetID != "sevens" || bout.Ruleset == nil || bout.Ruleset.FoulOutLimit != 5 || bout.Ruleset.PeriodDurationMs != 21*60_000 {
+		t.Fatalf("bout view should carry the resolved ruleset, got %+v", bout)
+	}
+	var snap service.PublicSnapshot
+	o.into(o.get("/api/bouts/"+bout.ShortCode+"/public-snapshot"), &snap)
+	if snap.State.Ruleset.FoulOutLimit != 5 || snap.State.Ruleset.Periods != 1 || snap.State.PeriodClock.BaseMs != 21*60_000 {
+		t.Fatalf("public snapshot should carry the ruleset, got %+v", snap.State.Ruleset)
+	}
+	if snap.State.Teams.Home.TimeoutsLeft != 0 || snap.State.Teams.Home.ReviewsLeft != 0 {
+		t.Fatalf("sevens has no timeouts or reviews, got %+v", snap.State.Teams.Home)
+	}
+	for _, bad := range []map[string]any{{"penalty_standing_cue_ms": 31_000}, {"injury_sit_out_jams": -1}, {"intermission_duration_ms": -1}, {"no_such_rule": 1}} {
+		if r := o.post("/api/bouts", map[string]any{"home_team_id": o.home.ID, "away_team_id": o.away.ID, "ruleset_overrides": bad}); r.status != http.StatusBadRequest {
+			t.Fatalf("override %v must be refused, got %d", bad, r.status)
+		}
+	}
+	var custom service.BoutView
+	o.into(o.post("/api/bouts", map[string]any{"home_team_id": o.home.ID, "away_team_id": o.away.ID, "ruleset_id": "league-scrimmage"}), &custom)
+	if custom.RulesetID != "league-scrimmage" || custom.Ruleset == nil || *custom.Ruleset != engine.StandardFlatTrackRules() {
+		t.Fatalf("a custom ruleset id starts from standard flat track, got %+v", custom)
+	}
+}
+
+// Story: the ruleset can change while the bout is scheduled, re-seeding clocks and allowances, and is locked once play starts.
+func TestBoutRulesetChangesOnlyBeforeTheFirstJam(t *testing.T) {
+	b := newBackend(t)
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	update := map[string]any{"title": "Contract Bout", "sanctioning_body": "Test Body", "ruleset_id": "short-2x20",
+		"ruleset_overrides": map[string]any{"team_timeouts": 1}}
+	var updated service.BoutView
+	o.into(o.do(http.MethodPut, "/api/bouts/"+bout.ID, nil, update), &updated)
+	if updated.RulesetID != "short-2x20" || updated.Ruleset == nil || updated.Ruleset.TeamTimeouts != 1 || updated.Ruleset.PeriodDurationMs != 20*60_000 {
+		t.Fatalf("pre-bout update should apply the preset and overrides, got %+v", updated)
+	}
+	var snap service.PublicSnapshot
+	o.into(o.get("/api/bouts/"+bout.ShortCode+"/public-snapshot"), &snap)
+	if snap.State.PeriodClock.BaseMs != 20*60_000 || snap.State.Teams.Home.TimeoutsLeft != 1 || len(snap.Teams.Home.Roster) != 5 {
+		t.Fatalf("snapshot should restart from the new rules and keep rosters, got clock %+v team %+v", snap.State.PeriodClock, snap.State.Teams.Home)
+	}
+	if n := b.count(t, `SELECT COUNT(*) FROM bout_teams WHERE bout_id = $1 AND timeouts_left = 1`, bout.ID); n != 2 {
+		t.Fatalf("bout_teams should hold the new timeout allowance, got %d rows", n)
+	}
+	if r := o.do(http.MethodPut, "/api/bouts/"+bout.ID, nil, map[string]any{"ruleset_overrides": map[string]any{"periods": 0}}); r.status != http.StatusBadRequest {
+		t.Fatalf("an invalid ruleset update must be refused, got %d", r.status)
+	}
+
+	token := o.hnsoToken(t, bout)
+	b.command(t, token, bout.ID, service.Command{Type: "start_jam"})
+	r := o.do(http.MethodPut, "/api/bouts/"+bout.ID, nil, map[string]any{"title": "Late", "ruleset_id": "standard-flat-track"})
+	if r.status != http.StatusConflict {
+		t.Fatalf("a started bout's ruleset is locked, got %d %s", r.status, r.raw)
+	}
+	var after service.BoutView
+	o.into(o.do(http.MethodPut, "/api/bouts/"+bout.ID, nil, map[string]any{"title": "Renamed"}), &after)
+	if after.Title != "Renamed" || after.RulesetID != "short-2x20" {
+		t.Fatalf("details still update without touching the ruleset, got %+v", after)
+	}
+}
+
+// Story: rulesets stored before the snake_case fields existed keep loading, and legacy override keys still apply.
+func TestLegacyRulesetJSONStillLoads(t *testing.T) {
+	rules := engine.StandardFlatTrackRules()
+	must(t, json.Unmarshal([]byte(`{"Periods":1,"PeriodDurationMs":900000,"FoulOutLimit":5}`), &rules))
+	if rules.Periods != 1 || rules.PeriodDurationMs != 900_000 || rules.FoulOutLimit != 5 || rules.InjurySitOutJams != 3 {
+		t.Fatalf("legacy keys overlay the defaults, got %+v", rules)
+	}
+	if err := json.Unmarshal([]byte(`{"LeagueID":"x"}`), &rules); err == nil {
+		t.Fatal("unknown ruleset fields must be refused")
+	}
+}
+
+func TestInjurySitOutAndRemovalFollowTheRuleset(t *testing.T) {
+	jam := engine.JamID{Period: 1, Number: 1}
+	injure := func(rules engine.Ruleset) engine.Skater {
+		t.Helper()
+		game := newGame(t, rules)
+		must(t, game.SetTeamRoster(engine.Home, standardRoster("h", 7)))
+		must(t, game.SetJamLineup(jam, engine.Home, "h-1", "h-2", []string{"h-3", "h-4"}))
+		must(t, game.StartJam(1_000))
+		must(t, game.RecordSkaterInjury(5_000, jam, engine.Home, "h-3", true))
+		return game.TeamRoster(engine.Home)[2]
+	}
+	rules := engine.StandardFlatTrackRules()
+	rules.InjurySitOutJams = 1
+	if sk := injure(rules); sk.InjurySitOut != 1 {
+		t.Fatalf("sit-out should last the configured jams, got %+v", sk)
+	}
+	rules.InjurySitOutJams = 0
+	if sk := injure(rules); sk.InjurySitOut != 0 || !sk.Eligible(1) {
+		t.Fatalf("zero sit-out jams records the injury without a sit-out, got %+v", sk)
+	}
+
+	removal := func(maxInjuries int) engine.Skater {
+		t.Helper()
+		rules := engine.StandardFlatTrackRules()
+		rules.MaxInjuriesPerPeriod = maxInjuries
+		game := newGame(t, rules)
+		must(t, game.SetTeamRoster(engine.Home, standardRoster("h", 7)))
+		next := int64(1_000)
+		for n := 1; n <= 2; n++ {
+			jam := engine.JamID{Period: 1, Number: n}
+			must(t, game.SetJamLineup(jam, engine.Home, "h-1", "h-2", []string{"h-3", "h-4"}))
+			must(t, game.StartJam(next))
+			must(t, game.RecordSkaterInjury(next+1_000, jam, engine.Home, "h-3", true))
+			next += 40_000
+		}
+		return game.TeamRoster(engine.Home)[2]
+	}
+	if sk := removal(2); sk.RemovedPeriod != 1 {
+		t.Fatalf("a second injury in the period removes the skater by default, got %+v", sk)
+	}
+	if sk := removal(0); sk.RemovedPeriod != 0 || sk.PeriodInjuries != 2 {
+		t.Fatalf("zero max injuries never removes the skater, got %+v", sk)
+	}
+	if sk := removal(3); sk.RemovedPeriod != 0 {
+		t.Fatalf("a higher limit tolerates a second injury, got %+v", sk)
+	}
+}
+
+func TestPenaltyStandingCueFollowsTheRuleset(t *testing.T) {
+	standAt := func(cueMs int64) engine.BoxTrip {
+		t.Helper()
+		rules := engine.StandardFlatTrackRules()
+		rules.PenaltyStandingCueMs = cueMs
+		game := newGame(t, rules)
+		must(t, game.SetTeamRoster(engine.Home, standardRoster("h", 6)))
+		jam := engine.JamID{Period: 1, Number: 1}
+		must(t, game.SetJamLineup(jam, engine.Home, "h-1", "h-2", []string{"h-3", "h-4"}))
+		must(t, game.StartJam(1_000))
+		trip, err := game.StartBoxTrip(2_000, engine.Home, "h-2", 1)
+		must(t, err)
+		must(t, game.SetBoxTripStanding(17_000, trip, true))
+		got, _ := game.BoxTrip(18_000, trip)
+		return got
+	}
+	if trip := standAt(10_000); !trip.TimingStopped {
+		t.Fatalf("standing with 15s left is early under the 10s cue, got %+v", trip)
+	}
+	if trip := standAt(20_000); trip.TimingStopped || !trip.Served.Running {
+		t.Fatalf("standing with 15s left is on time under a 20s cue, got %+v", trip)
+	}
+}
+
+func TestIntermissionClockCountsDownBetweenPeriods(t *testing.T) {
+	rules := shortPeriodRules()
+	rules.IntermissionDurationMs = 600_000
+	game := newGame(t, rules)
+	must(t, game.StartJam(1_000))
+	must(t, game.EndJam(70_000))
+	st := game.State()
+	if st.Phase != engine.PhaseBetweenPeriods || !st.IntermissionClock.Running || st.IntermissionClock.ComputeDisplayMs(130_000) != 540_000 {
+		t.Fatalf("intermission should count down from the period end, got %+v", st)
+	}
+	must(t, game.StartJam(200_000))
+	if st := game.State(); st.Period != 2 || st.IntermissionClock.Running {
+		t.Fatalf("the next period's first jam clears the intermission clock, got %+v", st)
+	}
+	must(t, game.EndJam(270_000))
+	if st := game.State(); st.Phase != engine.PhaseRegulationEnded || st.IntermissionClock.Running {
+		t.Fatalf("no intermission after the last period, got %+v", st)
+	}
+
+	rules.IntermissionDurationMs = 0
+	untimed := newGame(t, rules)
+	must(t, untimed.StartJam(1_000))
+	must(t, untimed.EndJam(70_000))
+	if st := untimed.State(); st.IntermissionClock.Running {
+		t.Fatalf("a zero intermission stays untimed, got %+v", st)
+	}
+}
+
+func TestReplaceRulesOnlyBeforeTheFirstJam(t *testing.T) {
+	game := newGame(t, engine.StandardFlatTrackRules())
+	must(t, game.SetTeamRoster(engine.Home, standardRoster("h", 6)))
+	sevens, _ := engine.PresetByID("sevens")
+	must(t, game.ReplaceRules(sevens.Ruleset))
+	if st := game.State(); st.PeriodClock.BaseMs != 21*60_000 || st.Teams[0].TimeoutsLeft != 0 || len(game.TeamRoster(engine.Home)) != 6 {
+		t.Fatalf("replacing rules re-seeds clocks and allowances and keeps rosters, got %+v", st)
+	}
+	must(t, game.StartJam(1_000))
+	if err := game.ReplaceRules(engine.StandardFlatTrackRules()); !errors.Is(err, engine.ErrInvalidTransition) {
+		t.Fatalf("rules are locked once a jam starts, got %v", err)
+	}
+}

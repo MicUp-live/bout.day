@@ -447,6 +447,9 @@ func (a apiRouter) registerTeamRoutes(mux *http.ServeMux) {
 }
 
 func (a apiRouter) registerBoutRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/rulesets", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, r, http.StatusOK, rulesetPresets())
+	})
 	mux.HandleFunc("GET /api/bouts", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
 		bouts, err := a.s.Bouts(r.Context(), sess)
 		respond(w, r, http.StatusOK, map[string]any{"bouts": bouts}, err)
@@ -761,7 +764,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		status, code = http.StatusConflict, "USERNAME_TAKEN"
 	case errors.Is(err, ErrStatsbookTemplateRequired):
 		status, code = http.StatusConflict, "STATSBOOK_TEMPLATE_REQUIRED"
-	case errors.Is(err, ErrBoutNotOver), errors.Is(err, ErrBoutNotFinal), errors.Is(err, ErrRoleRequestRevoked), errors.Is(err, ErrTeamInUse):
+	case errors.Is(err, ErrBoutNotOver), errors.Is(err, ErrBoutNotFinal), errors.Is(err, ErrRoleRequestRevoked), errors.Is(err, ErrTeamInUse),
+		errors.Is(err, ErrBoutStarted):
 		status, code = http.StatusConflict, "CONFLICT"
 	case errors.Is(err, ErrTooManyRoleRequests), errors.Is(err, ErrTooManyOpenBouts), errors.Is(err, ErrTooManyPINAttempts), errors.Is(err, ErrTooManyRecoveryAttempts):
 		status, code = http.StatusTooManyRequests, "TOO_MANY_REQUESTS"

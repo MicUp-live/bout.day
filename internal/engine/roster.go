@@ -374,10 +374,10 @@ func (g *Game) isIneligibleInJam(team TeamSide, skaterID string, period int) boo
 
 func (g *Game) applySkaterInjury(team TeamSide, skaterID string, jam JamID) {
 	if s, ok := g.findSkater(team, skaterID); ok {
-		s.InjurySitOut = 3
+		s.InjurySitOut = g.rules.InjurySitOutJams
 		if s.injuryRecordedJam != jam {
 			s.PeriodInjuries++
-			if s.PeriodInjuries >= 2 {
+			if g.removesForInjuries(s.PeriodInjuries) {
 				s.RemovedPeriod = jam.Period
 			}
 			s.injuryRecordedJam = jam
@@ -388,15 +388,19 @@ func (g *Game) applySkaterInjury(team TeamSide, skaterID string, jam JamID) {
 		g.unrostered[team-Home] = make(map[string]unrosteredStatus)
 	}
 	st := g.unrostered[team-Home][skaterID]
-	st.InjurySitOut = 3
+	st.InjurySitOut = g.rules.InjurySitOutJams
 	if st.injuryRecordedJam != jam {
 		st.PeriodInjuries++
-		if st.PeriodInjuries >= 2 {
+		if g.removesForInjuries(st.PeriodInjuries) {
 			st.RemovedPeriod = jam.Period
 		}
 		st.injuryRecordedJam = jam
 	}
 	g.unrostered[team-Home][skaterID] = st
+}
+
+func (g *Game) removesForInjuries(periodInjuries int) bool {
+	return g.rules.MaxInjuriesPerPeriod > 0 && periodInjuries >= g.rules.MaxInjuriesPerPeriod
 }
 
 func (g *Game) advanceInjurySitOuts(endedJam JamID) {

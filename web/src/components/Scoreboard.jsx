@@ -1,6 +1,7 @@
 import { useComputed } from '@preact/signals';
 import { now } from '../state/clockSync.js';
 import { computeDisplayMs, formatClock } from '../state/optimisticReducer.js';
+import { lineupMaxMs, rulesOf } from '../state/rules.js';
 
 export function ClockText({ state, clock }) {
   const text = useComputed(() => formatClock(computeDisplayMs(state.value?.[clock], now.value)));
@@ -53,7 +54,7 @@ function skaterNumber(info, skaterId) {
   return num ? `#${num} ` : '';
 }
 
-function Team({ side, info, team, score, powerJam, callingTimeout }) {
+function Team({ side, info, team, rules, score, powerJam, callingTimeout }) {
   const jam = team?.jam;
   const toLeft = team?.timeouts_left ?? 0;
   const orLeft = team?.reviews_left ?? 0;
@@ -82,9 +83,9 @@ function Team({ side, info, team, score, powerJam, callingTimeout }) {
         {powerJam && <span class="badge power-jam">⚡ Power jam</span>}
         {jam?.lost && <span class="badge">Lost</span>}
         {jam?.star_pass_trip > 0 && <span class="badge star-pass">Star pass</span>}
-        <span class="badge to-badge"><Pips count={toLeft} total={team?.timeouts_total ?? Math.max(3, toLeft)} /> TO {toLeft}</span>
+        <span class="badge to-badge"><Pips count={toLeft} total={Math.max(rules.team_timeouts, toLeft)} /> TO {toLeft}</span>
         <span class="badge or-badge">
-          <Pips count={orLeft} total={team?.reviews_total ?? Math.max(1, orLeft)} /> OR {orLeft}{team?.review_retained ? ' ★' : ''}
+          <Pips count={orLeft} total={Math.max(rules.official_reviews_per_period, orLeft)} /> OR {orLeft}{team?.review_retained ? ' ★' : ''}
         </span>
       </div>
       {team?.box?.length > 0 && (
@@ -115,6 +116,8 @@ export function Scoreboard({ state, teams, isFinal = false }) {
   const awayJammerInBox = Boolean(s.teams?.away?.box?.some((b) => b.role === 'jammer'));
   const homePowerJam = inJam && awayJammerInBox && !homeJammerInBox;
   const awayPowerJam = inJam && homeJammerInBox && !awayJammerInBox;
+  const rules = rulesOf(s);
+  const intermission = s.phase === 'between_periods' && (s.intermission_clock?.running || s.intermission_clock?.base_ms > 0);
   const phaseText = s.phase === 'regulation_ended' && isFinal ? 'Official Final' : (phaseLabel[s.phase] ?? s.phase);
 
   return (
@@ -124,6 +127,7 @@ export function Scoreboard({ state, teams, isFinal = false }) {
           side="home"
           info={teams?.home}
           team={s.teams?.home}
+          rules={rules}
           score={homeScore}
           powerJam={homePowerJam}
           callingTimeout={timeout && s.timeout_team === 'home'}
@@ -149,14 +153,20 @@ export function Scoreboard({ state, teams, isFinal = false }) {
               <div class="clock-tile sub-tile jam-tile">
                 <span class="clock-label">Jam</span>
                 <ClockText state={state} clock="jam_clock" />
-                <ClockBar state={state} clock="jam_clock" maxMs={s.jam_clock?.max_ms || 120000} />
+                <ClockBar state={state} clock="jam_clock" maxMs={s.jam_clock?.max_ms || rules.jam_duration_ms} />
               </div>
             )}
             {inLineup && (
               <div class="clock-tile sub-tile lineup-tile">
                 <span class="clock-label">Lineup</span>
                 <ClockText state={state} clock="lineup_clock" />
-                <ClockBar state={state} clock="lineup_clock" maxMs={s.lineup_clock?.max_ms || (s.in_overtime ? 60000 : 30000)} />
+                <ClockBar state={state} clock="lineup_clock" maxMs={lineupMaxMs(s)} />
+              </div>
+            )}
+            {intermission && (
+              <div class="clock-tile sub-tile intermission-tile">
+                <span class="clock-label">Intermission</span>
+                <ClockText state={state} clock="intermission_clock" />
               </div>
             )}
             {timeout && (
@@ -171,6 +181,7 @@ export function Scoreboard({ state, teams, isFinal = false }) {
           side="away"
           info={teams?.away}
           team={s.teams?.away}
+          rules={rules}
           score={awayScore}
           powerJam={awayPowerJam}
           callingTimeout={timeout && s.timeout_team === 'away'}

@@ -5,6 +5,7 @@ import { formatClock } from '../../state/optimisticReducer.js';
 import { bindDialogLightDismiss } from '../../components/dialogLightDismiss.js';
 import { usePenaltyCountSync } from './usePenaltyCountSync.js';
 import { copyReversed } from '../../state/compat.js';
+import { rulesOf } from '../../state/rules.js';
 
 let audio;
 // A short square-wave chirp carries over crowd noise better than a sine; the context is created on the first toggle tap.
@@ -23,18 +24,18 @@ function beep() {
   }
 }
 
-function remainingCue(sec) {
+function remainingCue(sec, standCueSec) {
   if (sec === 0) return 'done';
-  if (sec <= 10) return 'stand';
+  if (sec <= standCueSec) return 'stand';
   return '';
 }
 
-function Remaining({ trip, sound }) {
+function Remaining({ trip, sound, standCueSec }) {
   const sec = useComputed(() => {
     const raw = trip.running ? Math.max(0, trip.remaining_ms - (now.value - trip.as_of_server_ms)) : trip.remaining_ms;
     return Math.ceil(raw / 1000);
   });
-  const cue = useComputed(() => remainingCue(sec.value));
+  const cue = useComputed(() => remainingCue(sec.value, standCueSec));
   const text = useComputed(() => formatClock(sec.value * 1000));
   useEffect(() => {
     if (sound && cue.value) beep();
@@ -50,9 +51,9 @@ function Remaining({ trip, sound }) {
   );
 }
 
-function RosterSkaterMeta({ calledUnseated, jamCodes, total }) {
+function RosterSkaterMeta({ calledUnseated, jamCodes, total, foulOutLimit }) {
   if (calledUnseated) return <small class="pbt-called-code">{jamCodes.join('+')}</small>;
-  if (total > 0) return <small class="muted">{total >= 7 ? 'FO' : `${total}p`}</small>;
+  if (total > 0) return <small class="muted">{foulOutLimit > 0 && total >= foulOutLimit ? 'FO' : `${total}p`}</small>;
   return null;
 }
 
@@ -71,6 +72,8 @@ export function Pbt({ ctx }) {
   const seated = new Set(['home', 'away'].flatMap((t) => (s.teams?.[t]?.box ?? []).flatMap((b) => [b.skater_id, b.substituted_by].filter(Boolean))));
   const ineligible = (t) => new Set(s.teams?.[t]?.ineligible_skater_ids ?? []);
   const send = (type, extra) => ctx.send({ type, ...extra });
+  const rules = rulesOf(s);
+  const standCueSec = rules.penalty_standing_cue_ms / 1000;
   const canSub = s.phase !== 'jam' && s.phase !== 'scheduled' && s.phase !== 'regulation_ended';
 
   const allPenalties = nso.penalties ?? [];
@@ -129,7 +132,7 @@ export function Pbt({ ctx }) {
                         <span class="badge">{b.role || 'skater'}</span>
                         {jamCodes.length > 0 && <span class="badge pbt-code-badge">{jamCodes.join(' + ')}</span>}
                       </div>
-                      {b.in_queue ? <span class="badge">Queued</span> : <Remaining trip={b} sound={sound.value} />}
+                      {b.in_queue ? <span class="badge">Queued</span> : <Remaining trip={b} sound={sound.value} standCueSec={standCueSec} />}
                     </div>
                     <div class="row box-trip-actions">
                       <button class="btn-compact" type="button" onClick={() => send('add_box_trip_penalty', { box_trip_id: b.box_trip_id })}>+1 pen</button>
@@ -177,7 +180,7 @@ export function Pbt({ ctx }) {
                         }}
                       >
                         <strong>{sk.number}</strong>
-                        <RosterSkaterMeta calledUnseated={calledUnseated} jamCodes={jamCodes} total={total} />
+                        <RosterSkaterMeta calledUnseated={calledUnseated} jamCodes={jamCodes} total={total} foulOutLimit={rules.foul_out_limit} />
                       </button>
                     );
                   })}

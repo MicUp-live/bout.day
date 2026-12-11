@@ -24,7 +24,8 @@ type liveBout struct {
 var errBoutStateMissing = errors.New("bout has no engine state row")
 
 func loadRules(bout store.Bout) (engine.Ruleset, error) {
-	var rules engine.Ruleset
+	// Starting from the defaults gives bouts stored before a field existed that field's standard value.
+	rules := engine.StandardFlatTrackRules()
 	err := json.Unmarshal([]byte(bout.RulesetJSON), &rules)
 	return rules, err
 }

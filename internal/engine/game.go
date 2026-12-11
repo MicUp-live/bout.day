@@ -33,13 +33,15 @@ const (
 )
 
 type GameState struct {
-	Phase                      GamePhase
-	Period                     int
-	Jam                        int
-	PeriodClock                ClockAnchor
-	JamClock                   ClockAnchor
-	LineupClock                ClockAnchor
-	TimeoutClock               ClockAnchor
+	Phase        GamePhase
+	Period       int
+	Jam          int
+	PeriodClock  ClockAnchor
+	JamClock     ClockAnchor
+	LineupClock  ClockAnchor
+	TimeoutClock ClockAnchor
+	// IntermissionClock counts down between periods for display only; reaching zero changes nothing.
+	IntermissionClock          ClockAnchor
 	NextJamTimeMs              int64
 	JamStartLate               bool
 	InOvertime                 bool
@@ -97,25 +99,36 @@ type Game struct {
 	undo              clockUndo
 }
 
-func NewGame(rules Ruleset) (*Game, error) {
+func (rules Ruleset) Validate() error {
 	if rules.Periods <= 0 || rules.PeriodDurationMs <= 0 || rules.JamDurationMs <= 0 || rules.LineupDurationMs <= 0 ||
 		rules.OvertimeLineupDurationMs <= 0 || rules.PostTimeoutStartLimitMs <= 0 || rules.ShortPeriodThresholdMs <= 0 ||
 		rules.PenaltyDurationMs <= 0 || rules.TeamTimeoutDurationMs <= 0 {
-		return nil, ErrInvalidRuleset
+		return ErrInvalidRuleset
 	}
 	if rules.SuddenScoring && rules.SuddenScoringJamDurationMs <= 0 {
-		return nil, ErrInvalidRuleset
+		return ErrInvalidRuleset
 	}
 	if rules.TeamTimeouts < 0 || rules.OfficialReviewsPerPeriod < 0 || rules.SuddenScoringJamDurationMs < 0 ||
 		rules.SuddenScoringMinPointsDifference < 0 || rules.SuddenScoringMaxTrailingPoints < 0 ||
 		rules.FoulOutLimit < 0 || rules.MaxRosterSize < 0 || rules.MinEligibleSkaters < 0 {
-		return nil, ErrInvalidRuleset
+		return ErrInvalidRuleset
 	}
 	if rules.MaxPointsPerTrip < 0 {
-		return nil, ErrInvalidTripLimit
+		return ErrInvalidTripLimit
 	}
 	if rules.LateScoreCorrectionThresholdMs < 0 {
-		return nil, ErrInvalidScoreCorrectionWindow
+		return ErrInvalidScoreCorrectionWindow
+	}
+	if rules.PenaltyStandingCueMs < 0 || rules.PenaltyStandingCueMs > rules.PenaltyDurationMs || rules.InjurySitOutJams < 0 ||
+		rules.MaxInjuriesPerPeriod < 0 || rules.IntermissionDurationMs < 0 {
+		return ErrInvalidRuleset
+	}
+	return nil
+}
+
+func NewGame(rules Ruleset) (*Game, error) {
+	if err := rules.Validate(); err != nil {
+		return nil, err
 	}
 	return &Game{
 		rules:     rules,
@@ -131,6 +144,10 @@ func NewGame(rules Ruleset) (*Game, error) {
 			},
 		},
 	}, nil
+}
+
+func (g *Game) Rules() Ruleset {
+	return g.rules
 }
 
 func (g *Game) State() GameState {
@@ -192,6 +209,7 @@ func (g *Game) advancePhaseForJamStart(serverNowMs int64, state *GameState, cont
 		return false, nil
 	case state.Phase == PhaseScheduled, state.Phase == PhaseBetweenPeriods:
 		state.Period++
+		state.IntermissionClock = ClockAnchor{}
 		if g.rules.ResetJamNumberEachPeriod {
 			state.Jam = 0
 		}
@@ -377,7 +395,24 @@ func (g *Game) closePeriod(endedAtMs int64, status periodStatus) {
 	g.state.Phase = PhaseBetweenPeriods
 	if g.state.Period == g.rules.Periods {
 		g.state.Phase = PhaseRegulationEnded
+	} else if g.rules.IntermissionDurationMs > 0 {
+		g.state.IntermissionClock = countdown(g.rules.IntermissionDurationMs).StartAt(endedAtMs)
 	}
+}
+
+// ReplaceRules swaps the ruleset before the first jam; rosters carry over while clocks, timeout allowances and undo history restart.
+func (g *Game) ReplaceRules(rules Ruleset) error {
+	if g.state.Phase != PhaseScheduled || len(g.jamOrder) > 0 {
+		return ErrInvalidTransition
+	}
+	fresh, err := NewGame(rules)
+	if err != nil {
+		return err
+	}
+	g.rules = rules
+	g.state = fresh.state
+	g.undo = clockUndo{}
+	return nil
 }
 
 func (g *Game) stopPlayClocks(stoppedAtMs int64) {
