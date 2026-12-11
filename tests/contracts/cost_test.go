@@ -1,0 +1,32 @@
+package contracts
+
+import (
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// Story: the monthly workflow publishes cost.json into the site bucket next to the SPA, so a deploy's `s3 sync --delete`
+// must skip it, and CloudFront must serve it as a static file instead of rewriting it to the app shell.
+func TestCostJSONSurvivesDeploysAndIsServedStatically(t *testing.T) {
+	deploy, err := os.ReadFile("../../mise-tasks/infra/deploy")
+	must(t, err)
+	var sync string
+	for _, line := range strings.Split(string(deploy), "\n") {
+		if strings.Contains(line, "aws s3 sync") && strings.Contains(line, "--delete") {
+			sync = line
+		}
+	}
+	if !strings.Contains(sync, `--exclude "cost.json"`) || !strings.Contains(sync, `--exclude "sponsors/*"`) {
+		t.Fatalf("the SPA sync must exclude cost.json and sponsors/* from --delete, got %q", sync)
+	}
+
+	raw, err := os.ReadFile("../../infra/cloudfront.tf")
+	must(t, err)
+	static := regexp.MustCompile(`if \(/\\/\[\^\\/\]\+\\\.\(([^)]*)\)\$/i\.test\(uri\)\)`).FindSubmatch(raw)
+	if static == nil || !slices.Contains(strings.Split(string(static[1]), "|"), "json") {
+		t.Fatalf("CloudFront rewrite must pass .json files through, got %q", static)
+	}
+}
