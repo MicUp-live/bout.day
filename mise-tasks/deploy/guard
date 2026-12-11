@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Fail if the saved production plan (infra/tfplan.json) deletes or replaces a stateful resource (override: ALLOW_DESTRUCTIVE=true)"
+set -euo pipefail
+
+exec go run ./cmd/deployguard
