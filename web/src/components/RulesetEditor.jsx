@@ -3,52 +3,53 @@ import { STANDARD_RULES, rulesetSummary } from '../state/rules.js';
 
 export const STANDARD_PRESET_ID = 'standard-flat-track';
 
-// Each field edits one ruleset key in human units; ms values are shown in minutes or seconds.
+// Each field edits one ruleset key in human units; ms values are shown in minutes or seconds. min/max mirror
+// engine.Ruleset.Validate; maxFrom caps a field at another ruleset key's current value.
 const groups = [
   {
     title: 'Periods & clocks',
     fields: [
       { key: 'periods', label: 'Periods', min: 1, max: 9 },
-      { key: 'period_duration_ms', label: 'Period length', unit: 'min', min: 1 },
-      { key: 'jam_duration_ms', label: 'Jam length', unit: 'sec', min: 1 },
-      { key: 'lineup_duration_ms', label: 'Lineup', unit: 'sec', min: 1 },
-      { key: 'overtime_lineup_duration_ms', label: 'Overtime lineup', unit: 'sec', min: 1 },
-      { key: 'short_period_threshold_ms', label: 'Short-period threshold', unit: 'sec', min: 1, hint: 'No new jam with less on the period clock' },
-      { key: 'intermission_duration_ms', label: 'Intermission', unit: 'min', min: 0, hint: '0 leaves it untimed' },
+      { key: 'period_duration_ms', label: 'Period length', unit: 'min', min: 1, max: 180 },
+      { key: 'jam_duration_ms', label: 'Jam length', unit: 'sec', min: 1, max: 3600 },
+      { key: 'lineup_duration_ms', label: 'Lineup', unit: 'sec', min: 1, max: 3600 },
+      { key: 'overtime_lineup_duration_ms', label: 'Overtime lineup', unit: 'sec', min: 1, max: 3600 },
+      { key: 'short_period_threshold_ms', label: 'Short-period threshold', unit: 'sec', min: 1, max: 3600, hint: 'No new jam with less on the period clock' },
+      { key: 'intermission_duration_ms', label: 'Intermission', unit: 'min', min: 0, max: 180, hint: '0 leaves it untimed' },
       { key: 'reset_jam_number_each_period', label: 'Restart jam numbers each period', type: 'bool' },
     ],
   },
   {
     title: 'Timeouts & reviews',
     fields: [
-      { key: 'team_timeouts', label: 'Team timeouts per game', min: 0 },
-      { key: 'team_timeout_duration_ms', label: 'Timeout length', unit: 'sec', min: 1 },
-      { key: 'official_reviews_per_period', label: 'Official reviews per period', min: 0 },
-      { key: 'post_timeout_start_limit_ms', label: 'Jam start after a timeout', unit: 'sec', min: 1 },
+      { key: 'team_timeouts', label: 'Team timeouts per game', min: 0, max: 20 },
+      { key: 'team_timeout_duration_ms', label: 'Timeout length', unit: 'sec', min: 1, max: 3600 },
+      { key: 'official_reviews_per_period', label: 'Official reviews per period', min: 0, max: 20 },
+      { key: 'post_timeout_start_limit_ms', label: 'Jam start after a timeout', unit: 'sec', min: 1, max: 3600 },
     ],
   },
   {
     title: 'Penalties & injuries',
     fields: [
-      { key: 'penalty_duration_ms', label: 'Penalty length', unit: 'sec', min: 1 },
-      { key: 'penalty_standing_cue_ms', label: 'Stand cue', unit: 'sec', min: 0, hint: 'Remaining time when a seated skater stands' },
-      { key: 'foul_out_limit', label: 'Foul-out limit', min: 0, hint: '0 turns foul-outs off' },
-      { key: 'injury_sit_out_jams', label: 'Injury sit-out (jams)', min: 0, hint: '0 records injuries without a sit-out' },
-      { key: 'max_injuries_per_period', label: 'Injuries before removal', min: 0, hint: 'Per period; 0 never removes' },
+      { key: 'penalty_duration_ms', label: 'Penalty length', unit: 'sec', min: 1, max: 3600 },
+      { key: 'penalty_standing_cue_ms', label: 'Stand cue', unit: 'sec', min: 0, maxFrom: 'penalty_duration_ms', hint: 'Remaining time when a seated skater stands' },
+      { key: 'foul_out_limit', label: 'Foul-out limit', min: 0, max: 20, hint: '0 turns foul-outs off' },
+      { key: 'injury_sit_out_jams', label: 'Injury sit-out (jams)', min: 0, max: 20, hint: '0 records injuries without a sit-out' },
+      { key: 'max_injuries_per_period', label: 'Injuries before removal', min: 0, max: 20, hint: 'Per period; 0 never removes' },
       { key: 'injury_continuation', label: 'Resume jams called off for injury', type: 'bool' },
     ],
   },
   {
     title: 'Scoring & roster',
     fields: [
-      { key: 'max_points_per_trip', label: 'Max points per trip', min: 1 },
-      { key: 'late_score_correction_threshold_ms', label: 'Late score-correction window', unit: 'sec', min: 0 },
+      { key: 'max_points_per_trip', label: 'Max points per trip', min: 1, max: 20 },
+      { key: 'late_score_correction_threshold_ms', label: 'Late score-correction window', unit: 'sec', min: 0, max: 10800 },
       { key: 'sudden_scoring', label: 'Sudden scoring at halftime', type: 'bool' },
-      { key: 'sudden_scoring_min_points_difference', label: 'Sudden scoring: min lead', min: 0, when: 'sudden_scoring' },
-      { key: 'sudden_scoring_max_trailing_points', label: 'Sudden scoring: max trailing score', min: 0, when: 'sudden_scoring' },
-      { key: 'sudden_scoring_jam_duration_ms', label: 'Sudden scoring: jam length', unit: 'sec', min: 1, when: 'sudden_scoring' },
-      { key: 'min_eligible_skaters', label: 'Forfeit warning below (skaters)', min: 0 },
-      { key: 'max_roster_size', label: 'Max roster size', min: 0, hint: '0 means no limit' },
+      { key: 'sudden_scoring_min_points_difference', label: 'Sudden scoring: min lead', min: 0, max: 1000, when: 'sudden_scoring' },
+      { key: 'sudden_scoring_max_trailing_points', label: 'Sudden scoring: max trailing score', min: 0, max: 1000, when: 'sudden_scoring' },
+      { key: 'sudden_scoring_jam_duration_ms', label: 'Sudden scoring: jam length', unit: 'sec', min: 1, max: 3600, when: 'sudden_scoring' },
+      { key: 'min_eligible_skaters', label: 'Forfeit warning below (skaters)', min: 0, max: 50 },
+      { key: 'max_roster_size', label: 'Max roster size', min: 0, max: 50, hint: '0 means no limit' },
     ],
   },
 ];
@@ -98,7 +99,7 @@ function RuleField({ field, rules, onSet }) {
         type="number"
         inputMode="decimal"
         min={field.min}
-        max={field.max}
+        max={field.maxFrom ? toDisplay(field, rules[field.maxFrom]) : field.max}
         step={field.unit ? 'any' : 1}
         required
         value={toDisplay(field, value)}

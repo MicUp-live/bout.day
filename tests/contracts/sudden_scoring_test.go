@@ -27,7 +27,7 @@ func suddenScoringHalftime(t *testing.T, homePoints, awayPoints int) *bout {
 	t.Helper()
 	rules := shortPeriodRules()
 	rules.SuddenScoring = true
-	rules.MaxPointsPerTrip = 200
+	rules.MaxPointsPerTrip = 0
 	bout := newBout(t, rules)
 	jam := bout.Jam(1, 1)
 	bout.StartJam(1_000)

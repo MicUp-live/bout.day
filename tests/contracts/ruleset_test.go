@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"jamline/internal/engine"
@@ -251,5 +252,58 @@ func TestReplaceRulesOnlyBeforeTheFirstJam(t *testing.T) {
 	must(t, game.StartJam(1_000))
 	if err := game.ReplaceRules(engine.StandardFlatTrackRules()); !errors.Is(err, engine.ErrInvalidTransition) {
 		t.Fatalf("rules are locked once a jam starts, got %v", err)
+	}
+}
+
+// Story: a typo or crafted payload cannot make the scorekeeper grid render thousands of buttons or the scoreboard
+// thousands of pips; every numeric rule has a ceiling that names the key, and no preset comes near it.
+func TestRulesetNumbersHaveSensibleCeilings(t *testing.T) {
+	over := map[string]func(*engine.Ruleset){
+		"periods":                              func(r *engine.Ruleset) { r.Periods = 10 },
+		"period_duration_ms":                   func(r *engine.Ruleset) { r.PeriodDurationMs = 3*60*60_000 + 1 },
+		"jam_duration_ms":                      func(r *engine.Ruleset) { r.JamDurationMs = 60*60_000 + 1 },
+		"lineup_duration_ms":                   func(r *engine.Ruleset) { r.LineupDurationMs = 60*60_000 + 1 },
+		"overtime_lineup_duration_ms":          func(r *engine.Ruleset) { r.OvertimeLineupDurationMs = 60*60_000 + 1 },
+		"post_timeout_start_limit_ms":          func(r *engine.Ruleset) { r.PostTimeoutStartLimitMs = 60*60_000 + 1 },
+		"short_period_threshold_ms":            func(r *engine.Ruleset) { r.ShortPeriodThresholdMs = 60*60_000 + 1 },
+		"penalty_duration_ms":                  func(r *engine.Ruleset) { r.PenaltyDurationMs = 60*60_000 + 1 },
+		"team_timeout_duration_ms":             func(r *engine.Ruleset) { r.TeamTimeoutDurationMs = 60*60_000 + 1 },
+		"sudden_scoring_jam_duration_ms":       func(r *engine.Ruleset) { r.SuddenScoringJamDurationMs = 60*60_000 + 1 },
+		"team_timeouts":                        func(r *engine.Ruleset) { r.TeamTimeouts = 21 },
+		"official_reviews_per_period":          func(r *engine.Ruleset) { r.OfficialReviewsPerPeriod = 21 },
+		"sudden_scoring_min_points_difference": func(r *engine.Ruleset) { r.SuddenScoringMinPointsDifference = 1001 },
+		"sudden_scoring_max_trailing_points":   func(r *engine.Ruleset) { r.SuddenScoringMaxTrailingPoints = 1001 },
+		"foul_out_limit":                       func(r *engine.Ruleset) { r.FoulOutLimit = 21 },
+		"max_roster_size":                      func(r *engine.Ruleset) { r.MaxRosterSize = 51 },
+		"min_eligible_skaters":                 func(r *engine.Ruleset) { r.MinEligibleSkaters = 51 },
+		"max_points_per_trip":                  func(r *engine.Ruleset) { r.MaxPointsPerTrip = 21 },
+		"late_score_correction_threshold_ms":   func(r *engine.Ruleset) { r.LateScoreCorrectionThresholdMs = 3*60*60_000 + 1 },
+		"penalty_standing_cue_ms":              func(r *engine.Ruleset) { r.PenaltyStandingCueMs = r.PenaltyDurationMs + 1 },
+		"injury_sit_out_jams":                  func(r *engine.Ruleset) { r.InjurySitOutJams = 21 },
+		"max_injuries_per_period":              func(r *engine.Ruleset) { r.MaxInjuriesPerPeriod = 21 },
+		"intermission_duration_ms":             func(r *engine.Ruleset) { r.IntermissionDurationMs = 3*60*60_000 + 1 },
+	}
+	for key, mutate := range over {
+		t.Run(key, func(t *testing.T) {
+			r := engine.StandardFlatTrackRules()
+			mutate(&r)
+			err := r.Validate()
+			var field *engine.RulesetFieldError
+			if !errors.As(err, &field) || field.Key != key || !strings.HasPrefix(err.Error(), key+" must be between") {
+				t.Fatalf("%s over its ceiling should name the key, got %v", key, err)
+			}
+		})
+	}
+	for _, p := range engine.RulesetPresets() {
+		if err := p.Ruleset.Validate(); err != nil {
+			t.Fatalf("preset %s must stay inside the ceilings: %v", p.ID, err)
+		}
+	}
+	b := newBackend(t)
+	o := b.newOwner(t)
+	res := o.post("/api/bouts", map[string]any{"home_team_id": o.home.ID, "away_team_id": o.away.ID,
+		"ruleset_overrides": map[string]any{"max_points_per_trip": 100000}})
+	if res.status != http.StatusBadRequest {
+		t.Fatalf("an absurd trip cap should be a 400, got %d", res.status)
 	}
 }
