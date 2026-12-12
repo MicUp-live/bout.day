@@ -39,8 +39,13 @@ func (s *Service) AuthorizeRealtime(req RealtimeRequest) RealtimeDecision {
 			return deny
 		}
 		switch parts[1] {
-		case "public", "nso":
+		case "public":
 			return allow
+		case "nso":
+			// Station lock and revoke events carry official names; coaches only ever need /public.
+			if !isCoachRole(claims.Role) {
+				return allow
+			}
 		case "hnso":
 			if claims.Role == RoleHNSO {
 				return allow

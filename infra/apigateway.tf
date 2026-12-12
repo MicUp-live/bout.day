@@ -40,9 +40,16 @@ resource "aws_apigatewayv2_route" "role_request_poll" {
   target    = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
 
-# Password endpoints get the same 5 req/s ceiling as role requests to blunt credential stuffing.
+# Credential endpoints get the same 5 req/s ceiling as role requests to blunt credential stuffing. Recovery hashes a new
+# password (Argon2id) and the passkey ceremonies write a challenge row, so none of them may fall through to the 200 req/s proxy route.
 resource "aws_apigatewayv2_route" "auth" {
-  for_each = toset(["POST /api/auth/login", "POST /api/auth/register"])
+  for_each = toset([
+    "POST /api/auth/login",
+    "POST /api/auth/register",
+    "POST /api/auth/recover",
+    "POST /api/auth/passkeys/login/options",
+    "POST /api/auth/passkeys/login/verify",
+  ])
 
   api_id    = aws_apigatewayv2_api.jamline.id
   route_key = each.value

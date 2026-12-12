@@ -815,6 +815,12 @@ func (t txn) CountRecoveryCodes(ctx context.Context, userID string) (int, error)
 	return n, err
 }
 
+func (t txn) HasRecoveryCode(ctx context.Context, userID, codeHash string) (bool, error) {
+	var n int
+	err := t.tx.QueryRow(ctx, `SELECT COUNT(*) FROM user_recovery_codes WHERE user_id = $1 AND code_hash = $2`, userID, codeHash).Scan(&n)
+	return n > 0, err
+}
+
 func (t txn) ConsumeRecoveryCode(ctx context.Context, userID, codeHash string) (bool, error) {
 	tag, err := t.tx.Exec(ctx, `DELETE FROM user_recovery_codes WHERE user_id = $1 AND code_hash = $2`, userID, codeHash)
 	return tag.RowsAffected() > 0, err

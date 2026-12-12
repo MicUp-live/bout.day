@@ -101,3 +101,35 @@ func TestStatsbookExportIsQueuedOnFinalizeAndServedPrivately(t *testing.T) {
 		t.Fatalf("another owner must get 404, got %d", r.status)
 	}
 }
+
+// Story: coaches follow the public feed only; the /nso channel carries station locks and official names, so the
+// authorizer refuses coach tokens there while stations and the Head NSO still join it.
+func TestRealtimeAuthorizerKeepsCoachesOffTheNSOChannel(t *testing.T) {
+	b := newBackend(t)
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	coach1, _ := claimCoach(t, b, o, bout, service.RoleCoach1, "coach-one", "Morgan")
+	coach2, _ := claimCoach(t, b, o, bout, service.RoleCoach2, "coach-two", "Riley")
+	sk1 := o.claim(t, bout, "sk1", "phone", "Ben")
+	hnso := o.hnsoToken(t, bout)
+	for _, tc := range []struct {
+		name, token, channel string
+		allow                bool
+	}{
+		{"coach1 on nso", coach1, "/nso/" + bout.ID, false},
+		{"coach2 on nso", coach2, "/nso/" + bout.ID, false},
+		{"coach1 on public", coach1, "/public/" + bout.ID, true},
+		{"coach2 on public", coach2, "/public/" + bout.ID, true},
+		{"coach1 on hnso", coach1, "/hnso/" + bout.ID, false},
+		{"station on nso", sk1, "/nso/" + bout.ID, true},
+		{"hnso on nso", hnso, "/nso/" + bout.ID, true},
+	} {
+		d := b.svc.AuthorizeRealtime(service.RealtimeRequest{Token: tc.token, Operation: "EVENT_SUBSCRIBE", Channel: tc.channel})
+		if d.Authorized != tc.allow {
+			t.Fatalf("%s: want allow=%v, got %+v", tc.name, tc.allow, d)
+		}
+	}
+	if d := b.svc.AuthorizeRealtime(service.RealtimeRequest{Token: coach1, Operation: "EVENT_CONNECT"}); !d.Authorized {
+		t.Fatal("coaches still connect; only the nso subscription is refused")
+	}
+}

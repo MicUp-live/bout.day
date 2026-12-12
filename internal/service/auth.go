@@ -81,7 +81,18 @@ func verifyPassword(encoded, password string) bool {
 }
 
 // dummyHash makes an unknown email cost the same Argon2id pass as a wrong password, so login timing does not reveal accounts.
-var dummyHash = hashPassword("jamline-timing-equalizer")
+// It is a literal so no binary pays for an Argon2id pass at start-up; it hashes equalizerInput with the parameters above.
+const (
+	equalizerInput = "jamline-timing-equalizer"
+	dummyHash      = "$argon2id$v=19$m=19456,t=2,p=1$lREHAZaObYeURWxnJiAGAA$wsA1ecp35dcnGJkgSuQczfkRUbmdt5qy9lDPLGzwkiQ"
+)
+
+// TimingEqualizerHashIsValid reports whether dummyHash carries the current Argon2id parameters and verifies equalizerInput,
+// so a typo in the literal cannot turn the login timing equalizer into an instant failure.
+func TimingEqualizerHashIsValid() bool {
+	prefix := fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$", argon2.Version, argonMemoryKiB, argonTime, argonThreads)
+	return strings.HasPrefix(dummyHash, prefix) && verifyPassword(dummyHash, equalizerInput) && !verifyPassword(dummyHash, equalizerInput+"x")
+}
 
 type User struct {
 	ID       string `json:"user_id"`
@@ -457,6 +468,29 @@ func (s *Service) RegenerateRecoveryCodes(ctx context.Context, sess Session) ([]
 	return codes, nil
 }
 
+// recoveryCandidate finds the account and confirms it still holds an unused code with this hash, in a read-only
+// transaction, so a bogus request never pays for Argon2id and the hash never runs inside a database transaction.
+func (s *Service) recoveryCandidate(ctx context.Context, username, codeHash string) (store.User, bool, error) {
+	var u store.User
+	found := false
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		found = false
+		var err error
+		u, err = tx.UserByEmail(ctx, username)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		found, err = tx.HasRecoveryCode(ctx, u.ID, codeHash)
+		return err
+	})
+	return u, found, err
+}
+
+// RecoverAccount checks the code first, hashes the new password outside any transaction, then burns the code and
+// replaces the password atomically; losing a race to another use of the same code leaves the password untouched.
 func (s *Service) RecoverAccount(ctx context.Context, username, recoveryCode, newPassword string) (User, error) {
 	if err := validatePassword(newPassword); err != nil {
 		return User{}, err
@@ -473,28 +507,29 @@ func (s *Service) RecoverAccount(ctx context.Context, username, recoveryCode, ne
 	normCode := normalizeRecoveryCode(recoveryCode)
 	if !ok || len(normCode) < 8 || len(normCode) > 32 {
 		s.recoverLimiter.recordFailure(limitKey, now)
-		verifyPassword(dummyHash, newPassword)
 		return User{}, ErrInvalidRecoveryCode
 	}
 	codeHash := sha256Hex(normCode)
+	u, valid, err := s.recoveryCandidate(ctx, username, codeHash)
+	if err != nil {
+		return User{}, err
+	}
+	if !valid {
+		s.recoverLimiter.recordFailure(limitKey, now)
+		return User{}, ErrInvalidRecoveryCode
+	}
 	newHash := hashPassword(newPassword)
-	var u store.User
-	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		var err error
-		u, err = tx.UserByEmail(ctx, username)
+	err = s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		consumed, err := tx.ConsumeRecoveryCode(ctx, u.ID, codeHash)
 		if err != nil {
 			return err
 		}
-		ok, err := tx.ConsumeRecoveryCode(ctx, u.ID, codeHash)
-		if err != nil {
-			return err
-		}
-		if !ok {
+		if !consumed {
 			return ErrInvalidRecoveryCode
 		}
 		return tx.UpdateUserPassword(ctx, u.ID, newHash)
 	})
-	if errors.Is(err, store.ErrNotFound) || errors.Is(err, ErrInvalidRecoveryCode) {
+	if errors.Is(err, ErrInvalidRecoveryCode) {
 		s.recoverLimiter.recordFailure(limitKey, now)
 		return User{}, ErrInvalidRecoveryCode
 	}
