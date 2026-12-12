@@ -360,3 +360,24 @@ writeHelpCenter(process.argv[1], [{ slug: 'setup', title: 'Setup', shortTitle: '
 		t.Fatalf("sitemap must list exactly the generated pages:\nsitemap %v\npages   %v", listed, canonicals)
 	}
 }
+
+// Story: CloudFront 301s /index.html to /, and a Service Worker may not answer a navigation with a redirected response,
+// so the offline shell caches and serves the homepage as "/" and never touches /index.html.
+func TestServiceWorkerNeverCachesOrServesIndexHTML(t *testing.T) {
+	raw, err := os.ReadFile("../../web/public/sw.js")
+	must(t, err)
+	sw := string(raw)
+	if strings.Contains(sw, "'/index.html'") || strings.Contains(sw, `"/index.html"`) {
+		t.Fatal("sw.js must not precache or serve /index.html; CloudFront redirects it to /")
+	}
+	precache := regexp.MustCompile(`const PRECACHE = \[([^\]]*)\]`).FindStringSubmatch(sw)
+	if precache == nil || !strings.Contains(precache[1], "'/'") || !strings.Contains(precache[1], "'/app.html'") {
+		t.Fatalf("sw.js must precache / and /app.html, got %q", precache)
+	}
+	if !strings.Contains(sw, "caches.match(url.pathname === '/' ? '/' : '/app.html')") {
+		t.Fatal("offline navigation must fall back to the cached / for the homepage and /app.html elsewhere")
+	}
+	if !regexp.MustCompile(`const CACHE = 'jamline-shell-v([4-9]|\d{2,})'`).MatchString(sw) {
+		t.Fatal("bump the shell cache name so installed clients drop the cache that held /index.html")
+	}
+}
