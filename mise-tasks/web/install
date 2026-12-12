@@ -6,6 +6,10 @@ set -euo pipefail
 
 cd web
 npm ci
+# Jobs that never run Playwright set this so they skip the browser download and its apt packages.
+if [ "${JAMLINE_SKIP_BROWSER:-}" = "1" ]; then
+  exit 0
+fi
 if [ "${CI:-}" = "true" ]; then
   npx --no-install playwright install --with-deps chromium
 else

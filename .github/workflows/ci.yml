@@ -44,12 +44,12 @@ jobs:
     # branch. The role (AWS_PR_PLAN_ROLE_ARN) trusts only this repository's pull_request subject, with explicit
     # secret, old-state-version, and data-read denies. No SecureString value lives in OpenTofu state; the one secret
     # that does is the X-Origin-Verify CloudFront header, already readable as the TF_VAR_ORIGIN_VERIFY_SECRET repo
-    # secret (infra/secrets.tf). Forks get no OIDC token and Dependabot cannot request one, so both skip.
+    # secret (infra/secrets.tf). Forks get no OIDC token and Dependabot cannot request one, so both skip. It runs
+    # beside check, not after it: the role's trust policy, not check passing, is what bounds access to the plan.
     if: >-
       vars.AWS_PR_PLAN_ROLE_ARN != '' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.actor != 'dependabot[bot]'
-    needs: check
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -61,6 +61,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
       - uses: ./.github/actions/cache-build
+        with:
+          playwright: "false"
       - uses: ./.github/actions/cache-tofu
       - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
         with:
