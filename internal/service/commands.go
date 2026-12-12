@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	"jamline/internal/engine"
@@ -438,6 +439,27 @@ func (s *Service) applyCommandTx(ctx context.Context, tx store.Tx, in commandTxI
 	return result, tx.InsertIdempotency(ctx, in.boutID, store.IdempotencyRecord{Key: in.scopedKey, RequestHash: in.requestHash, ResponseJSON: string(response)})
 }
 
+// checkHNSOMembership re-checks on every request that the account an hnso token was minted for still owns the bout or
+// is one of its Co-HNSOs, so removing a Co-HNSO ends their access now rather than when the 12 h token expires. The
+// token names the account in DeviceID ("hnso:<user_id>"); anything else is not a token HNSOToken would have minted.
+func checkHNSOMembership(ctx context.Context, tx store.Tx, claims Claims, bout store.Bout) error {
+	userID, ok := strings.CutPrefix(claims.DeviceID, "hnso:")
+	if !ok || userID == "" {
+		return ErrInvalidToken
+	}
+	if userID == bout.OwnerID {
+		return nil
+	}
+	member, err := tx.IsBoutCoHNSO(ctx, bout.ID, userID)
+	if err != nil {
+		return err
+	}
+	if !member {
+		return ErrInvalidToken
+	}
+	return nil
+}
+
 func fenceBoutAndLease(ctx context.Context, tx store.Tx, claims Claims, boutID, lease string) (store.Bout, error) {
 	var bout store.Bout
 	var err error
@@ -451,6 +473,11 @@ func fenceBoutAndLease(ctx context.Context, tx store.Tx, claims Claims, boutID, 
 	}
 	if err != nil {
 		return store.Bout{}, err
+	}
+	if claims.Role == RoleHNSO {
+		if err := checkHNSOMembership(ctx, tx, claims, bout); err != nil {
+			return store.Bout{}, err
+		}
 	}
 	if bout.Status == store.BoutFinal {
 		return store.Bout{}, ErrBoutFinal

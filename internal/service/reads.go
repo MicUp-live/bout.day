@@ -141,6 +141,9 @@ func (s *Service) authorizeNSO(ctx context.Context, tx store.Tx, token, boutID s
 		return Claims{}, store.Bout{}, err
 	}
 	if claims.Role == RoleHNSO {
+		if err := checkHNSOMembership(ctx, tx, claims, bout); err != nil {
+			return Claims{}, store.Bout{}, err
+		}
 		return claims, bout, nil
 	}
 	if isCoachRole(claims.Role) {
