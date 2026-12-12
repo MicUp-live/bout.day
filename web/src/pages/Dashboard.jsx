@@ -4,6 +4,7 @@ import { get, post, api } from '../state/api.js';
 import { navigate } from '../main.jsx';
 import { releaseAccountKeybindings, syncAccountKeybindings } from '../state/keybindings.js';
 import { RulesetEditor, STANDARD_PRESET_ID, rulesetOverrides } from '../components/RulesetEditor.jsx';
+import { sameRules } from '../state/rules.js';
 
 const tiers = ['presenting', 'intermission', 'banner', 'ticker'];
 
@@ -148,7 +149,7 @@ export function Dashboard() {
   const editedRuleset = (b) => {
     const { presetId, rules } = editBoutRuleset.value;
     if (b.status !== 'scheduled' || !rules) return {};
-    const unchanged = presetId === b.ruleset_id && JSON.stringify(rules) === JSON.stringify(b.ruleset);
+    const unchanged = presetId === b.ruleset_id && sameRules(rules, b.ruleset);
     return unchanged ? {} : { ruleset_id: presetId, ruleset_overrides: rulesetOverrides(presets.value, presetId, rules) };
   };
 

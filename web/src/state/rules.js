@@ -50,3 +50,11 @@ export function rulesetSummary(r) {
   if (r.sudden_scoring) parts.push('sudden scoring');
   return parts.join(' · ');
 }
+
+// sameRules compares two rulesets by key so JSON key order can never make equal rulesets look changed.
+export function sameRules(a, b) {
+  const left = { ...STANDARD_RULES, ...a };
+  const right = { ...STANDARD_RULES, ...b };
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+  return [...keys].every((k) => left[k] === right[k]);
+}
