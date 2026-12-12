@@ -457,6 +457,29 @@ func (s *Service) RegenerateRecoveryCodes(ctx context.Context, sess Session) ([]
 	return codes, nil
 }
 
+// recoveryCandidate finds the account and confirms it still holds an unused code with this hash, in a read-only
+// transaction, so a bogus request never pays for Argon2id and the hash never runs inside a database transaction.
+func (s *Service) recoveryCandidate(ctx context.Context, username, codeHash string) (store.User, bool, error) {
+	var u store.User
+	found := false
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		found = false
+		var err error
+		u, err = tx.UserByEmail(ctx, username)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		found, err = tx.HasRecoveryCode(ctx, u.ID, codeHash)
+		return err
+	})
+	return u, found, err
+}
+
+// RecoverAccount checks the code first, hashes the new password outside any transaction, then burns the code and
+// replaces the password atomically; losing a race to another use of the same code leaves the password untouched.
 func (s *Service) RecoverAccount(ctx context.Context, username, recoveryCode, newPassword string) (User, error) {
 	if err := validatePassword(newPassword); err != nil {
 		return User{}, err
@@ -473,28 +496,29 @@ func (s *Service) RecoverAccount(ctx context.Context, username, recoveryCode, ne
 	normCode := normalizeRecoveryCode(recoveryCode)
 	if !ok || len(normCode) < 8 || len(normCode) > 32 {
 		s.recoverLimiter.recordFailure(limitKey, now)
-		verifyPassword(dummyHash, newPassword)
 		return User{}, ErrInvalidRecoveryCode
 	}
 	codeHash := sha256Hex(normCode)
+	u, valid, err := s.recoveryCandidate(ctx, username, codeHash)
+	if err != nil {
+		return User{}, err
+	}
+	if !valid {
+		s.recoverLimiter.recordFailure(limitKey, now)
+		return User{}, ErrInvalidRecoveryCode
+	}
 	newHash := hashPassword(newPassword)
-	var u store.User
-	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		var err error
-		u, err = tx.UserByEmail(ctx, username)
+	err = s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		consumed, err := tx.ConsumeRecoveryCode(ctx, u.ID, codeHash)
 		if err != nil {
 			return err
 		}
-		ok, err := tx.ConsumeRecoveryCode(ctx, u.ID, codeHash)
-		if err != nil {
-			return err
-		}
-		if !ok {
+		if !consumed {
 			return ErrInvalidRecoveryCode
 		}
 		return tx.UpdateUserPassword(ctx, u.ID, newHash)
 	})
-	if errors.Is(err, store.ErrNotFound) || errors.Is(err, ErrInvalidRecoveryCode) {
+	if errors.Is(err, ErrInvalidRecoveryCode) {
 		s.recoverLimiter.recordFailure(limitKey, now)
 		return User{}, ErrInvalidRecoveryCode
 	}

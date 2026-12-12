@@ -287,6 +287,8 @@ type Tx interface {
 
 	ReplaceRecoveryCodes(ctx context.Context, userID string, codeHashes []string, createdAt time.Time) error
 	CountRecoveryCodes(ctx context.Context, userID string) (int, error)
+	// HasRecoveryCode reports whether the user holds an unused code with this hash, without consuming it.
+	HasRecoveryCode(ctx context.Context, userID, codeHash string) (bool, error)
 	ConsumeRecoveryCode(ctx context.Context, userID, codeHash string) (bool, error)
 
 	InsertTeam(ctx context.Context, t Team) error
