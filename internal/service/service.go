@@ -165,7 +165,7 @@ func sha256Hex(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// PruneIdempotencyKeys deletes up to limit expired command keys; a scheduled worker calls it until it returns fewer than limit.
+// PruneIdempotencyKeys deletes up to limit expired command keys; the StatsBook worker calls it after each export until it returns fewer than limit.
 func (s *Service) PruneIdempotencyKeys(ctx context.Context, limit int) (int64, error) {
 	var n int64
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
