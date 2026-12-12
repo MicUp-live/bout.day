@@ -1,6 +1,12 @@
-# SecureString secrets live only in SSM, written out-of-band by `mise run secrets:*`. OpenTofu never holds their
-# values: a value in a resource ends up in state (and every old state version), where a plan role could read it.
-# Lambdas get the parameter names as env vars and read them at cold start. Standard SecureStrings cost $0/mo.
+# SecureString secrets live only in SSM, written out-of-band by `mise run secrets:*`. OpenTofu never holds the
+# values of token-key, previous-token-key or origin-verify: a value in a resource ends up in state (and every old
+# state version), where a plan role could read it. Lambdas get the parameter names as env vars and read them at cold
+# start. Standard SecureStrings cost $0/mo.
+#
+# One secret value is still in state by design: var.origin_verify_secret is the X-Origin-Verify custom header on the
+# CloudFront API origin (cloudfront.tf), so the distribution's state and its GetDistribution config carry it. It is
+# already a repo-level GitHub secret (TF_VAR_ORIGIN_VERIFY_SECRET), so anyone who can run a branch workflow can read
+# it; it only keeps direct execute-api calls out and signs no sessions. Keep it equal to the origin-verify parameter.
 #
 # `removed` with destroy = false makes OpenTofu forget the two parameters it used to manage without deleting them,
 # so the live values keep working across the apply that drops them from state.

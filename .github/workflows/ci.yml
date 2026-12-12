@@ -39,9 +39,10 @@ jobs:
   plan:
     name: Plan infrastructure
     # A PR branch can edit this workflow, so anything the plan role can read is readable by anyone who can push a
-    # branch. AWS_PR_PLAN_ROLE_ARN stays unset until no secret value lives in OpenTofu state and the role trusts only
-    # this repository's pull_request subject with explicit secret, old-state-version, and data-read denies. Forks get
-    # no OIDC token and Dependabot cannot request one, so both skip.
+    # branch. The role (AWS_PR_PLAN_ROLE_ARN) trusts only this repository's pull_request subject, with explicit
+    # secret, old-state-version, and data-read denies. No SecureString value lives in OpenTofu state; the one secret
+    # that does is the X-Origin-Verify CloudFront header, already readable as the TF_VAR_ORIGIN_VERIFY_SECRET repo
+    # secret (infra/secrets.tf). Forks get no OIDC token and Dependabot cannot request one, so both skip.
     if: >-
       vars.AWS_PR_PLAN_ROLE_ARN != '' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
