@@ -164,7 +164,7 @@ func (s *Service) RequestRole(ctx context.Context, boutID string, req RoleReques
 	}
 	created := RoleRequestCreated{RequestID: "rq_" + randomHex(10), ClaimSecret: randomHex(24)}
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		bout, err := tx.Bout(ctx, boutID)
+		bout, err := visibleBout(tx.Bout(ctx, boutID))
 		if errors.Is(err, store.ErrNotFound) {
 			return ErrBoutNotFound
 		}
@@ -245,7 +245,10 @@ func resolveClaimStatus(ctx context.Context, tx store.Tx, boutID, requestID, cla
 	if subtle.ConstantTimeCompare([]byte(sha256Hex(claimSecret)), []byte(lock.ClaimSecretHash)) != 1 {
 		return ClaimStatus{}, store.RoleLock{}, ErrRoleRequestNotFound
 	}
-	bout, err := tx.Bout(ctx, boutID)
+	bout, err := visibleBout(tx.Bout(ctx, boutID))
+	if errors.Is(err, store.ErrNotFound) {
+		return ClaimStatus{}, store.RoleLock{}, ErrBoutNotFound
+	}
 	if err != nil {
 		return ClaimStatus{}, store.RoleLock{}, err
 	}

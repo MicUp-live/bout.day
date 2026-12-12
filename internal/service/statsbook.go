@@ -39,7 +39,7 @@ type StatsbookData struct {
 func (s *Service) StatsbookData(ctx context.Context, boutID string) (StatsbookData, error) {
 	var d StatsbookData
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		bout, err := tx.Bout(ctx, boutID)
+		bout, err := visibleBout(tx.Bout(ctx, boutID))
 		if errors.Is(err, store.ErrNotFound) {
 			return ErrBoutNotFound
 		}

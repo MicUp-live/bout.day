@@ -464,9 +464,9 @@ func fenceBoutAndLease(ctx context.Context, tx store.Tx, claims Claims, boutID, 
 	var bout store.Bout
 	var err error
 	if claims.Role == RoleHNSO {
-		bout, err = tx.LockBoutStatus(ctx, boutID)
+		bout, err = visibleBout(tx.LockBoutStatus(ctx, boutID))
 	} else {
-		bout, err = tx.Bout(ctx, boutID)
+		bout, err = visibleBout(tx.Bout(ctx, boutID))
 	}
 	if errors.Is(err, store.ErrNotFound) {
 		return store.Bout{}, ErrBoutNotFound
