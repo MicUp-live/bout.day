@@ -363,8 +363,8 @@ func TestSponsorsAreOwnerPrefixedRasterAssets(t *testing.T) {
 	}
 }
 
-// Story: saved team rosters allow up to 64 skaters (supporting non-standard rulesets or unlimited rosters), while bout
-// creation enforces the selected ruleset's MaxRosterSize.
+// Story: saved team rosters allow up to 64 skaters (supporting non-standard rulesets or unlimited rosters), and bout
+// creation or a ruleset swap never rejects a roster for exceeding the ruleset's advisory max_roster_size.
 func TestSavedTeamRosterAllowsAboveStandardLimitUpTo64(t *testing.T) {
 	b := newBackend(t)
 	o := b.newOwner(t)
@@ -389,8 +389,14 @@ func TestSavedTeamRosterAllowsAboveStandardLimitUpTo64(t *testing.T) {
 	if r := o.post("/api/teams", service.TeamInput{Name: "Too Many", ColorHex: "#123456", Skaters: tooMany}); r.status != http.StatusBadRequest {
 		t.Fatalf("saved team above 64 skaters must be rejected, got %d", r.status)
 	}
-	if r := o.post("/api/bouts", map[string]any{"home_team_id": bigTeam.ID, "away_team_id": o.away.ID}); r.status != http.StatusCreated {
+	r := o.post("/api/bouts", map[string]any{"home_team_id": bigTeam.ID, "away_team_id": o.away.ID})
+	if r.status != http.StatusCreated {
 		t.Fatalf("bout creation should accept 21-skater roster without hard MaxRosterSize lockout, got %d %s", r.status, r.raw)
+	}
+	var bout service.BoutView
+	o.into(r, &bout)
+	if r := o.do(http.MethodPut, "/api/bouts/"+bout.ID, nil, map[string]any{"ruleset_id": "sevens"}); r.status != http.StatusOK {
+		t.Fatalf("switching to Sevens (max_roster_size 7) must behave like creation and keep the roster, got %d %s", r.status, r.raw)
 	}
 }
 

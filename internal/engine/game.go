@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 )
 
@@ -99,29 +100,76 @@ type Game struct {
 	undo              clockUndo
 }
 
+// Upper bounds keep a typo or crafted payload from freezing a browser: the scorekeeper grid renders one button per
+// point of a trip and the scoreboard one pip per timeout or review. Every preset sits far below them.
+const (
+	maxRulesetPeriods   = 9
+	maxRulesetLongClock = 3 * 60 * 60_000
+	maxRulesetClockMs   = 60 * 60_000
+	maxRulesetAllowance = 20
+	maxRulesetSkaters   = 50
+	maxRulesetPoints    = 1000
+	maxRulesetTripCap   = 20
+)
+
+// RulesetFieldError names the ruleset key that failed validation; it unwraps to the sentinel callers match on.
+type RulesetFieldError struct {
+	Key      string
+	Min, Max int64
+	Kind     error
+}
+
+func (e *RulesetFieldError) Error() string {
+	return fmt.Sprintf("%s must be between %d and %d", e.Key, e.Min, e.Max)
+}
+
+func (e *RulesetFieldError) Unwrap() error { return e.Kind }
+
+type rulesetBound struct {
+	key      string
+	value    int64
+	min, max int64
+	kind     error
+}
+
+func (rules Ruleset) bounds() []rulesetBound {
+	suddenJamMin := int64(0)
+	if rules.SuddenScoring {
+		suddenJamMin = 1
+	}
+	return []rulesetBound{
+		{"periods", int64(rules.Periods), 1, maxRulesetPeriods, ErrInvalidRuleset},
+		{"period_duration_ms", rules.PeriodDurationMs, 1, maxRulesetLongClock, ErrInvalidRuleset},
+		{"jam_duration_ms", rules.JamDurationMs, 1, maxRulesetClockMs, ErrInvalidRuleset},
+		{"lineup_duration_ms", rules.LineupDurationMs, 1, maxRulesetClockMs, ErrInvalidRuleset},
+		{"overtime_lineup_duration_ms", rules.OvertimeLineupDurationMs, 1, maxRulesetClockMs, ErrInvalidRuleset},
+		{"post_timeout_start_limit_ms", rules.PostTimeoutStartLimitMs, 1, maxRulesetClockMs, ErrInvalidRuleset},
+		{"short_period_threshold_ms", rules.ShortPeriodThresholdMs, 1, maxRulesetClockMs, ErrInvalidRuleset},
+		{"penalty_duration_ms", rules.PenaltyDurationMs, 1, maxRulesetClockMs, ErrInvalidRuleset},
+		{"team_timeout_duration_ms", rules.TeamTimeoutDurationMs, 1, maxRulesetClockMs, ErrInvalidRuleset},
+		{"sudden_scoring_jam_duration_ms", rules.SuddenScoringJamDurationMs, suddenJamMin, maxRulesetClockMs, ErrInvalidRuleset},
+		{"team_timeouts", int64(rules.TeamTimeouts), 0, maxRulesetAllowance, ErrInvalidRuleset},
+		{"official_reviews_per_period", int64(rules.OfficialReviewsPerPeriod), 0, maxRulesetAllowance, ErrInvalidRuleset},
+		{"sudden_scoring_min_points_difference", int64(rules.SuddenScoringMinPointsDifference), 0, maxRulesetPoints, ErrInvalidRuleset},
+		{"sudden_scoring_max_trailing_points", int64(rules.SuddenScoringMaxTrailingPoints), 0, maxRulesetPoints, ErrInvalidRuleset},
+		{"foul_out_limit", int64(rules.FoulOutLimit), 0, maxRulesetAllowance, ErrInvalidRuleset},
+		{"max_roster_size", int64(rules.MaxRosterSize), 0, maxRulesetSkaters, ErrInvalidRuleset},
+		{"min_eligible_skaters", int64(rules.MinEligibleSkaters), 0, maxRulesetSkaters, ErrInvalidRuleset},
+		{"max_points_per_trip", int64(rules.MaxPointsPerTrip), 0, maxRulesetTripCap, ErrInvalidTripLimit},
+		{"late_score_correction_threshold_ms", rules.LateScoreCorrectionThresholdMs, 0, maxRulesetLongClock, ErrInvalidScoreCorrectionWindow},
+		{"penalty_standing_cue_ms", rules.PenaltyStandingCueMs, 0, min(rules.PenaltyDurationMs, maxRulesetClockMs), ErrInvalidRuleset},
+		{"injury_sit_out_jams", int64(rules.InjurySitOutJams), 0, maxRulesetAllowance, ErrInvalidRuleset},
+		{"max_injuries_per_period", int64(rules.MaxInjuriesPerPeriod), 0, maxRulesetAllowance, ErrInvalidRuleset},
+		{"intermission_duration_ms", rules.IntermissionDurationMs, 0, maxRulesetLongClock, ErrInvalidRuleset},
+	}
+}
+
+// Validate returns a *RulesetFieldError naming the first field outside its allowed range.
 func (rules Ruleset) Validate() error {
-	if rules.Periods <= 0 || rules.PeriodDurationMs <= 0 || rules.JamDurationMs <= 0 || rules.LineupDurationMs <= 0 ||
-		rules.OvertimeLineupDurationMs <= 0 || rules.PostTimeoutStartLimitMs <= 0 || rules.ShortPeriodThresholdMs <= 0 ||
-		rules.PenaltyDurationMs <= 0 || rules.TeamTimeoutDurationMs <= 0 {
-		return ErrInvalidRuleset
-	}
-	if rules.SuddenScoring && rules.SuddenScoringJamDurationMs <= 0 {
-		return ErrInvalidRuleset
-	}
-	if rules.TeamTimeouts < 0 || rules.OfficialReviewsPerPeriod < 0 || rules.SuddenScoringJamDurationMs < 0 ||
-		rules.SuddenScoringMinPointsDifference < 0 || rules.SuddenScoringMaxTrailingPoints < 0 ||
-		rules.FoulOutLimit < 0 || rules.MaxRosterSize < 0 || rules.MinEligibleSkaters < 0 {
-		return ErrInvalidRuleset
-	}
-	if rules.MaxPointsPerTrip < 0 {
-		return ErrInvalidTripLimit
-	}
-	if rules.LateScoreCorrectionThresholdMs < 0 {
-		return ErrInvalidScoreCorrectionWindow
-	}
-	if rules.PenaltyStandingCueMs < 0 || rules.PenaltyStandingCueMs > rules.PenaltyDurationMs || rules.InjurySitOutJams < 0 ||
-		rules.MaxInjuriesPerPeriod < 0 || rules.IntermissionDurationMs < 0 {
-		return ErrInvalidRuleset
+	for _, b := range rules.bounds() {
+		if b.value < b.min || b.value > b.max {
+			return &RulesetFieldError{Key: b.key, Min: b.min, Max: b.max, Kind: b.kind}
+		}
 	}
 	return nil
 }

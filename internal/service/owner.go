@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math/big"
 	"net/url"
@@ -328,7 +329,8 @@ func buildRuleset(rulesetID string, override json.RawMessage) (engine.Ruleset, s
 	}
 	rules, err := engine.ResolveRuleset(rulesetID, override)
 	if err != nil {
-		return engine.Ruleset{}, "", ErrInvalidInput
+		// The 400 names the failing field (or unknown key) so the editor can tell the Head NSO what to fix.
+		return engine.Ruleset{}, "", fmt.Errorf("%w: %w", ErrInvalidInput, err)
 	}
 	rulesJSON, err := json.Marshal(rules)
 	if err != nil {
@@ -494,47 +496,56 @@ func (s *Service) seedInitialBoutState(ctx context.Context, tx store.Tx, bout st
 	return seeded.persist(ctx, tx, bout.ID, p)
 }
 
+// StateDelta is the public fan-out for a state change that appends no event, such as a ruleset swap before the first
+// jam. It carries no type, so consoles replace their state without treating it as a command.
+type StateDelta struct {
+	BoutID      string   `json:"bout_id"`
+	LastEventTs int64    `json:"last_event_ts"`
+	State       Snapshot `json:"state"`
+}
+
 // replaceBoutRuleset re-seeds the clocks and timeout allowances of a scheduled bout from a new ruleset, keeping its rosters.
-func replaceBoutRuleset(ctx context.Context, tx store.Tx, b *store.Bout, in BoutUpdateInput) error {
+// The returned delta is what to publish once the transaction commits.
+func replaceBoutRuleset(ctx context.Context, tx store.Tx, b *store.Bout, in BoutUpdateInput, nowMs int64) (StateDelta, error) {
 	rulesetID := b.RulesetID
 	if in.RulesetID != nil {
 		rulesetID = cmp.Or(*in.RulesetID, engine.StandardFlatTrackPresetID)
 	}
 	rules, rulesJSON, err := buildRuleset(rulesetID, in.RulesetOverride)
 	if err != nil {
-		return err
+		return StateDelta{}, err
 	}
 	if b.Status != store.BoutScheduled {
-		return ErrBoutStarted
+		return StateDelta{}, ErrBoutStarted
 	}
 	live, err := loadBout(ctx, tx, *b)
 	if err != nil {
-		return err
+		return StateDelta{}, err
 	}
 	before := live.project(*b)
 	if err := live.game.ReplaceRules(rules); errors.Is(err, engine.ErrInvalidTransition) {
-		return ErrBoutStarted
+		return StateDelta{}, ErrBoutStarted
 	} else if err != nil {
-		return ErrInvalidInput
+		return StateDelta{}, fmt.Errorf("%w: %w", ErrInvalidInput, err)
 	}
 	if err := tx.UpdateBoutRuleset(ctx, b.ID, rulesetID, rulesJSON); err != nil {
-		return err
+		return StateDelta{}, err
 	}
 	b.RulesetID, b.RulesetJSON = rulesetID, rulesJSON
 	after := live.project(*b)
 	if err := writeProjection(ctx, tx, b.ID, before, after); err != nil {
-		return err
+		return StateDelta{}, err
 	}
 	if err := live.persist(ctx, tx, b.ID, after); err != nil {
-		return err
+		return StateDelta{}, err
 	}
 	st := live.game.State()
 	for i, id := range []string{b.HomeTeamID, b.AwayTeamID} {
 		if err := tx.UpdateBoutTeam(ctx, b.ID, store.BoutTeam{TeamID: id, TimeoutsLeft: st.Teams[i].TimeoutsLeft, ReviewsLeft: st.Teams[i].ReviewsLeft}); err != nil {
-			return err
+			return StateDelta{}, err
 		}
 	}
-	return nil
+	return StateDelta{BoutID: b.ID, LastEventTs: live.lastTs, State: snapshot(live.game, max(nowMs, live.game.LastCommandMs()))}, nil
 }
 
 func ownedBout(ctx context.Context, tx store.Tx, sess Session, boutID string, lock bool) (store.Bout, error) {
@@ -668,16 +679,20 @@ func (s *Service) UpdateBout(ctx context.Context, sess Session, boutID string, i
 		return BoutView{}, err
 	}
 	var v BoutView
+	var rulesDelta *StateDelta
 	err = s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		rulesDelta = nil
 		changesRules := in.RulesetID != nil || len(in.RulesetOverride) > 0
 		b, err := ownedBout(ctx, tx, sess, boutID, changesRules)
 		if err != nil {
 			return err
 		}
 		if changesRules {
-			if err := replaceBoutRuleset(ctx, tx, &b, in); err != nil {
+			delta, err := replaceBoutRuleset(ctx, tx, &b, in, s.now().UnixMilli())
+			if err != nil {
 				return err
 			}
+			rulesDelta = &delta
 		}
 		if err := tx.UpdateBout(ctx, boutID, title, venue, in.EventDate, body); err != nil {
 			return err
@@ -692,6 +707,10 @@ func (s *Service) UpdateBout(ctx context.Context, sess Session, boutID string, i
 		v.SponsorIDs = sponsorIDs
 		return nil
 	})
+	if err == nil && rulesDelta != nil {
+		// Open scoreboards and consoles still show the old clocks and allowances until they see the new state.
+		s.publish(ctx, PublicChannel(boutID), *rulesDelta)
+	}
 	return v, err
 }
 

@@ -95,7 +95,7 @@ func TestScorekeeperRecordsAStarPassAfterAdvancingTheTrip(t *testing.T) {
 
 func TestTripScoreRejectsNegativeAndScoreOverflow(t *testing.T) {
 	rules := engine.StandardFlatTrackRules()
-	rules.MaxPointsPerTrip = math.MaxInt
+	rules.MaxPointsPerTrip = 0
 	bout := newBout(t, rules)
 	home := bout.Jam(1, 1).Home()
 	bout.StartJam(1_000)
