@@ -301,6 +301,8 @@ type Tx interface {
 	DeleteTeam(ctx context.Context, ownerID, teamID string) error
 	ReplaceSkaters(ctx context.Context, teamID string, skaters []Skater) error
 	Skaters(ctx context.Context, teamID string) ([]Skater, error)
+	// SkatersByOwner returns every skater on the owner's teams in one read, ordered by team, then number.
+	SkatersByOwner(ctx context.Context, ownerID string) ([]Skater, error)
 
 	InsertBout(ctx context.Context, b Bout) error
 	Bout(ctx context.Context, boutID string) (Bout, error)
@@ -364,6 +366,8 @@ type Tx interface {
 	SponsorsByOwner(ctx context.Context, ownerID string) ([]Sponsor, error)
 	ReplaceBoutSponsors(ctx context.Context, boutID, ownerID string, sponsorIDs []string) error
 	BoutSponsorIDs(ctx context.Context, boutID string) ([]string, error)
+	// BoutSponsorIDsFor returns each listed bout's sponsor ids in sort order, in one read; bouts without sponsors are absent.
+	BoutSponsorIDsFor(ctx context.Context, boutIDs []string) (map[string][]string, error)
 	BoutSponsors(ctx context.Context, boutID string) ([]Sponsor, error)
 
 	UpsertStatsbookExport(ctx context.Context, e StatsbookExport) error

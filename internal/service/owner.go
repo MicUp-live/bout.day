@@ -207,12 +207,16 @@ func (s *Service) Teams(ctx context.Context, sess Session) ([]TeamView, error) {
 		if err != nil {
 			return err
 		}
+		all, err := tx.SkatersByOwner(ctx, sess.UserID)
+		if err != nil {
+			return err
+		}
+		byTeam := make(map[string][]store.Skater, len(teams))
+		for _, sk := range all {
+			byTeam[sk.TeamID] = append(byTeam[sk.TeamID], sk)
+		}
 		for _, t := range teams {
-			skaters, err := tx.Skaters(ctx, t.ID)
-			if err != nil {
-				return err
-			}
-			out = append(out, teamView(t, skaters))
+			out = append(out, teamView(t, byTeam[t.ID]))
 		}
 		return nil
 	})
@@ -607,14 +611,21 @@ func (s *Service) Bouts(ctx context.Context, sess Session) ([]BoutView, error) {
 			}
 			return strings.Compare(a.ID, b.ID)
 		})
+		ids := make([]string, len(all))
+		for i, b := range all {
+			ids[i] = b.ID
+		}
+		sponsors, err := tx.BoutSponsorIDsFor(ctx, ids)
+		if err != nil {
+			return err
+		}
 		for _, b := range all {
 			v := boutView(b)
 			v.Shared = b.OwnerID != sess.UserID
-			sponsorIDs, err := tx.BoutSponsorIDs(ctx, b.ID)
-			if err != nil {
-				return err
+			v.SponsorIDs = []string{}
+			if ids := sponsors[b.ID]; len(ids) > 0 {
+				v.SponsorIDs = ids
 			}
-			v.SponsorIDs = sponsorIDs
 			out = append(out, v)
 		}
 		return nil

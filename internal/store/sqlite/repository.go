@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -227,6 +228,15 @@ func (t txn) ReplaceSkaters(ctx context.Context, teamID string, skaters []store.
 
 func (t txn) Skaters(ctx context.Context, teamID string) ([]store.Skater, error) {
 	rows, err := t.tx.QueryContext(ctx, `SELECT skater_id, team_id, number, name FROM skaters WHERE team_id = ? ORDER BY number, skater_id`, teamID)
+	return collect(rows, err, func(row scanner) (store.Skater, error) {
+		var s store.Skater
+		return s, row.Scan(&s.ID, &s.TeamID, &s.Number, &s.Name)
+	})
+}
+
+func (t txn) SkatersByOwner(ctx context.Context, ownerID string) ([]store.Skater, error) {
+	rows, err := t.tx.QueryContext(ctx, `SELECT s.skater_id, s.team_id, s.number, s.name FROM skaters s JOIN teams t ON t.team_id = s.team_id
+		WHERE t.owner_id = ? ORDER BY s.team_id, s.number, s.skater_id`, ownerID)
 	return collect(rows, err, func(row scanner) (store.Skater, error) {
 		var s store.Skater
 		return s, row.Scan(&s.ID, &s.TeamID, &s.Number, &s.Name)
@@ -650,6 +660,27 @@ func (t txn) BoutSponsorIDs(ctx context.Context, boutID string) ([]string, error
 		var id string
 		return id, r.Scan(&id)
 	})
+}
+
+func (t txn) BoutSponsorIDsFor(ctx context.Context, boutIDs []string) (map[string][]string, error) {
+	out := make(map[string][]string, len(boutIDs))
+	if len(boutIDs) == 0 {
+		return out, nil
+	}
+	ids, err := json.Marshal(boutIDs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := t.tx.QueryContext(ctx, `SELECT bout_id, sponsor_id FROM bout_sponsors WHERE bout_id IN (SELECT value FROM json_each(?))
+		ORDER BY bout_id, sort_order, sponsor_id`, string(ids))
+	pairs, err := collect(rows, err, func(r scanner) ([2]string, error) {
+		var p [2]string
+		return p, r.Scan(&p[0], &p[1])
+	})
+	for _, p := range pairs {
+		out[p[0]] = append(out[p[0]], p[1])
+	}
+	return out, err
 }
 
 func (t txn) BoutSponsors(ctx context.Context, boutID string) ([]store.Sponsor, error) {
