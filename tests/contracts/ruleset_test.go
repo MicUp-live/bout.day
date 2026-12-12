@@ -307,3 +307,71 @@ func TestRulesetNumbersHaveSensibleCeilings(t *testing.T) {
 		t.Fatalf("an absurd trip cap should be a 400, got %d", res.status)
 	}
 }
+
+// Story: a Head NSO swaps a scheduled bout to Sevens while scoreboards are open; they get the new clocks and
+// allowances over the public channel without reloading.
+func TestChangingARulesetBroadcastsTheNewState(t *testing.T) {
+	b := newBackend(t)
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	before := len(b.pub.on(service.PublicChannel(bout.ID)))
+	o.into(o.do(http.MethodPut, "/api/bouts/"+bout.ID, nil, map[string]any{"title": "Retitled"}), &service.BoutView{})
+	if got := len(b.pub.on(service.PublicChannel(bout.ID))); got != before {
+		t.Fatalf("a title-only update changes no clocks and must not publish, got %d new deltas", got-before)
+	}
+	o.into(o.do(http.MethodPut, "/api/bouts/"+bout.ID, nil, map[string]any{"ruleset_id": "sevens"}), &service.BoutView{})
+	sent := b.pub.on(service.PublicChannel(bout.ID))
+	if len(sent) != before+1 {
+		t.Fatalf("a ruleset change publishes one snapshot, got %d new deltas", len(sent)-before)
+	}
+	delta, ok := sent[len(sent)-1].(service.StateDelta)
+	if !ok || delta.BoutID != bout.ID || delta.State.Ruleset.Periods != 1 || delta.State.Ruleset.MaxRosterSize != 7 ||
+		delta.State.PeriodClock.BaseMs != 21*60_000 || delta.State.Teams.Home.TimeoutsLeft != 0 {
+		t.Fatalf("the delta should carry the Sevens ruleset and re-seeded clocks, got %#v", sent[len(sent)-1])
+	}
+	var snap service.PublicSnapshot
+	o.into(o.get("/api/bouts/"+bout.ShortCode+"/public-snapshot"), &snap)
+	if delta.LastEventTs != snap.LastEventTs {
+		t.Fatalf("the delta must not look older than the snapshot clients already hold: %d vs %d", delta.LastEventTs, snap.LastEventTs)
+	}
+	raw, err := json.Marshal(delta)
+	must(t, err)
+	var wire map[string]any
+	must(t, json.Unmarshal(raw, &wire))
+	if _, typed := wire["type"]; typed {
+		t.Fatalf("a state refresh is not a command event and must carry no type: %s", raw)
+	}
+	if r := o.do(http.MethodPut, "/api/bouts/"+bout.ID, nil, map[string]any{"ruleset_overrides": map[string]any{"periods": 0}}); r.status != http.StatusBadRequest {
+		t.Fatalf("a refused change must be a 400, got %d", r.status)
+	}
+	if got := len(b.pub.on(service.PublicChannel(bout.ID))); got != before+1 {
+		t.Fatalf("a refused ruleset change must not publish, got %d deltas", got-before)
+	}
+}
+
+// Story: a bad rule tells the Head NSO which one, instead of a generic "invalid request".
+func TestInvalidRulesetRejectionNamesTheField(t *testing.T) {
+	b := newBackend(t)
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	for _, tc := range []struct {
+		overrides map[string]any
+		want      string
+	}{
+		{map[string]any{"penalty_standing_cue_ms": 45_000}, "penalty_standing_cue_ms must be between 0 and 30000"},
+		{map[string]any{"max_points_per_trip": 5000}, "max_points_per_trip must be between 0 and 20"},
+		{map[string]any{"periods": 0}, "periods must be between 1 and 9"},
+		{map[string]any{"jam_lenght_ms": 1}, "jam_lenght_ms"},
+	} {
+		for _, r := range []response{
+			o.post("/api/bouts", map[string]any{"home_team_id": o.home.ID, "away_team_id": o.away.ID, "ruleset_overrides": tc.overrides}),
+			o.do(http.MethodPut, "/api/bouts/"+bout.ID, nil, map[string]any{"ruleset_overrides": tc.overrides}),
+		} {
+			var body struct{ Error, Message string }
+			must(t, json.Unmarshal(r.raw, &body))
+			if r.status != http.StatusBadRequest || body.Error != "INVALID_REQUEST" || !strings.Contains(body.Message, tc.want) {
+				t.Fatalf("override %v should 400 with %q, got %d %s", tc.overrides, tc.want, r.status, r.raw)
+			}
+		}
+	}
+}
