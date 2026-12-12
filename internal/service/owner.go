@@ -405,7 +405,8 @@ func (s *Service) createBoutTx(ctx context.Context, tx store.Tx, sess Session, i
 	if err != nil {
 		return err
 	}
-	for _, id := range in.SponsorIDs {
+	sponsorIDs := uniqueIDs(in.SponsorIDs)
+	for _, id := range sponsorIDs {
 		if _, err := tx.Sponsor(ctx, sess.UserID, id); err != nil {
 			return ErrNotFound
 		}
@@ -418,8 +419,8 @@ func (s *Service) createBoutTx(ctx context.Context, tx store.Tx, sess Session, i
 			return err
 		}
 	}
-	if len(in.SponsorIDs) > 0 {
-		if err := tx.ReplaceBoutSponsors(ctx, bout.ID, sess.UserID, in.SponsorIDs); err != nil {
+	if len(sponsorIDs) > 0 {
+		if err := tx.ReplaceBoutSponsors(ctx, bout.ID, sess.UserID, sponsorIDs); err != nil {
 			return err
 		}
 	}
@@ -639,11 +640,26 @@ func (s *Service) Bout(ctx context.Context, sess Session, boutID string) (BoutVi
 	return v, err
 }
 
+// uniqueIDs drops repeated ids anywhere in the list, keeping each first occurrence so the caller's order survives;
+// a repeat would otherwise hit the (bout_id, sponsor_id) primary key.
+func uniqueIDs(ids []string) []string {
+	seen := make(map[string]struct{}, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
 func updatedBoutSponsors(ctx context.Context, tx store.Tx, sess Session, boutID string, ids *[]string) ([]string, error) {
 	if ids == nil {
 		return tx.BoutSponsorIDs(ctx, boutID)
 	}
-	dedup := slices.Compact(slices.Clone(*ids))
+	dedup := uniqueIDs(*ids)
 	for _, id := range dedup {
 		if _, err := tx.Sponsor(ctx, sess.UserID, id); err != nil {
 			return nil, ErrNotFound
@@ -840,7 +856,7 @@ func (s *Service) SetBoutSponsors(ctx context.Context, sess Session, boutID stri
 				return ErrNotFound
 			}
 		}
-		return tx.ReplaceBoutSponsors(ctx, boutID, sess.UserID, slices.Compact(sponsorIDs))
+		return tx.ReplaceBoutSponsors(ctx, boutID, sess.UserID, uniqueIDs(sponsorIDs))
 	})
 }
 

@@ -487,7 +487,7 @@ func (a apiRouter) registerBoutRoutes(mux *http.ServeMux) {
 		}
 		if decode(w, r, &in) {
 			err := a.s.SetBoutSponsors(r.Context(), sess, r.PathValue("id"), in.SponsorIDs)
-			respond(w, r, http.StatusOK, map[string]any{"sponsor_ids": in.SponsorIDs}, err)
+			respond(w, r, http.StatusOK, map[string]any{"sponsor_ids": uniqueIDs(in.SponsorIDs)}, err)
 		}
 	}))
 	mux.HandleFunc("POST /api/bouts/{id}/finalize", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
