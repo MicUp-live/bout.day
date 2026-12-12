@@ -1,0 +1,19 @@
+name: Cache OpenTofu providers
+description: >-
+  Points TF_PLUGIN_CACHE_DIR at a cached directory of provider packages. tofu init still verifies every package
+  against the hashes in the committed lock files, so a stale or altered cache entry is re-downloaded, not trusted.
+
+runs:
+  using: composite
+  steps:
+    - name: Use a provider cache directory
+      shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/tofu-plugin-cache"
+        echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/tofu-plugin-cache" >> "$GITHUB_ENV"
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ runner.temp }}/tofu-plugin-cache
+        key: tofu-${{ runner.os }}-${{ hashFiles('infra/.terraform.lock.hcl', 'infra/domain/.terraform.lock.hcl') }}
+        restore-keys: |
+          tofu-${{ runner.os }}-

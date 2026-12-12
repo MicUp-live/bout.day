@@ -1,0 +1,30 @@
+name: Cache Go, npm, and Playwright
+description: >-
+  Restores the Go module and build caches, the npm download cache, and the Playwright Chromium build, each keyed on
+  the lockfile that pins it. actions/cache saves a cache in its post step only when the key was not an exact hit.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: |
+          ~/go/pkg/mod
+          ~/.cache/go-build
+        key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
+        restore-keys: |
+          go-${{ runner.os }}-
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ~/.npm
+        key: npm-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}
+        restore-keys: |
+          npm-${{ runner.os }}-
+    # Playwright skips the download when the restored browser directory already holds its INSTALLATION_COMPLETE
+    # marker; `playwright install --with-deps` still installs the OS packages, which are not cached.
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}
+        restore-keys: |
+          playwright-${{ runner.os }}-
