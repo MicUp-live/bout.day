@@ -303,15 +303,15 @@ func (t txn) MarkBoutDeleting(ctx context.Context, boutID string) error {
 }
 
 func (t txn) DeleteBoutEventsBatch(ctx context.Context, boutID string, limit int) (int64, error) {
-	return t.deleteBoutBatch(ctx, "bout_events", boutID, limit)
+	res, err := t.tx.ExecContext(ctx, `DELETE FROM bout_events WHERE rowid IN (SELECT rowid FROM bout_events WHERE bout_id = ? LIMIT ?)`, boutID, limit)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 func (t txn) DeleteBoutIdempotencyBatch(ctx context.Context, boutID string, limit int) (int64, error) {
-	return t.deleteBoutBatch(ctx, "idempotency_keys", boutID, limit)
-}
-
-func (t txn) deleteBoutBatch(ctx context.Context, table, boutID string, limit int) (int64, error) {
-	res, err := t.tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE rowid IN (SELECT rowid FROM `+table+` WHERE bout_id = ? LIMIT ?)`, boutID, limit)
+	res, err := t.tx.ExecContext(ctx, `DELETE FROM idempotency_keys WHERE rowid IN (SELECT rowid FROM idempotency_keys WHERE bout_id = ? LIMIT ?)`, boutID, limit)
 	if err != nil {
 		return 0, err
 	}
