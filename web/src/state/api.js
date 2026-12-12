@@ -19,11 +19,28 @@ export async function api(path, { method = 'GET', body, token, headers = {}, sig
   }
   const res = await fetch(path, init);
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  let data = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      // A proxy error page or a captive portal answers in HTML; surface it as an ApiError, never a SyntaxError.
+      throw nonJsonError(res);
+    }
+  }
   if (!res.ok) {
     throw new ApiError(res.status, data?.error, data?.message);
   }
   return { status: res.status, data };
+}
+
+// The API only ever answers in JSON, so anything else came from a gateway or a Wi-Fi login page. Callers that retry
+// (the NSO outbox) treat both codes as transient.
+export const TRANSIENT_HTTP_CODES = new Set(['HTTP_ERROR', 'NON_JSON_RESPONSE']);
+
+function nonJsonError(res) {
+  if (!res.ok) return new ApiError(res.status, 'HTTP_ERROR', `HTTP ${res.status}`);
+  return new ApiError(res.status, 'NON_JSON_RESPONSE', 'The server sent an unexpected reply. Check the network (a Wi-Fi sign-in page can cause this) and try again.');
 }
 
 export const get = (path, opts) => api(path, opts).then((r) => r.data);

@@ -1,5 +1,5 @@
 import { signal } from '@preact/signals';
-import { api, ApiError, randomId } from './api.js';
+import { api, ApiError, randomId, TRANSIENT_HTTP_CODES } from './api.js';
 
 // The outbox keeps NSO taps through Wi-Fi blips: commands persist in IndexedDB (keyed by bout_id so tabs on different
 // bouts never share a queue) and flush single-flight in FIFO order, each with the Idempotency-Key it was created with
@@ -83,8 +83,9 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
       onResult?.(data, rest.length > 0);
       return true;
     } catch (err) {
-      if (!(err instanceof ApiError) || err.status >= 500 || err.status === 429) {
-        // Network failure or transient server/rate-limit error: keep the queue and retry with the same Idempotency-Key.
+      if (!(err instanceof ApiError) || err.status >= 500 || err.status === 429 || TRANSIENT_HTTP_CODES.has(err.code)) {
+        // Network failure, transient server/rate-limit error, or a non-JSON reply from a gateway or Wi-Fi sign-in page:
+        // keep the queue and retry with the same Idempotency-Key.
         if (!disposed) retryTimer = setTimeout(flush, 1500);
         return false;
       }
