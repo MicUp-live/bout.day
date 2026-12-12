@@ -17,8 +17,7 @@ export const VIEWPORTS = {
   led: { width: 640, height: 360 },
 };
 
-export const WALKTHROUGH_DIR =
-  process.env.JAMLINE_WALKTHROUGH_DIR || fileURLToPath(new URL('../../../web/test-results/help/', import.meta.url));
+export { WALKTHROUGH_DIR } from '../walkthrough.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 

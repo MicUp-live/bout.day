@@ -24,7 +24,7 @@ func TestWorkflowsCacheDependenciesOnTheirLockfiles(t *testing.T) {
 	for _, want := range []string{
 		"~/go/pkg/mod", "~/.cache/go-build", "key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}",
 		"~/.npm", "key: npm-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}",
-		"~/.cache/ms-playwright", "key: playwright-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}",
+		"~/.cache/ms-playwright", "if: inputs.playwright == 'true'", "key: playwright-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}",
 	} {
 		if !strings.Contains(build, want) {
 			t.Fatalf("cache-build must contain %q", want)
@@ -98,4 +98,57 @@ func workflowJobs(yaml string) map[string]string {
 		jobs[after[h[2]:h[3]]] = after[h[1]:end]
 	}
 	return jobs
+}
+
+// Story: a pull request, and a push to main, run every gate and the Playwright vignettes once each; jobs that never
+// drive a browser neither restore the Playwright cache nor download Chromium, and the infrastructure plan starts
+// beside the checks instead of waiting for them.
+func TestWorkflowsRunVignettesOnceAndSkipBrowserWhereUnused(t *testing.T) {
+	ci := workflowJobs(readRepoFile(t, ".github/workflows/ci.yml"))
+	deploy := workflowJobs(readRepoFile(t, ".github/workflows/deploy.yml"))
+	hasNeeds := regexp.MustCompile(`(?m)^    needs:`)
+
+	if !strings.Contains(ci["check"], "run: mise run ci\n") {
+		t.Fatal("the PR check job must run the full ci task, vignettes included")
+	}
+	if hasNeeds.MatchString(ci["plan"]) {
+		t.Fatal("the plan job must not wait on check; the plan role's own gates are the only ones it needs")
+	}
+
+	if hasNeeds.MatchString(deploy["build-docs"]) {
+		t.Fatal("build-docs must run beside verify, not after it")
+	}
+	if !strings.Contains(deploy["deploy"], "needs: [verify, build-docs]") {
+		t.Fatal("deploy must wait for both verify and build-docs")
+	}
+	if !strings.Contains(deploy["build-docs"], "run: mise run docs:walkthroughs\n") {
+		t.Fatal("build-docs must run the vignettes through docs:walkthroughs")
+	}
+	for _, job := range []string{"verify", "deploy"} {
+		for _, vignettes := range []string{"mise run ci\n", "docs:walkthroughs", "web:vignettes", "web:e2e"} {
+			if strings.Contains(deploy[job], vignettes) {
+				t.Fatalf("only build-docs may run the vignettes in deploy.yml; %s runs %q", job, vignettes)
+			}
+		}
+	}
+	for _, gate := range []string{"run: mise run check\n", "run: mise run lint:security\n"} {
+		if !strings.Contains(deploy["verify"], gate) {
+			t.Fatalf("verify must keep %q so dropping the vignettes drops no other gate", gate)
+		}
+	}
+
+	const skipBrowserCache = "uses: ./.github/actions/cache-build\n        with:\n          playwright: \"false\"\n"
+	for name, body := range map[string]string{"ci plan": ci["plan"], "deploy verify": deploy["verify"], "deploy deploy": deploy["deploy"]} {
+		if !strings.Contains(body, skipBrowserCache) {
+			t.Fatalf("%s never runs Playwright and must skip its cache", name)
+		}
+	}
+	for name, body := range map[string]string{"ci check": ci["check"], "deploy build-docs": deploy["build-docs"]} {
+		if strings.Contains(body, "playwright:") {
+			t.Fatalf("%s runs the vignettes and must keep the Playwright cache", name)
+		}
+	}
+	if !strings.Contains(deploy["verify"], "JAMLINE_SKIP_BROWSER: \"1\"") {
+		t.Fatal("verify must prepare dependencies without downloading Chromium")
+	}
 }
