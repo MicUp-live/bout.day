@@ -81,7 +81,18 @@ func verifyPassword(encoded, password string) bool {
 }
 
 // dummyHash makes an unknown email cost the same Argon2id pass as a wrong password, so login timing does not reveal accounts.
-var dummyHash = hashPassword("jamline-timing-equalizer")
+// It is a literal so no binary pays for an Argon2id pass at start-up; it hashes equalizerInput with the parameters above.
+const (
+	equalizerInput = "jamline-timing-equalizer"
+	dummyHash      = "$argon2id$v=19$m=19456,t=2,p=1$lREHAZaObYeURWxnJiAGAA$wsA1ecp35dcnGJkgSuQczfkRUbmdt5qy9lDPLGzwkiQ"
+)
+
+// TimingEqualizerHashIsValid reports whether dummyHash carries the current Argon2id parameters and verifies equalizerInput,
+// so a typo in the literal cannot turn the login timing equalizer into an instant failure.
+func TimingEqualizerHashIsValid() bool {
+	prefix := fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$", argon2.Version, argonMemoryKiB, argonTime, argonThreads)
+	return strings.HasPrefix(dummyHash, prefix) && verifyPassword(dummyHash, equalizerInput) && !verifyPassword(dummyHash, equalizerInput+"x")
+}
 
 type User struct {
 	ID       string `json:"user_id"`
