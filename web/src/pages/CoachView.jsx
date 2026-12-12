@@ -438,6 +438,7 @@ export function CoachView({ code, role }) {
     let cancelled = false;
     let stopRealtime = () => {};
     let pollId = null;
+    let removeVisibilityListener = () => {};
 
     (async () => {
       startTicker();
@@ -468,12 +469,14 @@ export function CoachView({ code, role }) {
             status.value = 'revoked';
             notice.value = 'Your bench coach access was revoked by the Head NSO.';
             clearInterval(pollId);
+            removeVisibilityListener();
             stopRealtime();
           } else if (err.code === 'BOUT_FINAL' || err.status === 410) {
             store.final.value = true;
             status.value = 'final';
             notice.value = 'This bout is final.';
             clearInterval(pollId);
+            removeVisibilityListener();
             stopRealtime();
           } else if (status.value === 'loading') {
             status.value = 'error';
@@ -485,10 +488,14 @@ export function CoachView({ code, role }) {
       await hydrate();
       if (cancelled || status.value !== 'ready') return;
       stopRealtime = connectBout({ boutId: pub.bout_id, code, realtime: snap.value?.realtime ?? pub.realtime, store });
-      // Lightweight 2.5 s poll syncs Next Jam edits across all approved coaches on the same team.
-      pollId = setInterval(() => {
-        if (!savingPlan.value) void hydrate();
-      }, 2500);
+      // Lightweight 2.5 s poll syncs Next Jam edits across all approved coaches on the same team. A hidden tab skips it
+      // and catches up the moment it is shown again.
+      const refresh = () => {
+        if (!document.hidden && !savingPlan.value) void hydrate();
+      };
+      pollId = setInterval(refresh, 2500);
+      document.addEventListener('visibilitychange', refresh);
+      removeVisibilityListener = () => document.removeEventListener('visibilitychange', refresh);
     })().catch((err) => {
       if (!cancelled) {
         status.value = 'error';
@@ -499,6 +506,7 @@ export function CoachView({ code, role }) {
     return () => {
       cancelled = true;
       clearInterval(pollId);
+      removeVisibilityListener();
       stopRealtime();
     };
   }, [code, role, validRole, store]);
