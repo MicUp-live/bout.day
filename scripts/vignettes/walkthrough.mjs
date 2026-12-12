@@ -1,7 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { sanitizeDisplayUrl, writeHelpCenter } from './lib/help-center.mjs';
+
+export const WALKTHROUGH_DIR =
+  process.env.JAMLINE_WALKTHROUGH_DIR || fileURLToPath(new URL('../../web/test-results/help/', import.meta.url));
 
 export const CHAPTER_ORDER = [
   'pre-bout-setup',
@@ -167,20 +171,45 @@ export class Walkthrough {
     this.current.steps.push({ n, title, summary, roles, shots });
   }
 
+  // Stories run in parallel workers, so each only saves its own chapters and findings; finalize-help.mjs merges them once
+  // every story has finished.
   write() {
-    const chapDir = join(this.dir, 'chapters');
-    mkdirSync(chapDir, { recursive: true });
     for (const c of this.chapters) {
-      writeFileSync(join(chapDir, `${c.slug}.json`), JSON.stringify(c, null, 2));
+      writeJsonAtomically(join(this.dir, 'chapters', `${c.slug}.json`), c);
     }
-    const merged = readdirSync(chapDir)
-      .filter((f) => f.endsWith('.json'))
-      .map((f) => JSON.parse(readFileSync(join(chapDir, f), 'utf8')))
-      .sort((a, b) => {
-        const ia = CHAPTER_ORDER.indexOf(a.slug);
-        const ib = CHAPTER_ORDER.indexOf(b.slug);
-        return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib) || a.slug.localeCompare(b.slug);
-      });
-    writeHelpCenter(this.dir, merged, this.findings);
+    if (this.chapters.length > 0) {
+      writeJsonAtomically(join(this.dir, 'findings', `${this.chapters[0].slug}.json`), this.findings);
+    }
   }
+}
+
+function writeJsonAtomically(file, value) {
+  mkdirSync(join(file, '..'), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(value, null, 2));
+  renameSync(tmp, file);
+}
+
+function readJsonDir(dir) {
+  try {
+    return readdirSync(dir)
+      .filter((f) => f.endsWith('.json'))
+      .map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')));
+  } catch (err) {
+    if (err.code === 'ENOENT') return [];
+    throw err;
+  }
+}
+
+// Builds the Help Center from every chapter the stories saved; a run that saved none leaves the directory untouched.
+export function writeMergedHelpCenter(dir) {
+  const chapters = readJsonDir(join(dir, 'chapters')).sort((a, b) => {
+    const ia = CHAPTER_ORDER.indexOf(a.slug);
+    const ib = CHAPTER_ORDER.indexOf(b.slug);
+    return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib) || a.slug.localeCompare(b.slug);
+  });
+  if (chapters.length === 0) return;
+  writeHelpCenter(dir, chapters, readJsonDir(join(dir, 'findings')).flat());
+  // Findings describe this run only and are not part of the published Help Center.
+  rmSync(join(dir, 'findings'), { recursive: true, force: true });
 }

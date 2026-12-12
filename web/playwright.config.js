@@ -16,8 +16,10 @@ export default defineConfig({
   outputDir: 'test-results',
   timeout: 180_000,
   expect: { timeout: 12_000 },
+  globalTeardown: '../scripts/vignettes/finalize-help.mjs',
+  // Every story signs up its own account and owns its own bout, so files run side by side; chapters are merged once in globalTeardown.
   fullyParallel: false,
-  workers: 1,
+  workers: Number(process.env.JAMLINE_VIGNETTE_WORKERS) || 4,
   retries: 0,
   reporter: [['list']],
   use: { baseURL: liveUrl ?? `http://localhost:${port}`, trace: 'retain-on-failure' },
