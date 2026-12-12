@@ -177,6 +177,15 @@ func (t txn) Skaters(ctx context.Context, teamID string) ([]store.Skater, error)
 	})
 }
 
+func (t txn) SkatersByOwner(ctx context.Context, ownerID string) ([]store.Skater, error) {
+	rows, err := t.tx.Query(ctx, `SELECT s.skater_id, s.team_id, s.number, s.name FROM skaters s JOIN teams t ON t.team_id = s.team_id
+		WHERE t.owner_id = $1 ORDER BY s.team_id, s.number, s.skater_id`, ownerID)
+	return collect(rows, err, func(row pgx.Row) (store.Skater, error) {
+		var s store.Skater
+		return s, row.Scan(&s.ID, &s.TeamID, &s.Number, &s.Name)
+	})
+}
+
 const boutColumns = `bout_id, short_code, join_pin, owner_id, home_team_id, away_team_id, title, venue,
 	COALESCE(to_char(event_date, 'YYYY-MM-DD'), ''), sanctioning_body, ruleset_id, ruleset_json, status, created_at`
 
@@ -579,6 +588,22 @@ func (t txn) BoutSponsorIDs(ctx context.Context, boutID string) ([]string, error
 		var id string
 		return id, r.Scan(&id)
 	})
+}
+
+func (t txn) BoutSponsorIDsFor(ctx context.Context, boutIDs []string) (map[string][]string, error) {
+	out := make(map[string][]string, len(boutIDs))
+	if len(boutIDs) == 0 {
+		return out, nil
+	}
+	rows, err := t.tx.Query(ctx, `SELECT bout_id, sponsor_id FROM bout_sponsors WHERE bout_id = ANY($1) ORDER BY bout_id, sort_order, sponsor_id`, boutIDs)
+	pairs, err := collect(rows, err, func(r pgx.Row) ([2]string, error) {
+		var p [2]string
+		return p, r.Scan(&p[0], &p[1])
+	})
+	for _, p := range pairs {
+		out[p[0]] = append(out[p[0]], p[1])
+	}
+	return out, err
 }
 
 func (t txn) BoutSponsors(ctx context.Context, boutID string) ([]store.Sponsor, error) {

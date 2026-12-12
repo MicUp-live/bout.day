@@ -1,0 +1,181 @@
+// Not a Help Center story: checks how the web client behaves when the network lies (gateway error pages, Wi-Fi sign-in
+// pages, half-open sockets, revoked realtime tokens).
+import { test, expect } from '../../web/node_modules/@playwright/test/index.mjs';
+import { setupBout, VIEWPORTS } from './lib/bout-fixture.mjs';
+import { api, ApiError, TRANSIENT_HTTP_CODES } from '../../web/src/state/api.js';
+import { subscribe } from '../../web/src/realtime/appsyncClient.js';
+
+const htmlResponse = (status, body) => new Response(body, { status, headers: { 'Content-Type': 'text/html' } });
+
+async function apiError(res) {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => res;
+  try {
+    await api('/api/anything');
+  } catch (err) {
+    return err;
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  throw new Error('api() resolved for a non-JSON reply');
+}
+
+test('api() turns HTML gateway errors and Wi-Fi sign-in pages into ApiErrors, never SyntaxErrors', async () => {
+  for (const status of [502, 504, 403]) {
+    const err = await apiError(htmlResponse(status, '<html><body>Bad gateway</body></html>'));
+    expect(err).toBeInstanceOf(ApiError);
+    expect([err.status, err.code, err.message]).toEqual([status, 'HTTP_ERROR', `HTTP ${status}`]);
+  }
+  const portal = await apiError(htmlResponse(200, '<html><body>Sign in to venue Wi-Fi</body></html>'));
+  expect(portal).toBeInstanceOf(ApiError);
+  expect([portal.status, portal.code]).toEqual([200, 'NON_JSON_RESPONSE']);
+  expect(portal.message).toMatch(/Wi-Fi sign-in page/);
+  for (const err of [portal, await apiError(htmlResponse(502, '<html></html>'))]) {
+    expect(TRANSIENT_HTTP_CODES.has(err.code)).toBe(true);
+  }
+
+  const json = await apiError(new Response('{"error":"LEASE_STALE","message":"stale"}', { status: 409, headers: { 'Content-Type': 'application/json' } }));
+  expect([json.status, json.code, json.message]).toEqual([409, 'LEASE_STALE', 'stale']);
+});
+
+// The realtime client reads setTimeout and WebSocket at call time, so each scenario swaps in recorders for one
+// synchronous stretch and restores the real ones before returning; nothing here awaits while they are installed.
+function withFakeRealtime(run) {
+  const real = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, WebSocket: globalThis.WebSocket, random: Math.random };
+  const timers = new Map();
+  let nextId = 1;
+  const sockets = [];
+  globalThis.setTimeout = (fn, ms) => {
+    timers.set(nextId, { fn, ms });
+    return nextId++;
+  };
+  globalThis.clearTimeout = (id) => timers.delete(id);
+  globalThis.WebSocket = class {
+    constructor() {
+      this.sent = [];
+      this.closeCalls = 0;
+      sockets.push(this);
+    }
+    send(data) {
+      this.sent.push(JSON.parse(data));
+    }
+    close() {
+      this.closeCalls++;
+    }
+    receive(msg) {
+      this.onmessage({ data: JSON.stringify(msg) });
+    }
+  };
+  const live = () => [...timers.values()];
+  // Fires the newest pending timer once, as the clock would.
+  const fireLatest = () => {
+    const [id, timer] = [...timers.entries()].at(-1);
+    timers.delete(id);
+    timer.fn();
+    return timer;
+  };
+  try {
+    return run({ sockets, timers, live, fireLatest, setRandom: (v) => { Math.random = () => v; } });
+  } finally {
+    Object.assign(globalThis, { setTimeout: real.setTimeout, clearTimeout: real.clearTimeout, WebSocket: real.WebSocket });
+    Math.random = real.random;
+  }
+}
+
+const realtime = { realtime_domain: 'rt.example', http_domain: 'http.example', api_key: 'k' };
+const open = (onState = () => {}) => subscribe({ realtime, channel: '/bouts/b1', token: 'tok', onEvent: () => {}, onState });
+
+test('realtime reconnects with ±30% jitter on a capped exponential backoff', () => {
+  // Delay before the Nth reconnect when Math.random returns `random`.
+  const delays = (random, attempts) =>
+    withFakeRealtime(({ sockets, fireLatest, setRandom }) => {
+      setRandom(random);
+      open();
+      const out = [];
+      for (let i = 0; i < attempts; i++) {
+        sockets.at(-1).onclose();
+        out.push(fireLatest().ms);
+      }
+      return out;
+    });
+  // Base is 500 * 2^attempt capped at 15000 ms, so the 1st reconnect waits 1000 ms ±30% and the 2nd 2000 ms ±30%.
+  expect(delays(0, 2)).toEqual([700, 1400]);
+  expect(delays(1, 2)).toEqual([1300, 2600]);
+  expect(delays(0.5, 2)).toEqual([1000, 2000]);
+  expect(delays(0, 12).at(-1)).toBe(10_500);
+  expect(delays(1, 12).at(-1)).toBe(19_500);
+});
+
+test('realtime closes a silent socket after the acked timeout and re-arms on every frame, ka included', () => {
+  withFakeRealtime(({ sockets, live }) => {
+    const states = [];
+    const stop = open((s) => states.push(s));
+    const [ws] = sockets;
+    expect(live().map((t) => t.ms)).toEqual([15_000]);
+
+    ws.receive({ type: 'connection_ack', connectionTimeoutMs: 90_000 });
+    expect(live().map((t) => t.ms)).toEqual([90_000]);
+    ws.receive({ type: 'ka' });
+    expect(live().map((t) => t.ms)).toEqual([90_000]);
+    expect(ws.closeCalls).toBe(0);
+
+    live()[0].fn();
+    expect(ws.closeCalls).toBe(1);
+
+    ws.onclose();
+    expect(live().map((t) => t.ms)).toHaveLength(1);
+    expect(states.at(-1)).toBe('offline');
+    stop();
+    expect(live()).toHaveLength(0);
+  });
+
+  withFakeRealtime(({ sockets, live }) => {
+    open();
+    sockets[0].receive({ type: 'connection_ack' });
+    expect(live().map((t) => t.ms)).toEqual([300_000]);
+  });
+});
+
+test('realtime stops reconnecting once the subscription is denied', () => {
+  withFakeRealtime(({ sockets, live }) => {
+    const states = [];
+    open((s) => states.push(s));
+    const [ws] = sockets;
+    ws.receive({ type: 'connection_ack', connectionTimeoutMs: 60_000 });
+    ws.receive({ type: 'subscribe_error', errors: [{ errorType: 'UnauthorizedException' }] });
+    expect(ws.closeCalls).toBe(1);
+    expect(live()).toHaveLength(0);
+    ws.onclose();
+    expect(live()).toHaveLength(0);
+    expect(sockets).toHaveLength(1);
+    expect(states.at(-1)).toBe('denied');
+  });
+});
+
+// End to end: the NSO outbox must keep a tap queued, and keep retrying it, while the network answers with a gateway
+// error page or a Wi-Fi sign-in page, then deliver it once the real API is back.
+test('NSO taps stay queued through HTML 502s and a captive portal, then flush', async ({ browser }) => {
+  const { code, claim, device } = await setupBout(browser, { title: 'Network Resilience' });
+  const fan = (await device(VIEWPORTS.phone, `/b/${code}`)).page;
+  const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+
+  const replies = [];
+  let mode = 'portal';
+  await sbo.page.route('**/api/bouts/*/commands', (route) => {
+    replies.push(mode);
+    if (mode === 'portal') return route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>Sign in to venue Wi-Fi</body></html>' });
+    return route.fulfill({ status: 502, contentType: 'text/html', body: '<html><body>502 Bad Gateway</body></html>' });
+  });
+
+  await sbo.page.getByRole('button', { name: 'Start jam' }).click();
+  await expect(sbo.page.getByText(/Syncing 1 queued tap/)).toBeVisible();
+  await expect.poll(() => replies.filter((m) => m === 'portal').length, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+  mode = 'gateway';
+  await expect.poll(() => replies.filter((m) => m === 'gateway').length, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+  await expect(sbo.page.getByText(/Syncing 1 queued tap/)).toBeVisible();
+  await expect(fan.getByText(/Period 1 · Jam 1 · Jam/)).toHaveCount(0);
+
+  await sbo.page.unroute('**/api/bouts/*/commands');
+  await expect(sbo.page.getByText(/queued tap/)).toHaveCount(0, { timeout: 15_000 });
+  await expect(fan.getByText(/Period 1 · Jam 1 · Jam/)).toBeVisible();
+});
