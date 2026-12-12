@@ -151,7 +151,8 @@ export function RulesetEditor({ presets, presetId, rules, onChange, readOnly = f
         {preset?.summary && knownPreset && <> — {preset.summary}</>}
         {readOnly && <> Locked once the first jam starts.</>}
       </p>
-      <details class="ruleset-details">
+      {/* invalid events do not bubble, so capture one from any rule field: a closed panel would otherwise block submit with "invalid form control is not focusable". */}
+      <details class="ruleset-details" onInvalidCapture={(e) => { e.currentTarget.open = true; }}>
         <summary>{readOnly ? 'Show rules' : 'Customize rules'}</summary>
         <div class="ruleset-groups">
           {groups.map((g) => (

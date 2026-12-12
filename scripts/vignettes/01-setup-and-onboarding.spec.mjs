@@ -149,6 +149,14 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
   await rulesetPicker.getByLabel('Preset').selectOption({ label: 'Standard flat track' });
   await expect(rulesetPicker.locator('.ruleset-summary')).toContainText('2 × 30m · 2m jams · 3 TO / 1 OR');
 
+  // A cleared rule inside the closed panel opens it on submit instead of silently blocking the form.
+  await rulesetPicker.getByText('Customize rules').click();
+  await expect(rulesetPicker.locator('.ruleset-details')).not.toHaveAttribute('open', /.*/);
+  await rulesetPicker.getByLabel('Foul-out limit').evaluate((el) => { el.value = ''; });
+  await boutForm.getByRole('button', { name: 'Create bout' }).click();
+  await expect(rulesetPicker.locator('.ruleset-details')).toHaveAttribute('open', /.*/);
+  await rulesetPicker.getByLabel('Foul-out limit').fill('7');
+
   await boutForm.getByLabel('Away').selectOption({ label: 'Track Titans' });
   await boutForm.getByLabel('Title').fill('Season Opener');
   await boutForm.getByLabel('Venue').fill('Roller Dome');
