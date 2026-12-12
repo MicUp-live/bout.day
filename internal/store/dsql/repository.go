@@ -238,6 +238,22 @@ func (t txn) DeleteBout(ctx context.Context, boutID string) error {
 	return nil
 }
 
+func (t txn) MarkBoutDeleting(ctx context.Context, boutID string) error {
+	return t.exec(ctx, `UPDATE bouts SET status = $2 WHERE bout_id = $1`, boutID, store.BoutDeleting)
+}
+
+func (t txn) DeleteBoutEventsBatch(ctx context.Context, boutID string, limit int) (int64, error) {
+	tag, err := t.tx.Exec(ctx, `DELETE FROM bout_events WHERE (bout_id, created_at_ms, event_id) IN (
+		SELECT bout_id, created_at_ms, event_id FROM bout_events WHERE bout_id = $1 LIMIT $2)`, boutID, limit)
+	return tag.RowsAffected(), err
+}
+
+func (t txn) DeleteBoutIdempotencyBatch(ctx context.Context, boutID string, limit int) (int64, error) {
+	tag, err := t.tx.Exec(ctx, `DELETE FROM idempotency_keys WHERE (bout_id, idempotency_key) IN (
+		SELECT bout_id, idempotency_key FROM idempotency_keys WHERE bout_id = $1 LIMIT $2)`, boutID, limit)
+	return tag.RowsAffected(), err
+}
+
 func (t txn) LockBoutStatus(ctx context.Context, boutID string) (store.Bout, error) {
 	return scanBout(t.tx.QueryRow(ctx, `SELECT `+boutColumns+` FROM bouts WHERE bout_id = $1 FOR UPDATE`, boutID))
 }

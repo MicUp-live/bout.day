@@ -275,25 +275,10 @@ func (s *Service) deleteOwnedBouts(ctx context.Context, userID string) ([]string
 }
 
 func (s *Service) deleteOwnedBout(ctx context.Context, userID, boutID string) (string, error) {
-	var key string
-	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		key = ""
-		locked, err := tx.LockBoutStatus(ctx, boutID)
-		if errors.Is(err, store.ErrNotFound) || (err == nil && locked.OwnerID != userID) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		exp, err := tx.StatsbookExport(ctx, boutID)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return err
-		}
-		if err == nil && exp.Status == store.ExportReady && exp.S3Key != "" {
-			key = exp.S3Key
-		}
-		return tx.DeleteBout(ctx, boutID)
-	})
+	key, err := s.purgeBout(ctx, boutID, func(b store.Bout) bool { return b.OwnerID == userID })
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
 	return key, err
 }
 

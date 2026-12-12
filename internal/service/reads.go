@@ -79,7 +79,7 @@ func boutTeams(ctx context.Context, tx store.Tx, bout store.Bout, game *engine.G
 func (s *Service) PublicSnapshot(ctx context.Context, shortCode string) (PublicSnapshot, error) {
 	var snap PublicSnapshot
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		bout, err := tx.BoutByShortCode(ctx, shortCode)
+		bout, err := visibleBout(tx.BoutByShortCode(ctx, shortCode))
 		if errors.Is(err, store.ErrNotFound) {
 			return ErrBoutNotFound
 		}
@@ -133,7 +133,7 @@ func (s *Service) authorizeNSO(ctx context.Context, tx store.Tx, token, boutID s
 	if err != nil || claims.BoutID != boutID {
 		return Claims{}, store.Bout{}, ErrInvalidToken
 	}
-	bout, err := tx.Bout(ctx, boutID)
+	bout, err := visibleBout(tx.Bout(ctx, boutID))
 	if errors.Is(err, store.ErrNotFound) {
 		return Claims{}, store.Bout{}, ErrBoutNotFound
 	}
@@ -337,7 +337,7 @@ func (s *Service) authorizeCoach(ctx context.Context, tx store.Tx, token, boutID
 	if !ok {
 		return Claims{}, store.Bout{}, 0, "", ErrRoleNotPermitted
 	}
-	bout, err := tx.Bout(ctx, boutID)
+	bout, err := visibleBout(tx.Bout(ctx, boutID))
 	if errors.Is(err, store.ErrNotFound) {
 		return Claims{}, store.Bout{}, 0, "", ErrBoutNotFound
 	}

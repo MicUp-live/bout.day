@@ -69,7 +69,31 @@ func (w *Worker) Export(ctx context.Context, job service.StatsbookJob) error {
 	if err := w.Objects.PutObject(ctx, w.Bucket, key, xlsxType, xlsx); err != nil {
 		return err
 	}
-	return w.Service.FinishStatsbook(ctx, job, store.ExportReady, key)
+	if err := w.Service.FinishStatsbook(ctx, job, store.ExportReady, key); err != nil {
+		return err
+	}
+	w.pruneIdempotencyKeys(ctx)
+	return nil
+}
+
+const (
+	pruneBatch      = 500
+	pruneMaxBatches = 5
+)
+
+// pruneIdempotencyKeys rides on finished exports because nothing else sweeps expired command keys; it is bounded so
+// the export Lambda stays short, and a failure never fails an export that already succeeded.
+func (w *Worker) pruneIdempotencyKeys(ctx context.Context) {
+	for range pruneMaxBatches {
+		n, err := w.Service.PruneIdempotencyKeys(ctx, pruneBatch)
+		if err != nil {
+			slog.WarnContext(ctx, "idempotency key prune failed after statsbook export", "error", err)
+			return
+		}
+		if n < pruneBatch {
+			return
+		}
+	}
 }
 
 func (w *Worker) failExport(ctx context.Context, job service.StatsbookJob, cause error) error {

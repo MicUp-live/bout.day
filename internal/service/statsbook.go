@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"log/slog"
+	"time"
 
 	"jamline/internal/engine"
 	"jamline/internal/store"
@@ -39,7 +40,7 @@ type StatsbookData struct {
 func (s *Service) StatsbookData(ctx context.Context, boutID string) (StatsbookData, error) {
 	var d StatsbookData
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		bout, err := tx.Bout(ctx, boutID)
+		bout, err := visibleBout(tx.Bout(ctx, boutID))
 		if errors.Is(err, store.ErrNotFound) {
 			return ErrBoutNotFound
 		}
@@ -75,6 +76,16 @@ func (s *Service) StatsbookData(ctx context.Context, boutID string) (StatsbookDa
 		return nil
 	})
 	return d, err
+}
+
+// statsbookDownloadTTL stops handing out links half a day before the 7-day S3 lifecycle rule removes the export,
+// so a presigned URL never points at an object that is about to vanish.
+const statsbookDownloadTTL = 156 * time.Hour
+
+const statsbookExpired = "expired"
+
+func (s *Service) statsbookExpired(exp store.StatsbookExport) bool {
+	return !exp.UpdatedAt.IsZero() && s.now().Sub(exp.UpdatedAt) >= statsbookDownloadTTL
 }
 
 type StatsbookStatus struct {
@@ -142,6 +153,9 @@ func (s *Service) Statsbook(ctx context.Context, sess Session, boutID string) (S
 		return StatsbookStatus{}, err
 	}
 	st := StatsbookStatus{Status: exp.Status}
+	if exp.Status == store.ExportReady && exp.S3Key != "" && s.statsbookExpired(exp) {
+		return StatsbookStatus{Status: statsbookExpired}, nil
+	}
 	if exp.Status == store.ExportReady && exp.S3Key != "" {
 		if s.objects == nil {
 			return StatsbookStatus{}, ErrUnavailable

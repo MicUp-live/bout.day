@@ -405,7 +405,8 @@ func (s *Service) createBoutTx(ctx context.Context, tx store.Tx, sess Session, i
 	if err != nil {
 		return err
 	}
-	for _, id := range in.SponsorIDs {
+	sponsorIDs := uniqueIDs(in.SponsorIDs)
+	for _, id := range sponsorIDs {
 		if _, err := tx.Sponsor(ctx, sess.UserID, id); err != nil {
 			return ErrNotFound
 		}
@@ -418,8 +419,8 @@ func (s *Service) createBoutTx(ctx context.Context, tx store.Tx, sess Session, i
 			return err
 		}
 	}
-	if len(in.SponsorIDs) > 0 {
-		if err := tx.ReplaceBoutSponsors(ctx, bout.ID, sess.UserID, in.SponsorIDs); err != nil {
+	if len(sponsorIDs) > 0 {
+		if err := tx.ReplaceBoutSponsors(ctx, bout.ID, sess.UserID, sponsorIDs); err != nil {
 			return err
 		}
 	}
@@ -433,7 +434,7 @@ func checkOpenBoutQuota(ctx context.Context, tx store.Tx, userID string) error {
 	}
 	open := 0
 	for _, b := range existing {
-		if b.Status != store.BoutFinal {
+		if b.Status != store.BoutFinal && b.Status != store.BoutDeleting {
 			open++
 		}
 	}
@@ -552,9 +553,9 @@ func ownedBout(ctx context.Context, tx store.Tx, sess Session, boutID string, lo
 	var b store.Bout
 	var err error
 	if lock {
-		b, err = tx.LockBoutStatus(ctx, boutID)
+		b, err = visibleBout(tx.LockBoutStatus(ctx, boutID))
 	} else {
-		b, err = tx.Bout(ctx, boutID)
+		b, err = visibleBout(tx.Bout(ctx, boutID))
 	}
 	if errors.Is(err, store.ErrNotFound) {
 		return store.Bout{}, ErrNotFound
@@ -599,6 +600,7 @@ func (s *Service) Bouts(ctx context.Context, sess Session) ([]BoutView, error) {
 				all = append(all, b)
 			}
 		}
+		all = slices.DeleteFunc(all, isDeleting)
 		slices.SortFunc(all, func(a, b store.Bout) int {
 			if cmp := b.CreatedAt.Compare(a.CreatedAt); cmp != 0 {
 				return cmp
@@ -639,11 +641,26 @@ func (s *Service) Bout(ctx context.Context, sess Session, boutID string) (BoutVi
 	return v, err
 }
 
+// uniqueIDs drops repeated ids anywhere in the list, keeping each first occurrence so the caller's order survives;
+// a repeat would otherwise hit the (bout_id, sponsor_id) primary key.
+func uniqueIDs(ids []string) []string {
+	seen := make(map[string]struct{}, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
 func updatedBoutSponsors(ctx context.Context, tx store.Tx, sess Session, boutID string, ids *[]string) ([]string, error) {
 	if ids == nil {
 		return tx.BoutSponsorIDs(ctx, boutID)
 	}
-	dedup := slices.Compact(slices.Clone(*ids))
+	dedup := uniqueIDs(*ids)
 	for _, id := range dedup {
 		if _, err := tx.Sponsor(ctx, sess.UserID, id); err != nil {
 			return nil, ErrNotFound
@@ -730,22 +747,10 @@ func readyStatsbookKey(ctx context.Context, tx store.Tx, boutID string) (string,
 }
 
 func (s *Service) DeleteBout(ctx context.Context, sess Session, boutID string) error {
-	var statsbookKey string
-	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		statsbookKey = ""
-		b, err := tx.LockBoutStatus(ctx, boutID)
-		if errors.Is(err, store.ErrNotFound) || err == nil && b.OwnerID != sess.UserID {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		statsbookKey, err = readyStatsbookKey(ctx, tx, boutID)
-		if err != nil {
-			return err
-		}
-		return tx.DeleteBout(ctx, boutID)
-	})
+	statsbookKey, err := s.purgeBout(ctx, boutID, func(b store.Bout) bool { return b.OwnerID == sess.UserID })
+	if errors.Is(err, store.ErrNotFound) {
+		return ErrNotFound
+	}
 	if err != nil {
 		return err
 	}
@@ -755,6 +760,75 @@ func (s *Service) DeleteBout(ctx context.Context, sess Session, boutID string) e
 		}
 	}
 	return nil
+}
+
+// boutDeleteBatch keeps each drain transaction well under DSQL's 3,000-row per-transaction cap.
+const boutDeleteBatch = 500
+
+// visibleBout hides a bout that a delete has fenced, so every caller answers as if it were already gone.
+func visibleBout(b store.Bout, err error) (store.Bout, error) {
+	if err == nil && isDeleting(b) {
+		return store.Bout{}, store.ErrNotFound
+	}
+	return b, err
+}
+
+func isDeleting(b store.Bout) bool { return b.Status == store.BoutDeleting }
+
+// purgeBout deletes a bout in several transactions so its event log and idempotency keys never exceed the DSQL row cap.
+// It first fences the bout as deleting and stales every station lease so no command can add rows mid-drain; a bout
+// left deleting by an interrupted run is picked up again by the next call. It returns store.ErrNotFound when the
+// bout is gone or allow rejects it, and otherwise the ready StatsBook object key the caller should remove.
+func (s *Service) purgeBout(ctx context.Context, boutID string, allow func(store.Bout) bool) (string, error) {
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		b, err := tx.LockBoutStatus(ctx, boutID)
+		if err != nil {
+			return err
+		}
+		if !allow(b) {
+			return store.ErrNotFound
+		}
+		if err := tx.BumpAllRoleLeases(ctx, boutID); err != nil {
+			return err
+		}
+		return tx.MarkBoutDeleting(ctx, boutID)
+	})
+	if err != nil {
+		return "", err
+	}
+	if err := s.drainBoutRows(ctx, boutID, store.Tx.DeleteBoutEventsBatch); err != nil {
+		return "", err
+	}
+	if err := s.drainBoutRows(ctx, boutID, store.Tx.DeleteBoutIdempotencyBatch); err != nil {
+		return "", err
+	}
+	var key string
+	err = s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		if _, err := tx.LockBoutStatus(ctx, boutID); err != nil {
+			return err
+		}
+		var err error
+		key, err = readyStatsbookKey(ctx, tx, boutID)
+		if err != nil {
+			return err
+		}
+		return tx.DeleteBout(ctx, boutID)
+	})
+	return key, err
+}
+
+func (s *Service) drainBoutRows(ctx context.Context, boutID string, del func(store.Tx, context.Context, string, int) (int64, error)) error {
+	for {
+		var n int64
+		err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+			var err error
+			n, err = del(tx, ctx, boutID, boutDeleteBatch)
+			return err
+		})
+		if err != nil || n < boutDeleteBatch {
+			return err
+		}
+	}
 }
 
 func (s *Service) BoutCoHNSOs(ctx context.Context, sess Session, boutID string) ([]CoHNSOView, error) {
@@ -840,7 +914,7 @@ func (s *Service) SetBoutSponsors(ctx context.Context, sess Session, boutID stri
 				return ErrNotFound
 			}
 		}
-		return tx.ReplaceBoutSponsors(ctx, boutID, sess.UserID, slices.Compact(sponsorIDs))
+		return tx.ReplaceBoutSponsors(ctx, boutID, sess.UserID, uniqueIDs(sponsorIDs))
 	})
 }
 

@@ -15,6 +15,8 @@ const (
 	BoutScheduled = "scheduled"
 	BoutLive      = "live"
 	BoutFinal     = "final"
+	// BoutDeleting fences a bout whose child rows are being drained in batches; every read and command treats it as gone.
+	BoutDeleting = "deleting"
 
 	RolePending = "pending"
 	RoleLocked  = "locked"
@@ -307,6 +309,9 @@ type Tx interface {
 	UpdateBout(ctx context.Context, boutID, title, venue, eventDate, sanctioningBody string) error
 	UpdateBoutRuleset(ctx context.Context, boutID, rulesetID, rulesetJSON string) error
 	DeleteBout(ctx context.Context, boutID string) error
+	MarkBoutDeleting(ctx context.Context, boutID string) error
+	DeleteBoutEventsBatch(ctx context.Context, boutID string, limit int) (int64, error)
+	DeleteBoutIdempotencyBatch(ctx context.Context, boutID string, limit int) (int64, error)
 	// LockBoutStatus reads the bout FOR UPDATE; only HNSO actions and status transitions take it, never routine NSO commands.
 	LockBoutStatus(ctx context.Context, boutID string) (Bout, error)
 	UpdateBoutSummary(ctx context.Context, boutID string, s BoutSummary) error
