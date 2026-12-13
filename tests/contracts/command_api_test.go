@@ -190,8 +190,7 @@ func TestNSOCatchUpAndPublicFanOut(t *testing.T) {
 
 // Story: spectator, NSO, and StatsBook reads agree on a jam after a timeout and undo, with the legacy tables still present for rollback.
 func TestCommandsPersistOfficiatingStateWithoutRelationalProjections(t *testing.T) {
-	clock := newTestClock()
-	b := newBackendWith(t, func(c *service.Config, _ *service.HandlerConfig) { c.Now = clock.Now })
+	b := newBackend(t)
 	o := b.newOwner(t)
 	bout := o.newBout(t)
 	c := o.fullCrew(t, bout)
@@ -341,7 +340,7 @@ func TestTimeoutAuditPreservesHistoryAndClockUndoRestoresReview(t *testing.T) {
 		t.Fatalf("retaining a review must restore its allowance, got %+v", away)
 	}
 	b.command(t, c.sbo, bout.ID, service.Command{Type: "clock_undo"})
-	page, err := b.svc.EventsAfter(context.Background(), c.sbo, bout.ID, teamTimeout.CreatedAtMs)
+	page, err := b.svc.EventsAfter(context.Background(), c.sbo, bout.ID, 0)
 	must(t, err)
 	away, prior := page.State.Teams.Away, before.State.Teams.Away
 	if away.ReviewRetained != prior.ReviewRetained || away.ReviewRetainable != prior.ReviewRetainable || away.ReviewsLeft != prior.ReviewsLeft {
