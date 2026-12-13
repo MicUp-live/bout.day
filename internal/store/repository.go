@@ -155,72 +155,6 @@ type ClockSnapshot struct {
 	AtMs         int64
 }
 
-type JamKey struct {
-	Period int
-	Jam    int
-}
-
-type Jam struct {
-	CallOff            bool
-	InjuryContinuation bool
-}
-
-type JamTeam struct {
-	Lead      bool
-	LostLead  bool
-	StarPass  bool
-	CallOff   bool
-	Injury    bool
-	NoInitial bool
-	JamPoints int
-}
-
-type ScoringTrip struct {
-	TripNo  int
-	Points  int
-	AfterSP bool
-}
-
-type Fielding struct {
-	Position   string
-	SkaterID   string
-	NotOnTrack bool
-}
-
-type Penalty struct {
-	ID       string
-	Period   int
-	Jam      int
-	TeamID   string
-	SkaterID string
-	Code     string
-	Served   bool
-	FoExp    bool
-}
-
-type Timeout struct {
-	ID             string
-	Period         int
-	Jam            int
-	OwnerType      string
-	IsReview       bool
-	ReviewRetained bool
-}
-
-type BoxTrip struct {
-	ID                string
-	Period            int
-	StartJam          int
-	EndJam            int // 0 while the trip is still open
-	TeamID            string
-	SkaterID          string
-	IsCurrent         bool
-	ClockRunning      bool
-	BaseMs            int64
-	StartedAtServerMs int64
-	DetailJSON        string
-}
-
 type Sponsor struct {
 	OwnerID   string
 	SponsorID string
@@ -342,23 +276,9 @@ type Tx interface {
 	InsertIdempotency(ctx context.Context, boutID string, rec IdempotencyRecord) error
 	DeleteExpiredIdempotency(ctx context.Context, before time.Time, limit int) (int64, error)
 
-	UpsertClocks(ctx context.Context, boutID string, clocks []Clock) error
 	InsertClockSnapshot(ctx context.Context, boutID string, s ClockSnapshot) error
 	LatestClockSnapshot(ctx context.Context, boutID string) (ClockSnapshot, error)
-	Timeouts(ctx context.Context, boutID string) ([]Timeout, error)
 	PruneClockSnapshots(ctx context.Context, boutID string, keepAfterSeq int64) error
-	UpsertJam(ctx context.Context, boutID string, k JamKey, j Jam) error
-	DeleteJam(ctx context.Context, boutID string, k JamKey) error
-	UpsertJamTeam(ctx context.Context, boutID string, k JamKey, teamID string, jt JamTeam) error
-	DeleteJamTeam(ctx context.Context, boutID string, k JamKey, teamID string) error
-	ReplaceScoringTrips(ctx context.Context, boutID string, k JamKey, teamID string, trips []ScoringTrip) error
-	ReplaceFieldings(ctx context.Context, boutID string, k JamKey, teamID string, fieldings []Fielding) error
-	UpsertPenalty(ctx context.Context, boutID string, p Penalty) error
-	DeletePenalty(ctx context.Context, boutID, penaltyID string) error
-	UpsertTimeout(ctx context.Context, boutID string, t Timeout) error
-	DeleteTimeout(ctx context.Context, boutID, timeoutID string) error
-	UpsertBoxTrip(ctx context.Context, boutID string, b BoxTrip) error
-	DeleteBoxTrip(ctx context.Context, boutID, boxTripID string) error
 
 	UpsertSponsor(ctx context.Context, s Sponsor) error
 	Sponsor(ctx context.Context, ownerID, sponsorID string) (Sponsor, error)

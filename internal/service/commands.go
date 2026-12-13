@@ -331,8 +331,8 @@ func (r CommandResult) public() CommandResult {
 // ApplyCommand verifies the scoped token, then in one transaction: fences on the station's bout_role_leases row FOR UPDATE
 // (DSQL validates write-write conflicts only, so the locking read is what turns a concurrent approve, revoke, or finalize
 // into a 40001 instead of a write-skew commit), honors the role-scoped Idempotency-Key, hydrates the engine from the
-// bout's latest state row, applies the command at a bounded, monotonic instant, writes the live-table rows it changed,
-// appends one event and the next state row, and publishes after commit.
+// bout's latest state row, applies the command at a bounded, monotonic instant, appends one event and the next state
+// row, and publishes after commit.
 // Routine NSO commands never lock the bout row; the Head NSO locks it so a concurrent finalize always conflicts.
 type commandTxInput struct {
 	claims      Claims
@@ -411,23 +411,20 @@ func (s *Service) applyCommandTx(ctx context.Context, tx store.Tx, in commandTxI
 	if err != nil {
 		return CommandResult{}, err
 	}
-	if err := r.withTimeouts(ctx, tx, in.boutID); err != nil {
-		return CommandResult{}, err
-	}
-	before := r.project(bout)
 	beforePhase := r.game.State().Phase
 	applied := resolveAppliedCommand(in.cmd, now, r.game.LastCommandMs())
 	// Strictly after the newest committed event, so the log and after_ts catch-up list commands in commit order even
 	// within one millisecond.
 	createdAtMs := max(now.UnixMilli(), r.lastTs+1)
 	eventID := newUUIDv7(createdAtMs)
-	ids, err := r.apply(eventID, applied)
+	ids, err := applyToGame(r.game, applied)
 	if err != nil {
 		return CommandResult{}, mapApplyError(err)
 	}
+	r.atMs = applied.AtMs
 	if err := persistCommandOutcome(ctx, tx, bout, commandOutcome{
 		in: in, applied: applied, eventID: eventID, createdAtMs: createdAtMs,
-		before: before, beforePhase: beforePhase, roster: r,
+		beforePhase: beforePhase, live: r,
 	}); err != nil {
 		return CommandResult{}, err
 	}
@@ -539,9 +536,8 @@ type commandOutcome struct {
 	applied     Command
 	eventID     string
 	createdAtMs int64
-	before      projection
 	beforePhase engine.GamePhase
-	roster      *liveBout
+	live        *liveBout
 }
 
 func persistCommandOutcome(ctx context.Context, tx store.Tx, bout store.Bout, out commandOutcome) error {
@@ -556,15 +552,11 @@ func persistCommandOutcome(ctx context.Context, tx store.Tx, bout store.Bout, ou
 	}); err != nil {
 		return err
 	}
-	after := out.roster.project(bout)
-	if err := writeProjection(ctx, tx, bout.ID, out.before, after); err != nil {
+	if err := out.live.persist(ctx, tx, bout.ID); err != nil {
 		return err
 	}
-	if err := out.roster.persist(ctx, tx, bout.ID, after); err != nil {
-		return err
-	}
-	if out.in.perm.domain == domainClock || out.in.claims.Role == RoleHNSO || out.roster.game.State().Phase != out.beforePhase {
-		return updateSummary(ctx, tx, bout, out.roster.game)
+	if out.in.perm.domain == domainClock || out.in.claims.Role == RoleHNSO || out.live.game.State().Phase != out.beforePhase {
+		return updateSummary(ctx, tx, bout, out.live.game)
 	}
 	return nil
 }

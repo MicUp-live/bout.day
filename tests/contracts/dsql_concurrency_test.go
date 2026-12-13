@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -13,7 +14,7 @@ import (
 
 // Story: three bouts run on the same evening; in each, seven stations tap at once while the Head NSO hands the
 // master clock to a spare laptop. Every command lands exactly once under repeatable-read retries, bouts never see each
-// other's rows, the projection matches what the stations did, and the old laptop is fenced with LEASE_STALE.
+// other's state, and the old laptop is fenced with LEASE_STALE.
 func TestConcurrentStationsAcrossBoutsCommitExactlyOnce(t *testing.T) {
 	b := newBackend(t)
 	o := b.newOwner(t)
@@ -84,17 +85,33 @@ func storm(t *testing.T, b *backend, o *owner, bout service.BoutView, c crew) {
 		t.Fatalf("old master clock must be LEASE_STALE, got %v", err)
 	}
 	b.command(t, spare, bout.ID, service.Command{Type: "end_jam"})
-	want := map[string]int{
-		`SELECT COUNT(*) FROM penalties WHERE bout_id = $1`:                                       2,
-		`SELECT COUNT(*) FROM box_trips WHERE bout_id = $1`:                                       2,
-		`SELECT COUNT(*) FROM fieldings WHERE bout_id = $1`:                                       4,
-		`SELECT COUNT(*) FROM jam_teams WHERE bout_id = $1 AND (lead OR lost_lead)`:               2,
-		`SELECT COUNT(*) FROM bout_events WHERE bout_id = $1 AND event_type <> 'set_team_roster'`: 11,
+	nso, err := b.svc.NSOSnapshot(context.Background(), spare, bout.ID)
+	must(t, err)
+	if len(nso.Penalties) != 2 || len(nso.Lineups) != 2 {
+		t.Fatalf("want both teams' penalties and lineups, got %+v and %+v", nso.Penalties, nso.Lineups)
 	}
-	for q, n := range want {
-		if got := b.count(t, q, bout.ID); got != n {
-			t.Fatalf("%s = %d, want %d", q, got, n)
+	homeState, awayState := nso.State.Teams.Home, nso.State.Teams.Away
+	if homeState.Jam == nil || !homeState.Jam.Lead || awayState.Jam == nil || !awayState.Jam.Lost {
+		t.Fatalf("concurrent scoring flags must survive, got home %+v and away %+v", homeState.Jam, awayState.Jam)
+	}
+	for _, team := range []struct {
+		name, jammer, blocker, penalized, code string
+		box                                    []service.BoxState
+	}{
+		{"home", sk(home, "12"), sk(home, "7"), sk(home, "21"), "B", homeState.Box},
+		{"away", sk(away, "9"), sk(away, "3"), sk(away, "17"), "M", awayState.Box},
+	} {
+		if len(team.box) != 1 || team.box[0].SkaterID != team.penalized ||
+			!slices.ContainsFunc(nso.Penalties, func(p service.PenaltyView) bool {
+				return p.Team == team.name && p.SkaterID == team.penalized && p.Code == team.code
+			}) || !slices.ContainsFunc(nso.Lineups, func(l service.JamLineupView) bool {
+			return l.Team == team.name && l.Lineup.Jammer == team.jammer && slices.Equal(l.Lineup.Blockers, []string{team.blocker})
+		}) {
+			t.Fatalf("%s penalties, lineup or box trip did not survive concurrent writes: %+v", team.name, nso)
 		}
+	}
+	if got := b.count(t, `SELECT COUNT(*) FROM bout_events WHERE bout_id = $1 AND event_type <> 'set_team_roster'`, bout.ID); got != 11 {
+		t.Fatalf("want 11 live command events, got %d", got)
 	}
 }
 

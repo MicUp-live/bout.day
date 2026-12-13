@@ -494,11 +494,7 @@ func (s *Service) seedInitialBoutState(ctx context.Context, tx store.Tx, bout st
 		}
 	}
 	seeded := &liveBout{game: game, atMs: nowMs}
-	p := seeded.project(bout)
-	if err := writeProjection(ctx, tx, bout.ID, projection{}, p); err != nil {
-		return err
-	}
-	return seeded.persist(ctx, tx, bout.ID, p)
+	return seeded.persist(ctx, tx, bout.ID)
 }
 
 // StateDelta is the public fan-out for a state change that appends no event, such as a ruleset swap before the first
@@ -527,7 +523,6 @@ func replaceBoutRuleset(ctx context.Context, tx store.Tx, b *store.Bout, in Bout
 	if err != nil {
 		return StateDelta{}, err
 	}
-	before := live.project(*b)
 	if err := live.game.ReplaceRules(rules); errors.Is(err, engine.ErrInvalidTransition) {
 		return StateDelta{}, ErrBoutStarted
 	} else if err != nil {
@@ -537,11 +532,7 @@ func replaceBoutRuleset(ctx context.Context, tx store.Tx, b *store.Bout, in Bout
 		return StateDelta{}, err
 	}
 	b.RulesetID, b.RulesetJSON = rulesetID, rulesJSON
-	after := live.project(*b)
-	if err := writeProjection(ctx, tx, b.ID, before, after); err != nil {
-		return StateDelta{}, err
-	}
-	if err := live.persist(ctx, tx, b.ID, after); err != nil {
+	if err := live.persist(ctx, tx, b.ID); err != nil {
 		return StateDelta{}, err
 	}
 	st := live.game.State()

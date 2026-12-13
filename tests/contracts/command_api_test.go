@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"jamline/internal/engine"
 	"jamline/internal/service"
 )
 
@@ -187,10 +188,10 @@ func TestNSOCatchUpAndPublicFanOut(t *testing.T) {
 	}
 }
 
-// Story: a full jam's officiating lands in the relational live-state tables the StatsBook and dashboards read: jams,
-// jam_teams, scoring_trips, fieldings, penalties, box_trips, timeouts, bout_clocks, and a clockUndo audit ring kept to 5 rows.
-func TestCommandsReconcileRelationalLiveState(t *testing.T) {
-	b := newBackend(t)
+// Story: spectator, NSO, and StatsBook reads agree on a jam after a timeout and undo, with the legacy tables still present for rollback.
+func TestCommandsPersistOfficiatingStateWithoutRelationalProjections(t *testing.T) {
+	clock := newTestClock()
+	b := newBackendWith(t, func(c *service.Config, _ *service.HandlerConfig) { c.Now = clock.Now })
 	o := b.newOwner(t)
 	bout := o.newBout(t)
 	c := o.fullCrew(t, bout)
@@ -201,30 +202,41 @@ func TestCommandsReconcileRelationalLiveState(t *testing.T) {
 	b.command(t, c.sk1, bout.ID, service.Command{Type: "advance_trip", Period: 1, Jam: 1, Trip: 1})
 	b.command(t, c.sk1, bout.ID, service.Command{Type: "set_trip_score", Period: 1, Jam: 1, Trip: 2, Points: service.TripPoints{BeforeStarPass: 4}})
 	b.command(t, c.pt, bout.ID, service.Command{Type: "record_penalty", Team: "away", Period: 1, Jam: 1, SkaterID: away9, Code: "C"})
-	b.command(t, c.pbt, bout.ID, service.Command{Type: "start_box_trip", Team: "away", SkaterID: away9, Penalties: 1})
+	box := b.command(t, c.pbt, bout.ID, service.Command{Type: "start_box_trip", Team: "away", SkaterID: away9, Penalties: 1})
 	b.command(t, c.sbo, bout.ID, service.Command{Type: "end_jam"})
 	b.command(t, c.sbo, bout.ID, service.Command{Type: "start_team_timeout", Team: "away"})
 	b.command(t, c.sbo, bout.ID, service.Command{Type: "end_timeout"})
 	b.command(t, c.sbo, bout.ID, service.Command{Type: "start_official_timeout"})
 	b.command(t, c.sbo, bout.ID, service.Command{Type: "clock_undo"})
 
-	checks := map[string]int{
-		`SELECT COUNT(*) FROM jams WHERE bout_id = $1`:                                                                                  1,
-		`SELECT COUNT(*) FROM jam_teams WHERE bout_id = $1 AND lead AND jam_points = 4`:                                                 1,
-		`SELECT COUNT(*) FROM scoring_trips WHERE bout_id = $1 AND points = 4 AND trip_no = 2`:                                          1,
-		`SELECT COUNT(*) FROM fieldings WHERE bout_id = $1 AND position = 'jammer'`:                                                     1,
-		`SELECT COUNT(*) FROM penalties WHERE bout_id = $1 AND code = 'C'`:                                                              1,
-		`SELECT COUNT(*) FROM box_trips WHERE bout_id = $1`:                                                                             1,
-		`SELECT COUNT(*) FROM timeouts WHERE bout_id = $1 AND owner_type = 'team_away'`:                                                 1,
-		`SELECT COUNT(*) FROM timeouts WHERE bout_id = $1 AND owner_type = 'official'`:                                                  0,
-		`SELECT COUNT(*) FROM bout_clocks WHERE bout_id = $1`:                                                                           4,
-		`SELECT COUNT(*) FROM bout_clock_snapshots WHERE bout_id = $1`:                                                                  5,
-		`SELECT COUNT(*) FROM bout_teams WHERE bout_id = $1 AND side = 'away' AND timeouts_left = 2`:                                    1,
-		`SELECT COUNT(*) FROM jam_teams jt JOIN bouts b ON b.bout_id = jt.bout_id AND jt.team_id = b.home_team_id WHERE b.bout_id = $1`: 1,
+	ctx := context.Background()
+	snap, err := b.svc.PublicSnapshot(ctx, bout.ShortCode)
+	must(t, err)
+	away := snap.State.Teams.Away
+	if snap.State.Score.Home != 4 || snap.State.Phase != engine.PhaseAfterTimeout || away.TimeoutsLeft != snap.State.Ruleset.TeamTimeouts-1 {
+		t.Fatalf("scoreboard must show four points and one used team timeout after undo, got %+v", snap.State)
 	}
-	for q, want := range checks {
-		if got := b.count(t, q, bout.ID); got != want {
-			t.Fatalf("%s = %d, want %d", q, got, want)
+	if away.PenaltyCounts[away9] != 1 || len(away.Box) != 1 || away.Box[0].BoxTripID != box.BoxTripID || away.Box[0].SkaterID != away9 {
+		t.Fatalf("scoreboard must show the away skater's penalty and box trip, got %+v", away)
+	}
+	nso, err := b.svc.NSOSnapshot(ctx, c.pt, bout.ID)
+	must(t, err)
+	if len(nso.Penalties) != 1 || nso.Penalties[0].Code != "C" || nso.Penalties[0].BoxTripID != box.BoxTripID {
+		t.Fatalf("NSO hydrate must preserve the penalty and its box link, got %+v", nso.Penalties)
+	}
+	if len(nso.Lineups) != 1 || nso.Lineups[0].Lineup.Jammer != home12 {
+		t.Fatalf("NSO hydrate must preserve the lineup, got %+v", nso.Lineups)
+	}
+	data, err := b.svc.StatsbookData(ctx, bout.ID)
+	must(t, err)
+	jam := engine.JamID{Period: 1, Number: 1}
+	score, ok := data.Game.TeamJamScore(jam, engine.Home)
+	if !ok || !score.DisplayLead() || len(score.Trips) != 2 || score.Trips[1].BeforeStarPass != 4 {
+		t.Fatalf("StatsBook must retain the jam's lead and scoring trips, got %+v", score)
+	}
+	for _, table := range []string{"jams", "jam_teams", "bout_clocks", "scoring_trips", "fieldings", "penalties", "timeouts", "box_trips"} {
+		if got := b.count(t, `SELECT COUNT(*) FROM `+table+` WHERE bout_id = $1`, bout.ID); got != 0 {
+			t.Fatalf("new commands wrote %d rows to legacy table %s", got, table)
 		}
 	}
 }
@@ -272,9 +284,8 @@ func TestCommandsHydrateFromTheStateRingNotTheEventLog(t *testing.T) {
 	}
 }
 
-// Story: the SBO undoes a jam start through the API. The clock anchors return verbatim (including started_at_server_ms),
-// the empty jams row the start created is deleted, and the restored state is what the next command hydrates from.
-func TestClockUndoRestoresAnchorsVerbatimAndDeletesTheEmptyJamRow(t *testing.T) {
+// Story: the SBO undoes a jam start. Restore the clock anchors verbatim and remove the undone jam from the StatsBook.
+func TestClockUndoRestoresAnchorsVerbatimAndRemovesTheUndoneJam(t *testing.T) {
 	b := newBackend(t)
 	o := b.newOwner(t)
 	bout := o.newBout(t)
@@ -282,8 +293,8 @@ func TestClockUndoRestoresAnchorsVerbatimAndDeletesTheEmptyJamRow(t *testing.T) 
 	before, err := b.svc.PublicSnapshot(context.Background(), bout.ShortCode)
 	must(t, err)
 	started := b.command(t, c.sbo, bout.ID, service.Command{Type: "start_jam"})
-	if started.State.Jam != 1 || b.count(t, `SELECT COUNT(*) FROM jams WHERE bout_id = $1`, bout.ID) != 1 {
-		t.Fatalf("the jam start must create jam 1 and its row, got %+v", started.State)
+	if started.State.Jam != 1 {
+		t.Fatalf("the jam start must create jam 1, got %+v", started.State)
 	}
 	undone := b.command(t, c.sbo, bout.ID, service.Command{Type: "clock_undo"})
 	if undone.State.Jam != 0 || undone.State.Phase != before.State.Phase {
@@ -299,8 +310,10 @@ func TestClockUndoRestoresAnchorsVerbatimAndDeletesTheEmptyJamRow(t *testing.T) 
 			t.Fatalf("%s clock must be restored verbatim: before %+v, after undo %+v", name, pair[0], pair[1])
 		}
 	}
-	if got := b.count(t, `SELECT COUNT(*) FROM jams WHERE bout_id = $1`, bout.ID); got != 0 {
-		t.Fatalf("the undone jam's empty row must be deleted, got %d", got)
+	data, err := b.svc.StatsbookData(context.Background(), bout.ID)
+	must(t, err)
+	if jams := data.Game.JamIDs(); len(jams) != 0 {
+		t.Fatalf("the undone jam must be absent from StatsBook data, got %v", jams)
 	}
 	again := b.command(t, c.sbo, bout.ID, service.Command{Type: "start_jam"})
 	if again.State.Jam != 1 || again.State.PeriodClock.StartedAtServerMs < started.State.PeriodClock.StartedAtServerMs {
@@ -308,9 +321,8 @@ func TestClockUndoRestoresAnchorsVerbatimAndDeletesTheEmptyJamRow(t *testing.T) 
 	}
 }
 
-// Story: using an official review as a timeout appends a new timeout row without overwriting a prior team timeout, and
-// clock_undo of official review retention reverts timeouts.review_retained in the projection table.
-func TestTimeoutProjectionPreservesHistoryAndUndoesRetainedReview(t *testing.T) {
+// Story: keep team timeouts and reviews distinct in the audit log and restore the scoreboard's allowances when the SBO undoes review retention.
+func TestTimeoutAuditPreservesHistoryAndClockUndoRestoresReview(t *testing.T) {
 	b := newBackend(t)
 	o := b.newOwner(t)
 	bout := o.newBout(t)
@@ -318,27 +330,30 @@ func TestTimeoutProjectionPreservesHistoryAndUndoesRetainedReview(t *testing.T) 
 
 	b.command(t, c.sbo, bout.ID, service.Command{Type: "start_jam"})
 	b.command(t, c.sbo, bout.ID, service.Command{Type: "end_jam"})
-	b.command(t, c.sbo, bout.ID, service.Command{Type: "start_team_timeout", Team: "home"})
+	teamTimeout := b.command(t, c.sbo, bout.ID, service.Command{Type: "start_team_timeout", Team: "home"})
 	b.command(t, c.sbo, bout.ID, service.Command{Type: "end_timeout"})
-	b.command(t, c.sbo, bout.ID, service.Command{Type: "use_official_review_as_timeout", Team: "home"})
+	reviewAsTimeout := b.command(t, c.sbo, bout.ID, service.Command{Type: "use_official_review_as_timeout", Team: "home"})
 	b.command(t, c.sbo, bout.ID, service.Command{Type: "end_timeout"})
 
-	if got := b.count(t, `SELECT COUNT(*) FROM timeouts WHERE bout_id = $1 AND owner_type = 'team_home'`, bout.ID); got != 2 {
-		t.Fatalf("use_official_review_as_timeout must append a new row, got %d team_home rows", got)
+	before := b.command(t, c.sbo, bout.ID, service.Command{Type: "start_official_review", Team: "away"})
+	retained := b.command(t, c.sbo, bout.ID, service.Command{Type: "set_official_review_retained", Team: "away", Value: yes})
+	if away := retained.State.Teams.Away; !away.ReviewRetained || away.ReviewsLeft != before.State.Teams.Away.ReviewsLeft+1 {
+		t.Fatalf("retaining a review must restore its allowance, got %+v", away)
 	}
-	if got := b.count(t, `SELECT COUNT(*) FROM timeouts WHERE bout_id = $1 AND owner_type = 'team_home' AND NOT is_review`, bout.ID); got != 1 {
-		t.Fatalf("original team timeout row must remain non-review, got %d", got)
-	}
-
-	b.command(t, c.sbo, bout.ID, service.Command{Type: "start_official_review", Team: "away"})
-	b.command(t, c.sbo, bout.ID, service.Command{Type: "set_official_review_retained", Team: "away", Value: yes})
-	if got := b.count(t, `SELECT COUNT(*) FROM timeouts WHERE bout_id = $1 AND owner_type = 'team_away' AND review_retained`, bout.ID); got != 1 {
-		t.Fatalf("retained official review must set review_retained=true, got %d", got)
-	}
-
 	b.command(t, c.sbo, bout.ID, service.Command{Type: "clock_undo"})
-	if got := b.count(t, `SELECT COUNT(*) FROM timeouts WHERE bout_id = $1 AND owner_type = 'team_away' AND review_retained`, bout.ID); got != 0 {
-		t.Fatalf("clock_undo of review retention must revert review_retained=false, got %d", got)
+	page, err := b.svc.EventsAfter(context.Background(), c.sbo, bout.ID, teamTimeout.CreatedAtMs)
+	must(t, err)
+	away, prior := page.State.Teams.Away, before.State.Teams.Away
+	if away.ReviewRetained != prior.ReviewRetained || away.ReviewRetainable != prior.ReviewRetainable || away.ReviewsLeft != prior.ReviewsLeft {
+		t.Fatalf("undo must restore the review state and allowance, got %+v, want %+v", away, prior)
+	}
+
+	recorded := map[string]string{}
+	for _, event := range page.Events {
+		recorded[event.EventID] = event.Type
+	}
+	if recorded[teamTimeout.EventID] != "start_team_timeout" || recorded[reviewAsTimeout.EventID] != "use_official_review_as_timeout" {
+		t.Fatalf("audit log must preserve both the team timeout and the review, got %v", recorded)
 	}
 }
 
