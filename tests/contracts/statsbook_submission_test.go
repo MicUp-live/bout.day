@@ -34,48 +34,51 @@ func TestStatsbookSubmissionFailureCanBeRetried(t *testing.T) {
 		{"after finalization", 1},
 		{"on manual export", 2},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var attempts atomic.Int32
-			jobs := make(chan service.StatsbookJob, 3)
-			queue := statsbookSubmitFunc(func(_ context.Context, job service.StatsbookJob) error {
-				attempt := attempts.Add(1)
-				jobs <- job
-				if attempt == tc.failAt {
-					return errQueueOffline
-				}
-				return nil
-			})
-			b, o, bout, objects := newStatsbookSubmissionBout(t, queue)
-			path := "/api/bouts/" + bout.ID
-			if r := o.post(path+"/finalize", map[string]string{}); r.status != http.StatusOK {
-				t.Fatalf("finalization must succeed independently of the queue: %d %s", r.status, r.raw)
-			}
-			first := submittedStatsbookJob(t, jobs)
-			if tc.failAt == 2 {
-				if r := o.post(path+"/statsbook", map[string]string{}); r.status != http.StatusServiceUnavailable || r.code() != "STATSBOOK_SUBMISSION_FAILED" {
-					t.Fatalf("manual submission failure must be retryable: %d %s", r.status, r.raw)
-				}
-				first = submittedStatsbookJob(t, jobs)
-			}
-			failed := readStatsbookStatus(t, o, path)
-			if failed.Status != store.ExportFailed || failed.URL != "" {
-				t.Fatalf("submission failure must be visible without a download: %+v", failed)
-			}
-			var queued service.StatsbookStatus
-			r := o.post(path+"/statsbook", map[string]string{})
-			o.into(r, &queued)
-			if r.status != http.StatusAccepted || queued.Status != store.ExportQueued {
-				t.Fatalf("retry must queue a new export: %d %s", r.status, r.raw)
-			}
-			retry := submittedStatsbookJob(t, jobs)
-			if first.RequestID == "" || retry.RequestID == "" || first.RequestID == retry.RequestID {
-				t.Fatalf("each submission needs its own request ID: %q and %q", first.RequestID, retry.RequestID)
-			}
-			worker := &statsbook.Worker{Service: b.svc, Objects: objects, Bucket: objects.bucket, Template: blankTemplate(t)}
-			must(t, worker.Export(context.Background(), retry))
-			assertReadyStatsbookDownload(t, o, path, objects)
-		})
+		t.Run(tc.name, func(t *testing.T) { verifyStatsbookSubmissionRetry(t, tc.failAt) })
 	}
+}
+
+func verifyStatsbookSubmissionRetry(t *testing.T, failAt int32) {
+	t.Helper()
+	var attempts atomic.Int32
+	jobs := make(chan service.StatsbookJob, 3)
+	queue := statsbookSubmitFunc(func(_ context.Context, job service.StatsbookJob) error {
+		attempt := attempts.Add(1)
+		jobs <- job
+		if attempt == failAt {
+			return errQueueOffline
+		}
+		return nil
+	})
+	b, o, bout, objects := newStatsbookSubmissionBout(t, queue)
+	path := "/api/bouts/" + bout.ID
+	if r := o.post(path+"/finalize", map[string]string{}); r.status != http.StatusOK {
+		t.Fatalf("finalization must succeed independently of the queue: %d %s", r.status, r.raw)
+	}
+	first := submittedStatsbookJob(t, jobs)
+	if failAt == 2 {
+		if r := o.post(path+"/statsbook", map[string]string{}); r.status != http.StatusServiceUnavailable || r.code() != "STATSBOOK_SUBMISSION_FAILED" {
+			t.Fatalf("manual submission failure must be retryable: %d %s", r.status, r.raw)
+		}
+		first = submittedStatsbookJob(t, jobs)
+	}
+	failed := readStatsbookStatus(t, o, path)
+	if failed.Status != store.ExportFailed || failed.URL != "" {
+		t.Fatalf("submission failure must be visible without a download: %+v", failed)
+	}
+	var queued service.StatsbookStatus
+	r := o.post(path+"/statsbook", map[string]string{})
+	o.into(r, &queued)
+	if r.status != http.StatusAccepted || queued.Status != store.ExportQueued {
+		t.Fatalf("retry must queue a new export: %d %s", r.status, r.raw)
+	}
+	retry := submittedStatsbookJob(t, jobs)
+	if first.RequestID == "" || retry.RequestID == "" || first.RequestID == retry.RequestID {
+		t.Fatalf("each submission needs its own request ID: %q and %q", first.RequestID, retry.RequestID)
+	}
+	worker := &statsbook.Worker{Service: b.svc, Objects: objects, Bucket: objects.bucket, Template: blankTemplate(t)}
+	must(t, worker.Export(context.Background(), retry))
+	assertReadyStatsbookDownload(t, o, path, objects)
 }
 
 // Story: a submitter and worker from an older export can finish after the Head NSO's retry without replacing its download.
