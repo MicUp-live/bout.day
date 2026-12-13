@@ -150,8 +150,21 @@ test('tied Period 2 overtime tiebreaker, HNSO finalize lock, and StatsBook .xlsx
 
   wt.write();
   assertNoQaFindings(wt);
-  if (!configured && !process.env.JAMLINE_BASE_URL) {
+  if (!process.env.JAMLINE_BASE_URL) {
+    const statsbookPath = '**/api/bouts/*/statsbook';
+    await hnso.route(statsbookPath, (route) => route.request().method() === 'POST'
+      ? route.fulfill({ status: 503, json: { error: 'STATSBOOK_SUBMISSION_FAILED', message: 'could not queue the StatsBook export, try again' } })
+      : route.fulfill({ json: { status: 'failed' } }));
     await hnso.getByRole('button', { name: 'Export StatsBook' }).click();
-    await expect(hnso.getByRole('alert')).toContainText('upload a blank StatsBook template');
+    await expect(hnso.getByRole('alert')).toContainText('could not queue the StatsBook export');
+    await expect(hnso.getByText('StatsBook failed', { exact: true })).toBeVisible();
+    await expect(hnso.getByRole('link', { name: 'Download StatsBook' })).toHaveCount(0);
+    await hnso.unroute(statsbookPath);
+    await hnso.getByRole('button', { name: 'Retry StatsBook export' }).click();
+    if (configured) {
+      await expect(hnso.getByRole('link', { name: 'Download StatsBook' })).toBeVisible({ timeout: 15_000 });
+    } else {
+      await expect(hnso.getByRole('alert')).toContainText('upload a blank StatsBook template');
+    }
   }
 });

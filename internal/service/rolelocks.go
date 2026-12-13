@@ -595,7 +595,7 @@ func (s *Service) FinalizeBout(ctx context.Context, sess Session, boutID string)
 	s.publish(ctx, PublicChannel(boutID), delta)
 	s.publish(ctx, NSOChannel(boutID), delta)
 	if queued {
-		s.enqueueStatsbook(ctx, job)
+		_ = s.enqueueStatsbook(ctx, job)
 	}
 	return delta, nil
 }
