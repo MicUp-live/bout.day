@@ -62,7 +62,7 @@ async function replayNsoEvents({ boutId, token, store, signal }) {
 
 async function rereadPublicSnapshot({ code, store, signal }) {
   const snap = await get(`/api/bouts/${code}/public-snapshot`, { signal });
-  if (signal.aborted || snap.last_event_ts < store.lastEventTs.value) return;
+  if (signal.aborted || (snap.last_event_ts ?? 0) < store.lastEventTs.value) return;
   store.snapshot.value = snap;
   ingest(store, { state: snap.state, last_event_ts: snap.last_event_ts });
   if (snap.status === 'final') store.final.value = true;
@@ -76,7 +76,7 @@ function connectRealtime({ boutId, realtime, token, store, isBusy }, catchUp) {
     const es = new EventSource(`${realtime.sse_url}?channel=${encodeURIComponent(channel)}`);
     es.onopen = () => {
       store.connection.value = 'live';
-      if (openedOnce && !isBusy?.()) void catchUp();
+      if (openedOnce && !isBusy?.()) void catchUp(true);
       openedOnce = true;
     };
     es.onmessage = (m) => {
@@ -93,7 +93,7 @@ function connectRealtime({ boutId, realtime, token, store, isBusy }, catchUp) {
     onEvent: (delta) => { if (!isBusy?.()) ingest(store, delta); },
     onState: (s) => {
       store.connection.value = s === 'resync' ? 'live' : s;
-      if ((s === 'live' || s === 'resync') && !isBusy?.()) void catchUp();
+      if ((s === 'live' || s === 'resync') && !isBusy?.()) void catchUp(s === 'resync');
     },
   });
 }
@@ -101,12 +101,15 @@ function connectRealtime({ boutId, realtime, token, store, isBusy }, catchUp) {
 export function connectBout(options) {
   const { boutId, code, realtime, token, store, reconcilePublic = false } = options;
   if (reconcilePublic && store.final.value) return () => {};
-  const controller = new AbortController();
-  const { signal } = controller;
-  let pending = false;
-  const catchUp = async () => {
-    if (pending || signal.aborted || (reconcilePublic && store.final.value)) return;
-    pending = true;
+  let stopped = false;
+  let activeRead;
+  const catchUp = async (reconnected = false) => {
+    if (stopped || (activeRead && !reconnected)) return;
+    // The previous HTTP connection may still be stalled after the realtime transport reconnects.
+    activeRead?.abort();
+    const read = new AbortController();
+    activeRead = read;
+    const { signal } = read;
     try {
       if (token) await replayNsoEvents({ boutId, token, store, signal });
       else await rereadPublicSnapshot({ code, store, signal });
@@ -114,22 +117,30 @@ export function connectBout(options) {
     } catch {
       if (!signal.aborted && (!reconcilePublic || !realtime)) store.connection.value = 'offline';
     } finally {
-      pending = false;
+      if (activeRead === read) activeRead = undefined;
     }
   };
 
   const disconnect = realtime ? connectRealtime(options, catchUp) : null;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    activeRead?.abort();
+    disconnect?.();
+  };
   if (!realtime) store.connection.value = 'polling';
   const stopPolling = (!realtime || reconcilePublic) ? effect(() => {
-    if (reconcilePublic && store.final.value) return;
+    if (reconcilePublic && store.final.value) {
+      stop();
+      return;
+    }
     // A failed publish leaves the socket healthy. Spread periodic reads across viewers and use the CDN cache.
     const timer = setInterval(catchUp, realtime ? 4000 + 2000 * Math.random() : 2000);
     return () => clearInterval(timer);
   }) : null;
 
   return () => {
-    controller.abort();
     stopPolling?.();
-    disconnect?.();
+    stop();
   };
 }

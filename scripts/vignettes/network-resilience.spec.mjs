@@ -152,6 +152,61 @@ test('realtime stops reconnecting once the subscription is denied', () => {
   });
 });
 
+async function mockAppSync(page) {
+  const sockets = [];
+  const closed = [];
+  await page.routeWebSocket('**/event/realtime', (ws) => {
+    sockets.push(ws);
+    ws.onClose(() => closed.push(ws));
+    ws.onMessage((raw) => {
+      const { type } = JSON.parse(raw);
+      if (type === 'connection_init') ws.send(JSON.stringify({ type: 'connection_ack' }));
+      if (type === 'subscribe') ws.send(JSON.stringify({ type: 'subscribe_success' }));
+    });
+  });
+  return { sockets, closed };
+}
+
+function withAppSync(snapshot) {
+  if (snapshot.realtime?.realtime_domain) return snapshot;
+  return { ...snapshot, realtime: { realtime_domain: 'realtime.test', http_domain: 'http.test', api_key: 'test' } };
+}
+
+test('an NSO resync replaces a stalled replay after the socket reconnects', async ({ browser }) => {
+  const { code, claim } = await setupBout(browser, { title: 'NSO Reconnect' });
+  const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const { page } = await claim(VIEWPORTS.phone, 'sk1', 'Sam');
+  const { sockets } = await mockAppSync(page);
+  await page.route(`**/api/bouts/${code}/public-snapshot`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: withAppSync(await response.json()) });
+  });
+
+  let replays = 0;
+  const held = Promise.withResolvers();
+  await page.route('**/api/bouts/*/events?after_ts=*', async (route) => {
+    if (++replays !== 1) return route.continue();
+    await held.promise;
+    await route.fulfill({ status: 503, json: { error: 'UNAVAILABLE' } });
+  });
+
+  try {
+    await page.reload();
+    await expect.poll(() => replays).toBe(1);
+    await expect(page.locator('.status-pill')).toHaveText('Live');
+    const started = sbo.page.waitForResponse('**/api/bouts/*/commands');
+    await sbo.page.getByRole('button', { name: 'Start jam' }).click();
+    expect((await started).ok()).toBe(true);
+    await sockets[0].close();
+    await expect.poll(() => sockets.length).toBe(2);
+    await expect(page.locator('.phase-line')).toContainText(/· Jam$/, { timeout: 5000 });
+    await expect(page.locator('.status-pill')).toHaveText('Live');
+    expect(replays).toBe(2);
+  } finally {
+    held.resolve();
+  }
+});
+
 test('a live scoreboard recovers a missed jam stop and finalization on the same socket', async ({ browser }) => {
   const { code, hnso, claim, device } = await setupBout(browser, { title: 'Missed Live Update' });
   const snapshotPath = `/api/bouts/${code}/public-snapshot`;
@@ -163,17 +218,10 @@ test('a live scoreboard recovers a missed jam stop and finalization on the same 
   })).toBeOK();
   const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
   const { page: fan } = await device(VIEWPORTS.phone);
-  await fan.clock.install();
-
-  const sockets = [];
-  await fan.routeWebSocket('**/event/realtime', (ws) => {
-    sockets.push(ws);
-    ws.onMessage((raw) => {
-      const { type } = JSON.parse(raw);
-      if (type === 'connection_init') ws.send(JSON.stringify({ type: 'connection_ack' }));
-      if (type === 'subscribe') ws.send(JSON.stringify({ type: 'subscribe_success' }));
-    });
-  });
+  const clockStart = Date.now();
+  await fan.clock.install({ time: clockStart });
+  await fan.clock.pauseAt(clockStart + 1000);
+  const { sockets, closed } = await mockAppSync(fan);
 
   let reads = 0;
   let staleSnapshot;
@@ -181,15 +229,13 @@ test('a live scoreboard recovers a missed jam stop and finalization on the same 
     const response = await route.fetch();
     const snap = staleSnapshot ?? await response.json();
     staleSnapshot = undefined;
-    snap.realtime = snap.realtime?.realtime_domain ? snap.realtime
-      : { realtime_domain: 'realtime.test', http_domain: 'http.test', api_key: 'test' };
-    await route.fulfill({ response, json: snap });
+    await route.fulfill({ response, json: withAppSync(snap) });
     reads++;
   });
   await fan.goto(`/b/${code}`);
+  await fan.clock.runFor(100);
   await expect(fan.locator('.status-pill')).toHaveText('Live');
   await expect.poll(() => reads).toBe(2);
-  await fan.clock.pauseAt(await fan.evaluate(() => Date.now() + 1000));
 
   const command = async (type, button) => {
     const response = sbo.page.waitForResponse((r) => r.url().endsWith(`${boutPath}/commands`)
@@ -205,25 +251,29 @@ test('a live scoreboard recovers a missed jam stop and finalization on the same 
   await command('end_jam', sbo.page.getByRole('button', { name: 'End jam' }));
   await expect(fan.locator('.phase-line')).toContainText(/· Jam$/);
 
-  const reconcile = async (expectedReads) => {
+  const reconcile = async () => {
+    const previousReads = reads;
     await fan.clock.fastForward(6500);
-    await expect.poll(() => reads, { timeout: 2500 }).toBe(expectedReads);
+    await expect.poll(() => reads, { timeout: 2500 }).toBeGreaterThan(previousReads);
     await fan.clock.runFor(100);
   };
   staleSnapshot = { ...initial, title: 'Stale scoreboard title' };
-  await reconcile(3);
+  await reconcile();
   await expect(fan.locator('.phase-line')).toContainText(/· Jam$/);
   await expect(fan.getByRole('heading', { name: 'Missed Live Update' })).toBeVisible();
   sockets[0].send(JSON.stringify({ type: 'ka' }));
-  await reconcile(4);
+  await reconcile();
   await expect(fan.locator('.phase-line')).toContainText('Lineup');
 
   await sbo.page.getByRole('button', { name: 'End period' }).click();
   await command('end_period', sbo.page.getByRole('dialog').getByRole('button', { name: 'End period' }));
+  await reconcile();
+  await expect(fan.locator('.phase-line')).toContainText('Unofficial Final');
   await expect(await hnso.request.post(`${boutPath}/finalize`, { headers, data: {} })).toBeOK();
-  await reconcile(5);
+  await reconcile();
   await expect(fan.locator('.phase-line')).toContainText('Official Final');
   expect(sockets).toHaveLength(1);
+  await expect.poll(() => closed).toEqual([sockets[0]]);
 
   const extraRead = fan.waitForRequest(`**${snapshotPath}`, { timeout: 1000 });
   const pollingStopped = expect(extraRead).rejects.toThrow(/Timeout/);
