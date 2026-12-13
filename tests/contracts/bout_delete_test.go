@@ -23,7 +23,7 @@ func fillBoutLog(t *testing.T, b *backend, boutID string, events, keys int) {
 
 func assertBoutPurged(t *testing.T, b *backend, boutID string) {
 	t.Helper()
-	for _, table := range []string{"bouts", "bout_events", "idempotency_keys", "bout_role_leases", "bout_role_locks", "bout_teams", "jams"} {
+	for _, table := range []string{"bouts", "bout_events", "idempotency_keys", "bout_role_leases", "bout_role_locks", "bout_teams", "bout_clock_snapshots", "jams"} {
 		if n := b.count(t, `SELECT COUNT(*) FROM `+table+` WHERE bout_id = $1`, boutID); n != 0 {
 			t.Fatalf("%s still holds %d rows for deleted bout", table, n)
 		}
@@ -45,6 +45,8 @@ func TestDeletingBoutDrainsLargeEventLogInBatches(t *testing.T) {
 	bout := o.newBout(t)
 	o.claim(t, bout, "sbo", "dev-sbo", "Scoreboard")
 	fillBoutLog(t, b, bout.ID, 1203, 1100)
+	_, err := b.pool.Exec(context.Background(), `INSERT INTO jams (bout_id, period_no, jam_no) VALUES ($1, 1, 1)`, bout.ID)
+	must(t, err)
 
 	if r := o.do(http.MethodDelete, "/api/bouts/"+bout.ID, nil, nil); r.status != http.StatusOK {
 		t.Fatalf("delete large bout: %d %s", r.status, r.raw)

@@ -291,6 +291,7 @@ func (t txn) UpdateBoutRuleset(ctx context.Context, boutID, rulesetID, rulesetJS
 	return t.exec(ctx, `UPDATE bouts SET ruleset_id = ?, ruleset_json = ? WHERE bout_id = ?`, rulesetID, rulesetJSON, boutID)
 }
 
+// Purge rows from previous releases until their tables are dropped.
 var boutTables = []string{
 	"bout_teams", "jams", "jam_teams", "bout_clocks", "bout_clock_snapshots",
 	"bout_role_leases", "bout_role_locks", "scoring_trips", "fieldings",
@@ -482,19 +483,6 @@ func (t txn) DeleteExpiredIdempotency(ctx context.Context, before time.Time, lim
 	return res.RowsAffected()
 }
 
-func (t txn) UpsertClocks(ctx context.Context, boutID string, clocks []store.Clock) error {
-	for _, c := range clocks {
-		if err := t.exec(ctx, `INSERT INTO bout_clocks (bout_id, clock_type, running, base_ms, started_at_server_ms, max_ms, count_down)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (bout_id, clock_type) DO UPDATE SET running = EXCLUDED.running, base_ms = EXCLUDED.base_ms,
-				started_at_server_ms = EXCLUDED.started_at_server_ms, max_ms = EXCLUDED.max_ms, count_down = EXCLUDED.count_down`,
-			boutID, c.Type, c.Running, c.BaseMs, c.StartedAtServerMs, c.MaxMs, c.CountDown); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (t txn) InsertClockSnapshot(ctx context.Context, boutID string, s store.ClockSnapshot) error {
 	return t.exec(ctx, `INSERT INTO bout_clock_snapshots (bout_id, snapshot_seq, clocks_json, jam_state_json, engine_json, at_ms, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`, boutID, s.Seq, s.ClocksJSON, s.JamStateJSON, s.EngineJSON, s.AtMs, nowStr())
@@ -507,107 +495,8 @@ func (t txn) LatestClockSnapshot(ctx context.Context, boutID string) (store.Cloc
 	return s, notFound(err)
 }
 
-func (t txn) Timeouts(ctx context.Context, boutID string) ([]store.Timeout, error) {
-	rows, err := t.tx.QueryContext(ctx, `SELECT timeout_id, period_no, jam_no, owner_type, is_review, review_retained FROM timeouts
-		WHERE bout_id = ? ORDER BY timeout_id`, boutID)
-	return collect(rows, err, func(row scanner) (store.Timeout, error) {
-		var to store.Timeout
-		return to, row.Scan(&to.ID, &to.Period, &to.Jam, &to.OwnerType, &to.IsReview, &to.ReviewRetained)
-	})
-}
-
 func (t txn) PruneClockSnapshots(ctx context.Context, boutID string, keepAfterSeq int64) error {
 	return t.exec(ctx, `DELETE FROM bout_clock_snapshots WHERE bout_id = ? AND snapshot_seq <= ?`, boutID, keepAfterSeq)
-}
-
-func (t txn) UpsertJam(ctx context.Context, boutID string, k store.JamKey, j store.Jam) error {
-	return t.exec(ctx, `INSERT INTO jams (bout_id, period_no, jam_no, call_off, injury_continuation) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT (bout_id, period_no, jam_no) DO UPDATE SET call_off = EXCLUDED.call_off, injury_continuation = EXCLUDED.injury_continuation`,
-		boutID, k.Period, k.Jam, j.CallOff, j.InjuryContinuation)
-}
-
-func (t txn) DeleteJam(ctx context.Context, boutID string, k store.JamKey) error {
-	return t.exec(ctx, `DELETE FROM jams WHERE bout_id = ? AND period_no = ? AND jam_no = ?`, boutID, k.Period, k.Jam)
-}
-
-func (t txn) UpsertJamTeam(ctx context.Context, boutID string, k store.JamKey, teamID string, jt store.JamTeam) error {
-	return t.exec(ctx, `INSERT INTO jam_teams (bout_id, period_no, jam_no, team_id, lead, lost_lead, star_pass, call_off, injury, no_initial, jam_points)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (bout_id, period_no, jam_no, team_id) DO UPDATE SET lead = EXCLUDED.lead, lost_lead = EXCLUDED.lost_lead,
-			star_pass = EXCLUDED.star_pass, call_off = EXCLUDED.call_off, injury = EXCLUDED.injury, no_initial = EXCLUDED.no_initial,
-			jam_points = EXCLUDED.jam_points`,
-		boutID, k.Period, k.Jam, teamID, jt.Lead, jt.LostLead, jt.StarPass, jt.CallOff, jt.Injury, jt.NoInitial, jt.JamPoints)
-}
-
-func (t txn) DeleteJamTeam(ctx context.Context, boutID string, k store.JamKey, teamID string) error {
-	return t.exec(ctx, `DELETE FROM jam_teams WHERE bout_id = ? AND period_no = ? AND jam_no = ? AND team_id = ?`, boutID, k.Period, k.Jam, teamID)
-}
-
-func (t txn) ReplaceScoringTrips(ctx context.Context, boutID string, k store.JamKey, teamID string, trips []store.ScoringTrip) error {
-	if err := t.exec(ctx, `DELETE FROM scoring_trips WHERE bout_id = ? AND period_no = ? AND jam_no = ? AND team_id = ?`,
-		boutID, k.Period, k.Jam, teamID); err != nil {
-		return err
-	}
-	for _, tr := range trips {
-		if err := t.exec(ctx, `INSERT INTO scoring_trips (bout_id, period_no, jam_no, team_id, trip_no, points, after_sp)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`, boutID, k.Period, k.Jam, teamID, tr.TripNo, tr.Points, tr.AfterSP); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (t txn) ReplaceFieldings(ctx context.Context, boutID string, k store.JamKey, teamID string, fieldings []store.Fielding) error {
-	if err := t.exec(ctx, `DELETE FROM fieldings WHERE bout_id = ? AND period_no = ? AND jam_no = ? AND team_id = ?`,
-		boutID, k.Period, k.Jam, teamID); err != nil {
-		return err
-	}
-	for _, f := range fieldings {
-		if err := t.exec(ctx, `INSERT INTO fieldings (bout_id, period_no, jam_no, team_id, position, skater_id, not_on_track)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`, boutID, k.Period, k.Jam, teamID, f.Position, f.SkaterID, f.NotOnTrack); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (t txn) UpsertPenalty(ctx context.Context, boutID string, p store.Penalty) error {
-	return t.exec(ctx, `INSERT INTO penalties (bout_id, penalty_id, period_no, jam_no, team_id, skater_id, code, served, fo_exp)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (bout_id, penalty_id) DO UPDATE SET period_no = EXCLUDED.period_no, jam_no = EXCLUDED.jam_no, team_id = EXCLUDED.team_id,
-			skater_id = EXCLUDED.skater_id, code = EXCLUDED.code, served = EXCLUDED.served, fo_exp = EXCLUDED.fo_exp`,
-		boutID, p.ID, p.Period, p.Jam, p.TeamID, p.SkaterID, p.Code, p.Served, p.FoExp)
-}
-
-func (t txn) DeletePenalty(ctx context.Context, boutID, penaltyID string) error {
-	return t.exec(ctx, `DELETE FROM penalties WHERE bout_id = ? AND penalty_id = ?`, boutID, penaltyID)
-}
-
-func (t txn) UpsertTimeout(ctx context.Context, boutID string, to store.Timeout) error {
-	return t.exec(ctx, `INSERT INTO timeouts (bout_id, timeout_id, period_no, jam_no, owner_type, is_review, review_retained)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (bout_id, timeout_id) DO UPDATE SET period_no = EXCLUDED.period_no, jam_no = EXCLUDED.jam_no,
-			owner_type = EXCLUDED.owner_type, is_review = EXCLUDED.is_review, review_retained = EXCLUDED.review_retained`,
-		boutID, to.ID, to.Period, to.Jam, to.OwnerType, to.IsReview, to.ReviewRetained)
-}
-
-func (t txn) DeleteTimeout(ctx context.Context, boutID, timeoutID string) error {
-	return t.exec(ctx, `DELETE FROM timeouts WHERE bout_id = ? AND timeout_id = ?`, boutID, timeoutID)
-}
-
-func (t txn) UpsertBoxTrip(ctx context.Context, boutID string, b store.BoxTrip) error {
-	return t.exec(ctx, `INSERT INTO box_trips (bout_id, box_trip_id, period_no, start_jam_no, end_jam_no, team_id, skater_id, is_current,
-			clock_running, base_ms, started_at_server_ms, detail_json)
-		VALUES (?, ?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (bout_id, box_trip_id) DO UPDATE SET period_no = EXCLUDED.period_no, start_jam_no = EXCLUDED.start_jam_no,
-			end_jam_no = EXCLUDED.end_jam_no, team_id = EXCLUDED.team_id, skater_id = EXCLUDED.skater_id, is_current = EXCLUDED.is_current,
-			clock_running = EXCLUDED.clock_running, base_ms = EXCLUDED.base_ms, started_at_server_ms = EXCLUDED.started_at_server_ms,
-			detail_json = EXCLUDED.detail_json`,
-		boutID, b.ID, b.Period, b.StartJam, b.EndJam, b.TeamID, b.SkaterID, b.IsCurrent, b.ClockRunning, b.BaseMs, b.StartedAtServerMs, b.DetailJSON)
-}
-
-func (t txn) DeleteBoxTrip(ctx context.Context, boutID, boxTripID string) error {
-	return t.exec(ctx, `DELETE FROM box_trips WHERE bout_id = ? AND box_trip_id = ?`, boutID, boxTripID)
 }
 
 const sponsorColumns = `owner_id, sponsor_id, name, tier, asset_key, COALESCE(click_url, ''), display_ms, active`
