@@ -331,6 +331,9 @@ func TestChangingARulesetBroadcastsTheNewState(t *testing.T) {
 	}
 	var snap service.PublicSnapshot
 	o.into(o.get("/api/bouts/"+bout.ShortCode+"/public-snapshot"), &snap)
+	if delta.State.Ruleset != snap.State.Ruleset {
+		t.Fatalf("ruleset changes must publish the full rules from hydration: %+v", delta.State.Ruleset)
+	}
 	if delta.LastEventTs != snap.LastEventTs {
 		t.Fatalf("the delta must not look older than the snapshot clients already hold: %d vs %d", delta.LastEventTs, snap.LastEventTs)
 	}

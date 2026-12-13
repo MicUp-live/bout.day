@@ -214,7 +214,7 @@ test('a live scoreboard recovers a missed jam stop and finalization on the same 
   const boutPath = `/api/bouts/${initial.bout_id}`;
   const headers = { Origin: new URL(hnso.url()).origin };
   await expect(await hnso.request.put(boutPath, {
-    headers, data: { title: initial.title, ruleset_overrides: { periods: 1 } },
+    headers, data: { title: initial.title, ruleset_overrides: { periods: 1, team_timeouts: 1 } },
   })).toBeOK();
   const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
   const { page: fan } = await device(VIEWPORTS.phone);
@@ -246,8 +246,10 @@ test('a live scoreboard recovers a missed jam stop and finalization on the same 
     return result.json();
   };
   const start = await command('start_jam', sbo.page.getByRole('button', { name: 'Start jam' }));
-  sockets[0].send(JSON.stringify({ type: 'data', event: JSON.stringify(start) }));
+  const sparse = { ...start, state: { ...start.state, ruleset: { periods: 1, team_timeouts: 1 } } };
+  sockets[0].send(JSON.stringify({ type: 'data', event: JSON.stringify(sparse) }));
   await expect(fan.locator('.phase-line')).toContainText(/· Jam$/);
+  await expect(fan.locator('.team-card.home .to-badge .pip')).toHaveCount(1);
   await command('end_jam', sbo.page.getByRole('button', { name: 'End jam' }));
   await expect(fan.locator('.phase-line')).toContainText(/· Jam$/);
 
@@ -264,6 +266,7 @@ test('a live scoreboard recovers a missed jam stop and finalization on the same 
   sockets[0].send(JSON.stringify({ type: 'ka' }));
   await reconcile();
   await expect(fan.locator('.phase-line')).toContainText('Lineup');
+  await expect(fan.locator('.team-card.home .to-badge .pip')).toHaveCount(1);
 
   await sbo.page.getByRole('button', { name: 'End period' }).click();
   await command('end_period', sbo.page.getByRole('dialog').getByRole('button', { name: 'End period' }));
