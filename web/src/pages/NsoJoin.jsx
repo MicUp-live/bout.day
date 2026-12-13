@@ -1,5 +1,6 @@
 import { useRoleJoin } from '../state/useRoleJoin.js';
 import { roleNames, stationGroups } from './nso/roles.js';
+import '../styles/layout.css';
 
 // NsoJoin requests a station with the bout PIN, then polls with the claim secret until the Head NSO approves.
 export function NsoJoin({ code, query }) {

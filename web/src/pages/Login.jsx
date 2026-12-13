@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
 import { post } from '../state/api.js';
-import { navigate } from '../main.jsx';
+import { navigate } from '../state/navigation.js';
 import { attachFormValidationAria, syncFieldAria } from '../state/formAria.js';
 import { authenticateWithPasskey, getPasskeyCapabilities } from '../state/passkeys.js';
+import '../styles/layout.css';
 
 const MODE_HEADINGS = {
   login: 'Head NSO sign-in',

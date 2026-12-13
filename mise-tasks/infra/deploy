@@ -22,6 +22,8 @@ if [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
 fi
 DSQL_ENDPOINT="$endpoint" AWS_REGION="${region%.on.aws}" go run ./cmd/migrate
 # Sponsor uploads, the separately published Help Center and the monthly cost.json share the site bucket, so the SPA sync must never delete them.
-aws s3 sync web/dist "s3://$bucket" --delete --exclude "sponsors/*" --exclude "docs/help/*" --exclude "cost.json"
+# Open tabs can still request chunks from the previous shell after the new shell goes live.
+aws s3 sync web/dist/assets "s3://$bucket/assets"
+aws s3 sync web/dist "s3://$bucket" --delete --exclude "assets/*" --exclude "sponsors/*" --exclude "docs/help/*" --exclude "cost.json"
 mise run docs:publish
 aws cloudfront create-invalidation --distribution-id "$distribution" --paths "/*"

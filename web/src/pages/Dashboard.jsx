@@ -1,10 +1,11 @@
 import { useRef } from 'preact/hooks';
 import { useSignal, useSignalEffect } from '@preact/signals';
 import { get, post, api } from '../state/api.js';
-import { navigate } from '../main.jsx';
+import { navigate } from '../state/navigation.js';
 import { releaseAccountKeybindings, syncAccountKeybindings } from '../state/keybindings.js';
 import { RulesetEditor, STANDARD_PRESET_ID, rulesetOverrides } from '../components/RulesetEditor.jsx';
 import { sameRules } from '../state/rules.js';
+import '../styles/layout.css';
 
 const tiers = ['presenting', 'intermission', 'banner', 'ticker'];
 

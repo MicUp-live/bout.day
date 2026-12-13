@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
 import { api, get, post, put } from '../state/api.js';
-import { navigate } from '../main.jsx';
+import { navigate } from '../state/navigation.js';
 import { StatsbookTemplateSettings } from '../components/StatsbookTemplateSettings.jsx';
 import { ShortcutsButton } from '../components/KeybindingsDialog.jsx';
 import { releaseAccountKeybindings, syncAccountKeybindings } from '../state/keybindings.js';
@@ -13,6 +13,7 @@ import {
   signalAllAcceptedCredentials,
   signalCurrentUserDetails,
 } from '../state/passkeys.js';
+import '../styles/layout.css';
 
 function formatDate(iso) {
   if (!iso) return 'Never';

@@ -1,5 +1,6 @@
 import { useRoleJoin } from '../state/useRoleJoin.js';
 import { roleNames } from './nso/roles.js';
+import '../styles/layout.css';
 
 // CoachJoin lets bench staff request Home or Away coach access with the bout PIN and polls until HNSO approves.
 export function CoachJoin({ code, query }) {

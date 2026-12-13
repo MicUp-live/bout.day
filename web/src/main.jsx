@@ -1,41 +1,22 @@
 import { render } from 'preact';
-import { useEffect } from 'preact/hooks';
-import { signal } from '@preact/signals';
+import { lazy, Suspense } from 'preact/compat';
+import { useEffect, useErrorBoundary } from 'preact/hooks';
 import './styles/tokens.css';
-import './styles/layout.css';
+import './styles/base.css';
 import { Landing } from './pages/Landing.jsx';
-import { Login } from './pages/Login.jsx';
-import { Dashboard } from './pages/Dashboard.jsx';
-import { Profile } from './pages/Profile.jsx';
 import { BoutView } from './pages/BoutView.jsx';
-import { NsoJoin } from './pages/NsoJoin.jsx';
-import { CoachJoin } from './pages/CoachJoin.jsx';
-import { CoachView } from './pages/CoachView.jsx';
-import { HnsoConsole } from './pages/HnsoConsole.jsx';
-import { Station } from './pages/nso/Station.jsx';
 import { roleNames } from './pages/nso/roles.js';
+import { routeLocation } from './state/navigation.js';
 
-const location = signal(new URL(window.location.href));
-addEventListener('popstate', () => {
-  location.value = new URL(window.location.href);
-});
-
-export function navigate(to, { replace = false } = {}) {
-  if (replace) history.replaceState(null, '', to);
-  else history.pushState(null, '', to);
-  location.value = new URL(window.location.href);
-  scrollTo(0, 0);
-}
-
-// Links stay real <a href> for accessibility; same-origin clicks are routed without a reload.
-addEventListener('click', (e) => {
-  const a = e.target.closest?.('a[href]');
-  if (!a || a.target || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-  const url = new URL(a.href);
-  if (url.origin !== window.location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/_local/') || url.pathname.startsWith('/docs/')) return;
-  e.preventDefault();
-  navigate(url.pathname + url.search);
-});
+const lazyPage = (load, name) => lazy(() => load().then((module) => ({ default: module[name] })));
+const Login = lazyPage(() => import('./pages/Login.jsx'), 'Login');
+const Dashboard = lazyPage(() => import('./pages/Dashboard.jsx'), 'Dashboard');
+const Profile = lazyPage(() => import('./pages/Profile.jsx'), 'Profile');
+const NsoJoin = lazyPage(() => import('./pages/NsoJoin.jsx'), 'NsoJoin');
+const CoachJoin = lazyPage(() => import('./pages/CoachJoin.jsx'), 'CoachJoin');
+const CoachView = lazyPage(() => import('./pages/CoachView.jsx'), 'CoachView');
+const HnsoConsole = lazyPage(() => import('./pages/HnsoConsole.jsx'), 'HnsoConsole');
+const Station = lazyPage(() => import('./pages/nso/Station.jsx'), 'Station');
 
 const STATIC_ROUTE_TITLES = {
   login: 'Sign In — bout.day',
@@ -76,13 +57,7 @@ function BoutRoute({ code, parts, url }) {
   return <Station key={`${code}/${parts[3]}`} code={code} role={parts[3]} />;
 }
 
-function App() {
-  const url = location.value;
-  const parts = url.pathname.split('/').filter(Boolean);
-  useEffect(() => {
-    document.title = routeTitle(parts);
-  }, [url.pathname]);
-
+function PageRoute({ parts, url }) {
   if (parts.length === 0) return <Landing />;
   if (parts[0] === 'login') return <Login />;
   if (parts[0] === 'dashboard') return <Dashboard />;
@@ -96,6 +71,31 @@ function App() {
       <a href="/">Go to bout.day</a>
     </main>
   );
+}
+
+function RouteBoundary({ children }) {
+  const [error] = useErrorBoundary();
+  if (error) {
+    return (
+      <main class="page">
+        <p role="alert" class="error">This page couldn’t load.</p>
+        <div class="row">
+          <button type="button" onClick={() => window.location.reload()}>Reload page</button>
+          <a href="/">Go to bout.day</a>
+        </div>
+      </main>
+    );
+  }
+  return <Suspense fallback={<main class="page"><p role="status">Loading…</p></main>}>{children}</Suspense>;
+}
+
+function App() {
+  const url = routeLocation.value;
+  const parts = url.pathname.split('/').filter(Boolean);
+  useEffect(() => {
+    document.title = routeTitle(parts);
+  }, [url.pathname]);
+  return <RouteBoundary key={url.pathname}><PageRoute parts={parts} url={url} /></RouteBoundary>;
 }
 
 render(<App />, document.getElementById('app'));

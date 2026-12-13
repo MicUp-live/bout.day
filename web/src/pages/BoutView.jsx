@@ -7,6 +7,7 @@ import { ClockText, Scoreboard } from '../components/Scoreboard.jsx';
 import { QrCode } from '../components/QrCode.jsx';
 import { bindDialogLightDismiss } from '../components/dialogLightDismiss.js';
 import { useWakeLock } from '../components/wakeLock.js';
+import '../styles/scoreboard.css';
 
 function useRotation(list, fallbackMs = 8000) {
   const index = useSignal(0);
