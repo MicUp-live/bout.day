@@ -135,12 +135,12 @@ func (s *Service) enqueueStatsbook(ctx context.Context, job StatsbookJob) error 
 	if err == nil {
 		return nil
 	}
-	slog.WarnContext(ctx, "statsbook enqueue failed", "bout_id", job.BoutID, "error", err)
+	slog.WarnContext(ctx, "statsbook enqueue failed", "bout_id", job.BoutID, "export_request_id", job.RequestID, "error", err)
 	// The request can time out after the queued row commits, so bound the repair separately.
 	repairCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := s.FinishStatsbook(repairCtx, job, store.ExportFailed, ""); err != nil {
-		slog.ErrorContext(repairCtx, "record statsbook submission failure", "bout_id", job.BoutID, "error", err)
+		slog.ErrorContext(repairCtx, "record statsbook submission failure", "bout_id", job.BoutID, "export_request_id", job.RequestID, "error", err)
 	}
 	return ErrStatsbookSubmission
 }

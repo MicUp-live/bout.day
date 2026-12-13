@@ -551,9 +551,9 @@ function CrewHub({ ctx, boutId, code, search }) {
     try {
       statsbook.value = await post(statsbookPath);
     } catch (err) {
-      if (err.code === 'STATSBOOK_SUBMISSION_FAILED') {
-        // Another request may already have retried this export.
-        statsbook.value = await get(statsbookPath).catch(() => statsbook.value);
+      if (!err.status || err.status >= 500) {
+        // The POST may have committed, and another official may already have retried it.
+        statsbook.value = await get(statsbookPath).catch(() => null);
       }
       throw err;
     } finally {

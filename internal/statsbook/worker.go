@@ -136,9 +136,9 @@ func (w *Worker) HandleSQS(ctx context.Context, raw json.RawMessage) (any, error
 		switch {
 		case err == nil:
 		case errors.Is(err, ErrNoTemplate), errors.Is(err, errPermanentExport), errors.Is(err, service.ErrBoutNotFound), errors.Is(err, service.ErrBoutNotFinal):
-			slog.ErrorContext(ctx, "statsbook export cannot succeed", "bout_id", msg.BoutID, "error", err)
+			slog.ErrorContext(ctx, "statsbook export cannot succeed", "bout_id", msg.BoutID, "export_request_id", msg.RequestID, "error", err)
 		default:
-			slog.WarnContext(ctx, "statsbook export will retry", "bout_id", msg.BoutID, "error", err)
+			slog.WarnContext(ctx, "statsbook export will retry", "bout_id", msg.BoutID, "export_request_id", msg.RequestID, "error", err)
 			resp.BatchItemFailures = append(resp.BatchItemFailures, batchItemFailure{ItemIdentifier: r.MessageID})
 		}
 	}
