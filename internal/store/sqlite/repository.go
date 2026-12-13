@@ -291,13 +291,10 @@ func (t txn) UpdateBoutRuleset(ctx context.Context, boutID, rulesetID, rulesetJS
 	return t.exec(ctx, `UPDATE bouts SET ruleset_id = ?, ruleset_json = ? WHERE bout_id = ?`, rulesetID, rulesetJSON, boutID)
 }
 
-// Purge rows from previous releases until their tables are dropped.
 var boutTables = []string{
-	"bout_teams", "jams", "jam_teams", "bout_clocks", "bout_clock_snapshots",
-	"bout_role_leases", "bout_role_locks", "scoring_trips", "fieldings",
-	"penalties", "timeouts", "box_trips", "idempotency_keys", "bout_events",
-	"bout_sponsors", "statsbook_exports", "bout_coach_plans", "bout_co_hnsos",
-	"bouts",
+	"bout_teams", "bout_clock_snapshots", "bout_role_leases", "bout_role_locks",
+	"idempotency_keys", "bout_events", "bout_sponsors", "statsbook_exports",
+	"bout_coach_plans", "bout_co_hnsos", "bouts",
 }
 
 func (t txn) DeleteBout(ctx context.Context, boutID string) error {
