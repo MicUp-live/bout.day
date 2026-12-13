@@ -152,6 +152,135 @@ test('realtime stops reconnecting once the subscription is denied', () => {
   });
 });
 
+async function mockAppSync(page) {
+  const sockets = [];
+  const closed = [];
+  await page.routeWebSocket('**/event/realtime', (ws) => {
+    sockets.push(ws);
+    ws.onClose(() => closed.push(ws));
+    ws.onMessage((raw) => {
+      const { type } = JSON.parse(raw);
+      if (type === 'connection_init') ws.send(JSON.stringify({ type: 'connection_ack' }));
+      if (type === 'subscribe') ws.send(JSON.stringify({ type: 'subscribe_success' }));
+    });
+  });
+  return { sockets, closed };
+}
+
+function withAppSync(snapshot) {
+  if (snapshot.realtime?.realtime_domain) return snapshot;
+  return { ...snapshot, realtime: { realtime_domain: 'realtime.test', http_domain: 'http.test', api_key: 'test' } };
+}
+
+test('an NSO resync replaces a stalled replay after the socket reconnects', async ({ browser }) => {
+  const { code, claim } = await setupBout(browser, { title: 'NSO Reconnect' });
+  const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const { page } = await claim(VIEWPORTS.phone, 'sk1', 'Sam');
+  const { sockets } = await mockAppSync(page);
+  await page.route(`**/api/bouts/${code}/public-snapshot`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: withAppSync(await response.json()) });
+  });
+
+  let replays = 0;
+  const held = Promise.withResolvers();
+  await page.route('**/api/bouts/*/events?after_ts=*', async (route) => {
+    if (++replays !== 1) return route.continue();
+    await held.promise;
+    await route.fulfill({ status: 503, json: { error: 'UNAVAILABLE' } });
+  });
+
+  try {
+    await page.reload();
+    await expect.poll(() => replays).toBe(1);
+    await expect(page.locator('.status-pill')).toHaveText('Live');
+    const started = sbo.page.waitForResponse('**/api/bouts/*/commands');
+    await sbo.page.getByRole('button', { name: 'Start jam' }).click();
+    expect((await started).ok()).toBe(true);
+    await sockets[0].close();
+    await expect.poll(() => sockets.length).toBe(2);
+    await expect(page.locator('.phase-line')).toContainText(/· Jam$/, { timeout: 5000 });
+    await expect(page.locator('.status-pill')).toHaveText('Live');
+    expect(replays).toBe(2);
+  } finally {
+    held.resolve();
+  }
+});
+
+test('a live scoreboard recovers a missed jam stop and finalization on the same socket', async ({ browser }) => {
+  const { code, hnso, claim, device } = await setupBout(browser, { title: 'Missed Live Update' });
+  const snapshotPath = `/api/bouts/${code}/public-snapshot`;
+  const initial = await (await hnso.request.get(snapshotPath)).json();
+  const boutPath = `/api/bouts/${initial.bout_id}`;
+  const headers = { Origin: new URL(hnso.url()).origin };
+  await expect(await hnso.request.put(boutPath, {
+    headers, data: { title: initial.title, ruleset_overrides: { periods: 1 } },
+  })).toBeOK();
+  const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const { page: fan } = await device(VIEWPORTS.phone);
+  const clockStart = Date.now();
+  await fan.clock.install({ time: clockStart });
+  await fan.clock.pauseAt(clockStart + 1000);
+  const { sockets, closed } = await mockAppSync(fan);
+
+  let reads = 0;
+  let staleSnapshot;
+  await fan.route(`**${snapshotPath}`, async (route) => {
+    const response = await route.fetch();
+    const snap = staleSnapshot ?? await response.json();
+    staleSnapshot = undefined;
+    await route.fulfill({ response, json: withAppSync(snap) });
+    reads++;
+  });
+  await fan.goto(`/b/${code}`);
+  await fan.clock.runFor(100);
+  await expect(fan.locator('.status-pill')).toHaveText('Live');
+  await expect.poll(() => reads).toBe(2);
+
+  const command = async (type, button) => {
+    const response = sbo.page.waitForResponse((r) => r.url().endsWith(`${boutPath}/commands`)
+      && r.request().postDataJSON()?.type === type);
+    await button.click();
+    const result = await response;
+    expect(result.ok()).toBe(true);
+    return result.json();
+  };
+  const start = await command('start_jam', sbo.page.getByRole('button', { name: 'Start jam' }));
+  sockets[0].send(JSON.stringify({ type: 'data', event: JSON.stringify(start) }));
+  await expect(fan.locator('.phase-line')).toContainText(/· Jam$/);
+  await command('end_jam', sbo.page.getByRole('button', { name: 'End jam' }));
+  await expect(fan.locator('.phase-line')).toContainText(/· Jam$/);
+
+  const reconcile = async () => {
+    const previousReads = reads;
+    await fan.clock.fastForward(6500);
+    await expect.poll(() => reads, { timeout: 2500 }).toBeGreaterThan(previousReads);
+    await fan.clock.runFor(100);
+  };
+  staleSnapshot = { ...initial, title: 'Stale scoreboard title' };
+  await reconcile();
+  await expect(fan.locator('.phase-line')).toContainText(/· Jam$/);
+  await expect(fan.getByRole('heading', { name: 'Missed Live Update' })).toBeVisible();
+  sockets[0].send(JSON.stringify({ type: 'ka' }));
+  await reconcile();
+  await expect(fan.locator('.phase-line')).toContainText('Lineup');
+
+  await sbo.page.getByRole('button', { name: 'End period' }).click();
+  await command('end_period', sbo.page.getByRole('dialog').getByRole('button', { name: 'End period' }));
+  await reconcile();
+  await expect(fan.locator('.phase-line')).toContainText('Unofficial Final');
+  await expect(await hnso.request.post(`${boutPath}/finalize`, { headers, data: {} })).toBeOK();
+  await reconcile();
+  await expect(fan.locator('.phase-line')).toContainText('Official Final');
+  expect(sockets).toHaveLength(1);
+  await expect.poll(() => closed).toEqual([sockets[0]]);
+
+  const extraRead = fan.waitForRequest(`**${snapshotPath}`, { timeout: 1000 });
+  const pollingStopped = expect(extraRead).rejects.toThrow(/Timeout/);
+  await fan.clock.fastForward(20_000);
+  await pollingStopped;
+});
+
 // End to end: the NSO outbox must keep a tap queued, and keep retrying it, while the network answers with a gateway
 // error page or a Wi-Fi sign-in page, then deliver it once the real API is back.
 test('NSO taps stay queued through HTML 502s and a captive portal, then flush', async ({ browser }) => {

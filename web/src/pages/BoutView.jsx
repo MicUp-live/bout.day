@@ -134,7 +134,7 @@ export function BoutView({ code, mode, query }) {
         store.snapshot.value = s;
         ingest(store, { state: s.state, last_event_ts: s.last_event_ts });
         if (s.status === 'final') store.final.value = true;
-        stop = connectBout({ boutId: s.bout_id, code, realtime: s.realtime, store });
+        stop = connectBout({ boutId: s.bout_id, code, realtime: s.realtime, store, reconcilePublic: true });
         if (cancelled) stop();
       })
       .catch((err) => {
