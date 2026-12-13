@@ -1,6 +1,6 @@
 import { useSignal, useSignalEffect } from '@preact/signals';
 import { api, deviceId, formString, get, post, roleToken } from './api.js';
-import { navigate } from '../main.jsx';
+import { navigate } from './navigation.js';
 
 export function useRoleJoin({ code, pollMs, storageKey, targetUrl }) {
   const bout = useSignal(null);

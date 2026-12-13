@@ -9,6 +9,7 @@ import { useWakeLock } from '../components/wakeLock.js';
 import { copySorted } from '../state/compat.js';
 import { rulesOf } from '../state/rules.js';
 import { coachRoles, roleNames } from './nso/roles.js';
+import '../styles/layout.css';
 
 const refreshEvents = new Set([
   'start_jam', 'end_jam', 'end_period', 'start_overtime', 'start_additional_jam', 'clock_undo',

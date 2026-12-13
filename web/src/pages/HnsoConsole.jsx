@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { useSignal, useSignalEffect } from '@preact/signals';
 import { api, get, post, randomId } from '../state/api.js';
-import { navigate } from '../main.jsx';
+import { navigate } from '../state/navigation.js';
 import { panels, StationFrame, useStation } from './nso/Station.jsx';
 import { penaltyCodes } from './nso/Pt.jsx';
 import { roleNames, stationGroups } from './nso/roles.js';
@@ -10,6 +10,7 @@ import { copyReversed } from '../state/compat.js';
 import { bindDialogLightDismiss } from '../components/dialogLightDismiss.js';
 import { ShortcutsButton } from '../components/KeybindingsDialog.jsx';
 import { releaseAccountKeybindings, syncAccountKeybindings } from '../state/keybindings.js';
+import '../styles/layout.css';
 
 function PenaltyAudit({ ctx, onBack }) {
   const filter = useSignal('all');

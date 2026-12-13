@@ -14,6 +14,7 @@ import { Plt } from './Plt.jsx';
 import { Pt } from './Pt.jsx';
 import { Pbt } from './Pbt.jsx';
 import { pinnedTeam, roleNames } from './roles.js';
+import '../../styles/layout.css';
 
 const errorText = {
   DRIFT_EXCEEDED: 'Device clock drifted from the server — resyncing automatically.',

@@ -1,8 +1,9 @@
 import { useEffect } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
-import { navigate } from '../main.jsx';
+import { navigate } from '../state/navigation.js';
 import { get } from '../state/api.js';
 import { maintainerLeagues } from '../state/maintainerLeagues.js';
+import '../styles/landing.css';
 
 const repoUrl = 'https://github.com/MicUp-live/bout.day';
 const costFallback = 'Runs serverless for ~$5/month';
