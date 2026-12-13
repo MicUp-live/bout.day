@@ -6,6 +6,8 @@ import { subscribe } from '../realtime/appsyncClient.js';
 const stores = new Map();
 
 const MAX_SEEN_EVENTS = 1000;
+const SPECTATOR_RECONCILE_MIN_MS = 13_000;
+const SPECTATOR_RECONCILE_JITTER_MS = 4_000;
 
 function rememberEvent(seen, eventId) {
   if (!eventId || seen.has(eventId)) return false;
@@ -103,6 +105,9 @@ export function connectBout(options) {
   if (reconcilePublic && store.final.value) return () => {};
   let stopped = false;
   let activeRead;
+  let disconnect = null;
+  let pollTimer = null;
+
   const catchUp = async (reconnected = false) => {
     if (stopped || (activeRead && !reconnected)) return;
     // The previous HTTP connection may still be stalled after the realtime transport reconnects.
@@ -121,26 +126,55 @@ export function connectBout(options) {
     }
   };
 
-  const disconnect = realtime ? connectRealtime(options, catchUp) : null;
+  const pauseTransport = () => {
+    activeRead?.abort();
+    disconnect?.();
+    disconnect = null;
+    if (pollTimer !== null) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  };
+
+  const startTransport = (resuming = false) => {
+    if (stopped || (reconcilePublic && store.final.value)) return;
+    if (realtime && !disconnect) {
+      disconnect = connectRealtime(options, catchUp);
+    }
+    if (!realtime) store.connection.value = 'polling';
+    if ((!realtime || reconcilePublic) && pollTimer === null) {
+      // A failed publish leaves the socket healthy. Spread periodic reads across viewers and use the CDN cache.
+      const intervalMs = realtime
+        ? SPECTATOR_RECONCILE_MIN_MS + SPECTATOR_RECONCILE_JITTER_MS * Math.random()
+        : 2000;
+      pollTimer = setInterval(catchUp, intervalMs);
+    }
+    if (resuming && (!realtime || realtime.sse_url)) void catchUp(true);
+  };
+
+  const onVisibilityChange = () => {
+    if (stopped || store.final.value) return;
+    if (document.hidden) pauseTransport();
+    else if (!disconnect && pollTimer === null) startTransport(true);
+  };
+  const trackVisibility = reconcilePublic && typeof document !== 'undefined';
+  if (trackVisibility) document.addEventListener('visibilitychange', onVisibilityChange);
+
   const stop = () => {
     if (stopped) return;
     stopped = true;
-    activeRead?.abort();
-    disconnect?.();
+    if (trackVisibility) document.removeEventListener('visibilitychange', onVisibilityChange);
+    pauseTransport();
   };
-  if (!realtime) store.connection.value = 'polling';
-  const stopPolling = (!realtime || reconcilePublic) ? effect(() => {
-    if (reconcilePublic && store.final.value) {
-      stop();
-      return;
-    }
-    // A failed publish leaves the socket healthy. Spread periodic reads across viewers and use the CDN cache.
-    const timer = setInterval(catchUp, realtime ? 4000 + 2000 * Math.random() : 2000);
-    return () => clearInterval(timer);
+
+  if (!trackVisibility || !document.hidden) startTransport(false);
+
+  const stopFinalWatch = reconcilePublic ? effect(() => {
+    if (store.final.value) stop();
   }) : null;
 
   return () => {
-    stopPolling?.();
+    stopFinalWatch?.();
     stop();
   };
 }

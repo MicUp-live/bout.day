@@ -255,10 +255,14 @@ test('a live scoreboard recovers a missed jam stop and finalization on the same 
 
   const reconcile = async () => {
     const previousReads = reads;
-    await fan.clock.fastForward(6500);
+    await fan.clock.fastForward(17_500);
     await expect.poll(() => reads, { timeout: 2500 }).toBeGreaterThan(previousReads);
     await fan.clock.runFor(100);
   };
+  const readsBeforeShortWait = reads;
+  await fan.clock.fastForward(10_000);
+  await fan.clock.runFor(100);
+  expect(reads).toBe(readsBeforeShortWait);
   staleSnapshot = { ...initial, title: 'Stale scoreboard title' };
   await reconcile();
   await expect(fan.locator('.phase-line')).toContainText(/· Jam$/);
@@ -282,6 +286,55 @@ test('a live scoreboard recovers a missed jam stop and finalization on the same 
   const pollingStopped = expect(extraRead).rejects.toThrow(/Timeout/);
   await fan.clock.fastForward(20_000);
   await pollingStopped;
+});
+
+test('a hidden spectator tab pauses its socket and polling, then refreshes on return', async ({ browser }) => {
+  const { code, claim, device } = await setupBout(browser, { title: 'Hidden Spectator Tab' });
+  const snapshotPath = `/api/bouts/${code}/public-snapshot`;
+  const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const { page: fan } = await device(VIEWPORTS.phone);
+  await fan.addInitScript(() => {
+    let hidden = false;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+    globalThis.__setTabHidden = (next) => {
+      hidden = next;
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+  });
+  const clockStart = Date.now();
+  await fan.clock.install({ time: clockStart });
+  await fan.clock.pauseAt(clockStart + 1000);
+  const { sockets, closed } = await mockAppSync(fan);
+
+  let reads = 0;
+  await fan.route(`**${snapshotPath}`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: withAppSync(await response.json()) });
+    reads++;
+  });
+  await fan.goto(`/b/${code}`);
+  await fan.clock.runFor(100);
+  await expect(fan.locator('.status-pill')).toHaveText('Live');
+  await expect.poll(() => reads).toBe(2);
+  expect(sockets).toHaveLength(1);
+
+  await fan.evaluate(() => globalThis.__setTabHidden(true));
+  await expect.poll(() => closed).toEqual([sockets[0]]);
+  const readsWhileHidden = reads;
+  await fan.clock.fastForward(25_000);
+  await fan.clock.runFor(100);
+  expect(reads).toBe(readsWhileHidden);
+  expect(sockets).toHaveLength(1);
+
+  const started = sbo.page.waitForResponse('**/api/bouts/*/commands');
+  await sbo.page.getByRole('button', { name: 'Start jam' }).click();
+  expect((await started).ok()).toBe(true);
+
+  await fan.evaluate(() => globalThis.__setTabHidden(false));
+  await expect.poll(() => sockets.length).toBe(2);
+  await expect.poll(() => reads).toBeGreaterThan(readsWhileHidden);
+  await expect(fan.locator('.phase-line')).toContainText(/Period 1 · Jam 1 · Jam$/);
+  await expect(fan.locator('.status-pill')).toHaveText('Live');
 });
 
 // End to end: the NSO outbox must keep a tap queued, and keep retrying it, while the network answers with a gateway
