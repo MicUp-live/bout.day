@@ -1,6 +1,6 @@
 // Offline shell: keeps the SPA and broadcast fonts working through venue Wi-Fi blips.
 // API calls are never cached here; IndexedDB outbox owns NSO taps and public snapshots use CDN caching.
-const CACHE = 'jamline-shell-v4';
+const CACHE = 'jamline-shell-v5';
 // The homepage is cached as / only (index.html is deliberately absent): CloudFront 301s it to '/', and browsers refuse to serve a redirected response to a navigation.
 const PRECACHE = ['/', '/app.html', '/manifest.webmanifest', '/icon.svg'];
 const FONT_ORIGINS = new Set(['https://fonts.googleapis.com', 'https://fonts.gstatic.com']);
@@ -37,6 +37,20 @@ async function cacheFirstAsset(request, url) {
   return res;
 }
 
+async function refreshShell(request, url) {
+  const response = await fetch(request);
+  const contentType = response.headers.get('Content-Type') ?? '';
+  if (response.status === 200 && response.type === 'basic' && !response.redirected && /^text\/html\b/i.test(contentType)) {
+    // Help pages and gateway HTML must never replace the offline app shell.
+    if ((await response.clone().text()).includes('<div id="app"')) {
+      await caches.open(CACHE)
+        .then((cache) => cache.put(url.pathname === '/' ? '/' : '/app.html', response.clone()))
+        .catch(() => {});
+    }
+  }
+  return response;
+}
+
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
@@ -50,7 +64,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (event.request.mode === 'navigate') {
-    event.respondWith(fetch(event.request).catch(() => caches.match(url.pathname === '/' ? '/' : '/app.html')));
+    event.respondWith(refreshShell(event.request, url).catch(() => caches.match(url.pathname === '/' ? '/' : '/app.html')));
     return;
   }
   event.respondWith(cacheFirstAsset(event.request, url));

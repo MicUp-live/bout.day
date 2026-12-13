@@ -1,6 +1,6 @@
 import { render } from 'preact';
 import { lazy, Suspense } from 'preact/compat';
-import { useEffect, useErrorBoundary } from 'preact/hooks';
+import { useEffect, useErrorBoundary, useState } from 'preact/hooks';
 import './styles/tokens.css';
 import './styles/base.css';
 import { Landing } from './pages/Landing.jsx';
@@ -8,7 +8,20 @@ import { BoutView } from './pages/BoutView.jsx';
 import { roleNames } from './pages/nso/roles.js';
 import { routeLocation } from './state/navigation.js';
 
-const lazyPage = (load, name) => lazy(() => load().then((module) => ({ default: module[name] })));
+function lazyPage(load, name) {
+  let route;
+  return function LazyRoute(props) {
+    const [Page] = useState(() => {
+      route ??= lazy(() => load().then((module) => ({ default: module[name] })).catch((error) => {
+        // Preact keeps a rejected loader for the lifetime of its lazy component.
+        route = undefined;
+        throw error;
+      }));
+      return route;
+    });
+    return <Page {...props} />;
+  };
+}
 const Login = lazyPage(() => import('./pages/Login.jsx'), 'Login');
 const Dashboard = lazyPage(() => import('./pages/Dashboard.jsx'), 'Dashboard');
 const Profile = lazyPage(() => import('./pages/Profile.jsx'), 'Profile');
@@ -86,7 +99,7 @@ function RouteBoundary({ children }) {
       </main>
     );
   }
-  return <Suspense fallback={<main class="page"><p role="status">Loading…</p></main>}>{children}</Suspense>;
+  return <Suspense fallback={<main class="page"><output>Loading…</output></main>}>{children}</Suspense>;
 }
 
 function App() {
