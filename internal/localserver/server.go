@@ -237,7 +237,7 @@ func (q *LocalQueue) EnqueueStatsbook(_ context.Context, job service.StatsbookJo
 	q.mu.Lock()
 	if q.closed || q.Worker == nil {
 		q.mu.Unlock()
-		return nil
+		return service.ErrUnavailable
 	}
 	q.wg.Add(1)
 	q.mu.Unlock()

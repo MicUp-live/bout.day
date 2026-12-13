@@ -13,6 +13,7 @@ import (
 
 var ErrBoutNotFinal = errors.New("StatsBook export needs a finalized bout")
 var ErrStatsbookTemplateRequired = errors.New("upload a blank StatsBook template in Account & Security before exporting")
+var ErrStatsbookSubmission = errors.New("could not queue the StatsBook export, try again")
 
 const MaxStatsbookTemplateBytes = 1 << 20
 
@@ -111,7 +112,7 @@ func (s *Service) RequestStatsbook(ctx context.Context, sess Session, boutID str
 	if err != nil {
 		return StatsbookStatus{}, err
 	}
-	if err := s.statsbooks.EnqueueStatsbook(ctx, job); err != nil {
+	if err := s.enqueueStatsbook(ctx, job); err != nil {
 		return StatsbookStatus{}, err
 	}
 	return StatsbookStatus{Status: store.ExportQueued}, nil
@@ -129,10 +130,19 @@ func (s *Service) queueStatsbook(ctx context.Context, tx store.Tx, job Statsbook
 	return tx.UpsertStatsbookExport(ctx, store.StatsbookExport{BoutID: job.BoutID, Status: store.ExportQueued, S3Key: job.RequestID})
 }
 
-func (s *Service) enqueueStatsbook(ctx context.Context, job StatsbookJob) {
-	if err := s.statsbooks.EnqueueStatsbook(ctx, job); err != nil {
-		slog.WarnContext(ctx, "statsbook enqueue failed after finalize; POST /statsbook retries it", "bout_id", job.BoutID, "error", err)
+func (s *Service) enqueueStatsbook(ctx context.Context, job StatsbookJob) error {
+	err := s.statsbooks.EnqueueStatsbook(ctx, job)
+	if err == nil {
+		return nil
 	}
+	slog.WarnContext(ctx, "statsbook enqueue failed", "bout_id", job.BoutID, "export_request_id", job.RequestID, "error", err)
+	// The request can time out after the queued row commits, so bound the repair separately.
+	repairCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.FinishStatsbook(repairCtx, job, store.ExportFailed, ""); err != nil {
+		slog.ErrorContext(repairCtx, "record statsbook submission failure", "bout_id", job.BoutID, "export_request_id", job.RequestID, "error", err)
+	}
+	return ErrStatsbookSubmission
 }
 
 func (s *Service) Statsbook(ctx context.Context, sess Session, boutID string) (StatsbookStatus, error) {

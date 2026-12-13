@@ -768,6 +768,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		status, code = http.StatusConflict, "USERNAME_TAKEN"
 	case errors.Is(err, ErrStatsbookTemplateRequired):
 		status, code = http.StatusConflict, "STATSBOOK_TEMPLATE_REQUIRED"
+	case errors.Is(err, ErrStatsbookSubmission):
+		status, code = http.StatusServiceUnavailable, "STATSBOOK_SUBMISSION_FAILED"
 	case errors.Is(err, ErrBoutNotOver), errors.Is(err, ErrBoutNotFinal), errors.Is(err, ErrRoleRequestRevoked), errors.Is(err, ErrTeamInUse),
 		errors.Is(err, ErrBoutStarted):
 		status, code = http.StatusConflict, "CONFLICT"

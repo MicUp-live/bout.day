@@ -442,6 +442,8 @@ function MasterControl({ ctx, byRole, boutId, search, onBack, onRefresh }) {
 function CrewHub({ ctx, boutId, code, search }) {
   const locks = useSignal(null);
   const statsbook = useSignal(null);
+  const exportingStatsbook = useSignal(false);
+  const statsbookPath = `/api/bouts/${boutId}/statsbook`;
   const error = useSignal('');
   const view = useSignal(readInitialView(search));
   useEffect(() => {
@@ -502,8 +504,10 @@ function CrewHub({ ctx, boutId, code, search }) {
     try {
       const next = await get(`/api/bouts/${boutId}/role-locks`);
       locks.value = next;
-      if (next.status === 'final' && !statsbook.value) {
-        get(`/api/bouts/${boutId}/statsbook`).then((sb) => { statsbook.value = sb; }).catch(() => {});
+      if (next.status === 'final' && !statsbook.value && !exportingStatsbook.value) {
+        get(statsbookPath).then((sb) => {
+          if (!statsbook.value && !exportingStatsbook.value) statsbook.value = sb;
+        }).catch(() => {});
       }
       ctx.refresh?.();
       return true;
@@ -518,11 +522,11 @@ function CrewHub({ ctx, boutId, code, search }) {
     return () => clearInterval(id);
   });
   useSignalEffect(() => {
-    if (statsbook.value?.status !== 'queued') return;
+    if (exportingStatsbook.value || statsbook.value?.status !== 'queued') return;
     let cancelled = false;
     const id = setInterval(async () => {
       try {
-        const next = await get(`/api/bouts/${boutId}/statsbook`);
+        const next = await get(statsbookPath);
         if (!cancelled) statsbook.value = next;
       } catch (err) {
         if (!cancelled) error.value = `${err.code ?? 'ERROR'}: ${err.message}`;
@@ -542,6 +546,20 @@ function CrewHub({ ctx, boutId, code, search }) {
       error.value = `${err.code ?? 'ERROR'}: ${err.message}`;
     }
   };
+  const exportStatsbook = act(async () => {
+    exportingStatsbook.value = true;
+    try {
+      statsbook.value = await post(statsbookPath);
+    } catch (err) {
+      if (!err.status || err.status >= 500) {
+        // The POST may have committed, and another official may already have retried it.
+        statsbook.value = await get(statsbookPath).catch(() => null);
+      }
+      throw err;
+    } finally {
+      exportingStatsbook.value = false;
+    }
+  });
 
   const l = locks.value;
   if (!l) return null;
@@ -735,7 +753,9 @@ function CrewHub({ ctx, boutId, code, search }) {
           <button class="btn-compact danger crew-finalize" type="button" onClick={() => confirmFinal.current.showModal()}>Finalize bout</button>
         )}
         {l.status === 'final' && (
-          <button class="btn-compact primary" type="button" onClick={act(async () => (statsbook.value = await post(`/api/bouts/${boutId}/statsbook`)))}>Export StatsBook</button>
+          <button class="btn-compact primary" type="button" onClick={exportStatsbook} disabled={exportingStatsbook.value}>
+            {statsbook.value?.status === 'failed' ? 'Retry StatsBook export' : 'Export StatsBook'}
+          </button>
         )}
         {l.status === 'final' && <a class="chip-link" href="/profile#statsbook-template">Manage StatsBook template</a>}
         {statsbook.value && statsbook.value.status !== 'none' && (
