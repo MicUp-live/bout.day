@@ -188,7 +188,7 @@ func TestNSOCatchUpAndPublicFanOut(t *testing.T) {
 	}
 }
 
-// Story: spectator, NSO, and StatsBook reads agree on a jam after a timeout and undo, with the legacy tables still present for rollback.
+// Story: spectator, NSO, and StatsBook reads agree on a jam after a timeout and undo.
 func TestCommandsPersistOfficiatingStateWithoutRelationalProjections(t *testing.T) {
 	b := newBackend(t)
 	o := b.newOwner(t)
@@ -232,11 +232,6 @@ func TestCommandsPersistOfficiatingStateWithoutRelationalProjections(t *testing.
 	score, ok := data.Game.TeamJamScore(jam, engine.Home)
 	if !ok || !score.DisplayLead() || len(score.Trips) != 2 || score.Trips[1].BeforeStarPass != 4 {
 		t.Fatalf("StatsBook must retain the jam's lead and scoring trips, got %+v", score)
-	}
-	for _, table := range []string{"jams", "jam_teams", "bout_clocks", "scoring_trips", "fieldings", "penalties", "timeouts", "box_trips"} {
-		if got := b.count(t, `SELECT COUNT(*) FROM `+table+` WHERE bout_id = $1`, bout.ID); got != 0 {
-			t.Fatalf("new commands wrote %d rows to legacy table %s", got, table)
-		}
 	}
 }
 

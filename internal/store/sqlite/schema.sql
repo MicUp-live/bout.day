@@ -56,41 +56,6 @@ CREATE TABLE IF NOT EXISTS bout_teams (
   PRIMARY KEY (bout_id, team_id)
 );
 
-CREATE TABLE IF NOT EXISTS jams (
-  bout_id TEXT NOT NULL,
-  period_no INTEGER NOT NULL,
-  jam_no INTEGER NOT NULL,
-  call_off INTEGER NOT NULL DEFAULT 0,
-  injury_continuation INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (bout_id, period_no, jam_no)
-);
-
-CREATE TABLE IF NOT EXISTS jam_teams (
-  bout_id TEXT NOT NULL,
-  period_no INTEGER NOT NULL,
-  jam_no INTEGER NOT NULL,
-  team_id TEXT NOT NULL,
-  lead INTEGER NOT NULL DEFAULT 0,
-  lost_lead INTEGER NOT NULL DEFAULT 0,
-  star_pass INTEGER NOT NULL DEFAULT 0,
-  call_off INTEGER NOT NULL DEFAULT 0,
-  injury INTEGER NOT NULL DEFAULT 0,
-  no_initial INTEGER NOT NULL DEFAULT 0,
-  jam_points INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (bout_id, period_no, jam_no, team_id)
-);
-
-CREATE TABLE IF NOT EXISTS bout_clocks (
-  bout_id TEXT NOT NULL,
-  clock_type TEXT NOT NULL,
-  running INTEGER NOT NULL DEFAULT 0,
-  base_ms INTEGER NOT NULL DEFAULT 0,
-  started_at_server_ms INTEGER NOT NULL DEFAULT 0,
-  max_ms INTEGER NOT NULL DEFAULT 0,
-  count_down INTEGER NOT NULL DEFAULT 1,
-  PRIMARY KEY (bout_id, clock_type)
-);
-
 CREATE TABLE IF NOT EXISTS bout_clock_snapshots (
   bout_id TEXT NOT NULL,
   snapshot_seq INTEGER NOT NULL,
@@ -123,68 +88,6 @@ CREATE TABLE IF NOT EXISTS bout_role_locks (
   PRIMARY KEY (bout_id, request_id)
 );
 CREATE INDEX IF NOT EXISTS idx_role_locks_status ON bout_role_locks (bout_id, status);
-
-CREATE TABLE IF NOT EXISTS scoring_trips (
-  bout_id TEXT NOT NULL,
-  period_no INTEGER NOT NULL,
-  jam_no INTEGER NOT NULL,
-  team_id TEXT NOT NULL,
-  trip_no INTEGER NOT NULL,
-  points INTEGER NOT NULL DEFAULT 0,
-  after_sp INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (bout_id, period_no, jam_no, team_id, trip_no)
-);
-
-CREATE TABLE IF NOT EXISTS fieldings (
-  bout_id TEXT NOT NULL,
-  period_no INTEGER NOT NULL,
-  jam_no INTEGER NOT NULL,
-  team_id TEXT NOT NULL,
-  position TEXT NOT NULL,
-  skater_id TEXT NOT NULL,
-  not_on_track INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (bout_id, period_no, jam_no, team_id, position)
-);
-
-CREATE TABLE IF NOT EXISTS penalties (
-  bout_id TEXT NOT NULL,
-  penalty_id TEXT NOT NULL,
-  period_no INTEGER NOT NULL,
-  jam_no INTEGER NOT NULL,
-  team_id TEXT NOT NULL,
-  skater_id TEXT NOT NULL,
-  code TEXT NOT NULL,
-  served INTEGER NOT NULL DEFAULT 0,
-  fo_exp INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (bout_id, penalty_id)
-);
-
-CREATE TABLE IF NOT EXISTS timeouts (
-  bout_id TEXT NOT NULL,
-  timeout_id TEXT NOT NULL,
-  period_no INTEGER NOT NULL,
-  jam_no INTEGER NOT NULL,
-  owner_type TEXT NOT NULL,
-  is_review INTEGER NOT NULL DEFAULT 0,
-  review_retained INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (bout_id, timeout_id)
-);
-
-CREATE TABLE IF NOT EXISTS box_trips (
-  bout_id TEXT NOT NULL,
-  box_trip_id TEXT NOT NULL,
-  period_no INTEGER NOT NULL,
-  start_jam_no INTEGER NOT NULL,
-  end_jam_no INTEGER,
-  team_id TEXT NOT NULL,
-  skater_id TEXT NOT NULL,
-  is_current INTEGER NOT NULL DEFAULT 1,
-  clock_running INTEGER NOT NULL DEFAULT 0,
-  base_ms INTEGER NOT NULL DEFAULT 30000,
-  started_at_server_ms INTEGER NOT NULL DEFAULT 0,
-  detail_json TEXT NOT NULL DEFAULT '{}',
-  PRIMARY KEY (bout_id, box_trip_id)
-);
 
 CREATE TABLE IF NOT EXISTS idempotency_keys (
   bout_id TEXT NOT NULL,
@@ -294,3 +197,13 @@ CREATE TABLE IF NOT EXISTS user_keybindings (
   bindings_json TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+-- Remove the old projections when upgrading files with or without a schema version.
+DROP TABLE IF EXISTS jams;
+DROP TABLE IF EXISTS jam_teams;
+DROP TABLE IF EXISTS bout_clocks;
+DROP TABLE IF EXISTS scoring_trips;
+DROP TABLE IF EXISTS fieldings;
+DROP TABLE IF EXISTS penalties;
+DROP TABLE IF EXISTS timeouts;
+DROP TABLE IF EXISTS box_trips;

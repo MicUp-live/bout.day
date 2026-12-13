@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"jamline/internal/engine"
 	"jamline/internal/localserver"
 	"jamline/internal/service"
 	"jamline/internal/store"
@@ -133,7 +135,6 @@ func TestLocalSQLiteBoutLifecycleAndPersistence(t *testing.T) {
 		t.Fatalf("persisted state mismatch: %+v", snap.State)
 	}
 
-	// Verify duplicate short_code returns store.ErrDuplicateShortCode on SQLite and PRAGMA user_version is 1.
 	err = reopened.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		return tx.InsertBout(ctx, store.Bout{
 			ID: "b_dup_test", ShortCode: bout.ShortCode, JoinPIN: "123456", OwnerID: user.ID,
@@ -143,22 +144,93 @@ func TestLocalSQLiteBoutLifecycleAndPersistence(t *testing.T) {
 	if !errors.Is(err, store.ErrDuplicateShortCode) {
 		t.Fatalf("duplicate short_code must return ErrDuplicateShortCode, got %v", err)
 	}
-	_ = reopened.Close()
+}
+
+func TestLocalSQLiteUpgradeDropsLegacyProjectionTables(t *testing.T) {
+	for _, version := range []int{0, 5} {
+		t.Run(fmt.Sprintf("upgrade version %d", version), func(t *testing.T) {
+			assertLocalSQLiteProjectionUpgrade(t, version)
+		})
+	}
+}
+
+func assertLocalSQLiteProjectionUpgrade(t *testing.T, version int) {
+	t.Helper()
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "jamline.db")
+	const boutID = "active-bout"
+	game := newGame(t, engine.StandardFlatTrackRules())
+	must(t, game.StartJam(1000))
+	engineJSON, err := game.MarshalSnapshot()
+	must(t, err)
+	want := store.ClockSnapshot{Seq: 2, ClocksJSON: "[]", JamStateJSON: "{}", EngineJSON: string(engineJSON), AtMs: 1000}
+
+	repo, err := sqlite.Open(ctx, dbPath)
+	must(t, err)
+	must(t, repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		return tx.InsertClockSnapshot(ctx, boutID, want)
+	}))
+	must(t, repo.Close())
+
+	legacyTables := []string{"jams", "jam_teams", "bout_clocks", "scoring_trips", "fieldings", "penalties", "timeouts", "box_trips"}
 	rawDB, err := sql.Open("sqlite", dbPath)
 	must(t, err)
-	defer rawDB.Close()
-	var uv int
-	must(t, rawDB.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&uv))
-	if uv != 5 {
-		t.Fatalf("expected sqlite PRAGMA user_version = 5, got %d", uv)
+	for _, table := range legacyTables {
+		_, err := rawDB.ExecContext(ctx, `CREATE TABLE `+table+` (bout_id TEXT NOT NULL)`)
+		must(t, err)
+		_, err = rawDB.ExecContext(ctx, `INSERT INTO `+table+` (bout_id) VALUES (?)`, boutID)
+		must(t, err)
 	}
-	// Simulate an existing unversioned jamline.db (user_version=0) and confirm reopen preserves data.
-	_, err = rawDB.ExecContext(ctx, "PRAGMA user_version = 0;")
+	_, err = rawDB.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d;", version))
 	must(t, err)
 	must(t, rawDB.Close())
+
 	upgraded, err := sqlite.Open(ctx, dbPath)
 	must(t, err)
-	_ = upgraded.Close()
+	defer upgraded.Close()
+	var got store.ClockSnapshot
+	must(t, upgraded.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		got, err = tx.LatestClockSnapshot(ctx, boutID)
+		return err
+	}))
+	if got != want {
+		t.Fatalf("upgrade must preserve the active bout snapshot, got sequence %d at %d", got.Seq, got.AtMs)
+	}
+
+	inspector, err := sql.Open("sqlite", dbPath)
+	must(t, err)
+	defer inspector.Close()
+	var migratedVersion int
+	must(t, inspector.QueryRowContext(ctx, "PRAGMA user_version").Scan(&migratedVersion))
+	if migratedVersion != 6 {
+		t.Fatalf("upgraded version = %d, want 6", migratedVersion)
+	}
+	for _, table := range legacyTables {
+		var remaining int
+		must(t, inspector.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = ?`, table).Scan(&remaining))
+		if remaining != 0 {
+			t.Errorf("upgrade retained legacy table %s", table)
+		}
+	}
+}
+
+func TestLocalSQLiteRejectsFutureSchemaVersion(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "jamline.db")
+	rawDB, err := sql.Open("sqlite", dbPath)
+	must(t, err)
+	_, err = rawDB.ExecContext(ctx, "PRAGMA user_version = 7")
+	must(t, err)
+	must(t, rawDB.Close())
+
+	repo, err := sqlite.Open(ctx, dbPath)
+	if repo != nil {
+		defer repo.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "schema version 7 is newer than supported version 6") {
+		t.Fatalf("SQLite must refuse a newer schema, got %v", err)
+	}
 }
 
 func TestLocalServerOfflineStartupAndSSE(t *testing.T) {

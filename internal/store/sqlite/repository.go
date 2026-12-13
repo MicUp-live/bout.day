@@ -80,29 +80,38 @@ func Open(ctx context.Context, path string) (*Repository, error) {
 	return &Repository{db: db}, nil
 }
 
-const currentSchemaVersion = 5
+const currentSchemaVersion = 6
 
-// applySchema tracks schema evolution via PRAGMA user_version while safely upgrading existing unversioned jamline.db files.
 func applySchema(ctx context.Context, db *sql.DB) error {
+	// Keep table removal and the version change atomic so an interrupted upgrade can be retried.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin sqlite schema upgrade: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
 	var version int
-	if err := db.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&version); err != nil {
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&version); err != nil {
 		return fmt.Errorf("read sqlite schema version: %w", err)
 	}
 	if version > currentSchemaVersion {
 		return fmt.Errorf("sqlite schema version %d is newer than supported version %d", version, currentSchemaVersion)
 	}
-	if version < currentSchemaVersion {
-		if version == 3 {
-			if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS user_statsbook_templates;"); err != nil {
-				return fmt.Errorf("migrate user_statsbook_templates: %w", err)
-			}
+	if version == currentSchemaVersion {
+		return nil
+	}
+	if version == 3 {
+		if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS user_statsbook_templates;"); err != nil {
+			return fmt.Errorf("migrate user_statsbook_templates: %w", err)
 		}
-		if _, err := db.ExecContext(ctx, schemaSQL); err != nil {
-			return fmt.Errorf("apply sqlite schema: %w", err)
-		}
-		if _, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d;", currentSchemaVersion)); err != nil {
-			return fmt.Errorf("set sqlite schema version: %w", err)
-		}
+	}
+	if _, err := tx.ExecContext(ctx, schemaSQL); err != nil {
+		return fmt.Errorf("apply sqlite schema: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d;", currentSchemaVersion)); err != nil {
+		return fmt.Errorf("set sqlite schema version: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit sqlite schema upgrade: %w", err)
 	}
 	return nil
 }

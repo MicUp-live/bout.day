@@ -165,8 +165,8 @@ func TestMigratorLeavesAsyncStrippingToTheMiseTask(t *testing.T) {
 func TestSchemaMatchesTheOwnerScopedBoutPartitionedDDL(t *testing.T) {
 	pool := backendPool(t)
 	ctx := context.Background()
-	want := []string{"users", "teams", "skaters", "bouts", "bout_teams", "jams", "jam_teams", "bout_clocks", "bout_clock_snapshots",
-		"bout_role_leases", "bout_role_locks", "scoring_trips", "fieldings", "penalties", "timeouts", "box_trips", "idempotency_keys",
+	want := []string{"users", "teams", "skaters", "bouts", "bout_teams", "bout_clock_snapshots",
+		"bout_role_leases", "bout_role_locks", "idempotency_keys",
 		"bout_events", "sponsors", "bout_sponsors", "statsbook_exports", "bout_coach_plans", "bout_co_hnsos",
 		"user_passkeys", "webauthn_challenges", "user_recovery_codes", "user_keybindings"}
 	for _, table := range want {
@@ -176,11 +176,12 @@ func TestSchemaMatchesTheOwnerScopedBoutPartitionedDDL(t *testing.T) {
 			t.Fatalf("table %s is missing", table)
 		}
 	}
-	for _, gone := range []string{"leagues", "league_admins", "webauthn_credentials", "admins"} {
+	for _, gone := range []string{"leagues", "league_admins", "webauthn_credentials", "admins",
+		"jams", "jam_teams", "bout_clocks", "scoring_trips", "fieldings", "penalties", "timeouts", "box_trips"} {
 		var n int
 		must(t, pool.QueryRow(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = $1`, gone).Scan(&n))
 		if n != 0 {
-			t.Fatalf("table %s must not exist; JamLine has no leagues or admin accounts", gone)
+			t.Fatalf("table %s must not exist after migrations", gone)
 		}
 	}
 	rows, err := pool.Query(ctx, `SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
