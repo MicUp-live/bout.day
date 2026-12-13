@@ -10,13 +10,19 @@ import (
 	"jamline/internal/engine"
 	"jamline/internal/service"
 	"jamline/internal/store"
+	"jamline/web"
 )
 
+// Story: a busy scoreboard event can omit the rules every deployed tab already knows.
 func TestBusyBoutPublicEventsFitOneAppSyncPayload(t *testing.T) {
 	clock := newTestClock()
 	b := newBackendWith(t, func(config *service.Config, _ *service.HandlerConfig) { config.Now = clock.Now })
 	o := b.newOwner(t)
-	bout := o.newBout(t)
+	var bout service.BoutView
+	o.into(o.post("/api/bouts", service.BoutInput{
+		HomeTeamID: o.home.ID, AwayTeamID: o.away.ID, Title: "Busy Bout",
+		RulesetOverride: json.RawMessage(web.RulesetWireDefaults()),
+	}), &bout)
 	crew := o.fullCrew(t, bout)
 	seedBusyBout(t, b, bout.ID, clock.Now().UnixMilli()-23*70_000-50)
 
@@ -35,9 +41,11 @@ func TestBusyBoutPublicEventsFitOneAppSyncPayload(t *testing.T) {
 		must(t, err)
 		wire := lastPublicCommand(t, b, bout.ID)
 		t.Logf("%s: %d B full, %d B published", step.cmd.Type, len(full), len(wire))
+		if _, exists := publicCommandState(t, wire)["ruleset"]; exists {
+			t.Fatalf("%s: the public event must omit ruleset when it matches the wire defaults", step.cmd.Type)
+		}
 
-		got := service.CommandResult{State: service.Snapshot{Ruleset: engine.StandardFlatTrackRules()}}
-		must(t, json.Unmarshal(wire, &got))
+		got := decodePublicCommand(t, wire)
 		decoded, err := json.Marshal(got)
 		must(t, err)
 		if string(decoded) != string(full) {
@@ -49,13 +57,17 @@ func TestBusyBoutPublicEventsFitOneAppSyncPayload(t *testing.T) {
 	}
 }
 
+// Story: a spectator who missed a ruleset change still gets the effective rules on the next command.
 func TestPublicCommandRulesWorkAcrossClientVersions(t *testing.T) {
 	b := newBackend(t)
 	o := b.newOwner(t)
 	bout := o.newBout(t)
 	edited := map[string]any{
 		"title": bout.Title, "ruleset_id": "sevens",
-		"ruleset_overrides": map[string]any{"reset_jam_number_each_period": false},
+		"ruleset_overrides": map[string]any{
+			"reset_jam_number_each_period": false,
+			"jam_duration_ms":              publicWireDefaults(t).JamDurationMs,
+		},
 	}
 	var updated service.BoutView
 	o.into(o.do(http.MethodPut, "/api/bouts/"+bout.ID, nil, edited), &updated)
@@ -74,8 +86,7 @@ func TestPublicCommandRulesWorkAcrossClientVersions(t *testing.T) {
 
 	wire := lastPublicCommand(t, b, bout.ID)
 	assertSparseRules(t, wire)
-	decoded := service.CommandResult{State: service.Snapshot{Ruleset: engine.StandardFlatTrackRules()}}
-	must(t, json.Unmarshal(wire, &decoded))
+	decoded := decodePublicCommand(t, wire)
 	if decoded.State.Ruleset != rules {
 		t.Fatalf("a spectator who missed the change must reconstruct the correct rules: %+v", decoded.State.Ruleset)
 	}
@@ -89,19 +100,37 @@ func TestPublicCommandRulesWorkAcrossClientVersions(t *testing.T) {
 
 func assertSparseRules(t *testing.T, wire []byte) {
 	t.Helper()
-	var delta struct {
-		State struct {
-			Ruleset map[string]json.RawMessage `json:"ruleset"`
-		} `json:"state"`
-	}
-	must(t, json.Unmarshal(wire, &delta))
-	rules := delta.State.Ruleset
+	var rules map[string]json.RawMessage
+	must(t, json.Unmarshal(publicCommandState(t, wire)["ruleset"], &rules))
 	if string(rules["team_timeouts"]) != "0" || string(rules["reset_jam_number_each_period"]) != "false" {
 		t.Fatalf("nondefault zero and false must remain on the wire: %s", wire)
 	}
 	if _, exists := rules["jam_duration_ms"]; exists {
 		t.Fatal("default jam duration should be omitted")
 	}
+}
+
+func publicCommandState(t *testing.T, wire []byte) map[string]json.RawMessage {
+	t.Helper()
+	var delta struct {
+		State map[string]json.RawMessage `json:"state"`
+	}
+	must(t, json.Unmarshal(wire, &delta))
+	return delta.State
+}
+
+func publicWireDefaults(t *testing.T) engine.Ruleset {
+	t.Helper()
+	var rules engine.Ruleset
+	must(t, json.Unmarshal([]byte(web.RulesetWireDefaults()), &rules))
+	return rules
+}
+
+func decodePublicCommand(t *testing.T, wire []byte) service.CommandResult {
+	t.Helper()
+	result := service.CommandResult{State: service.Snapshot{Ruleset: publicWireDefaults(t)}}
+	must(t, json.Unmarshal(wire, &result))
+	return result
 }
 
 func lastPublicCommand(t *testing.T, b *backend, boutID string) []byte {
@@ -121,7 +150,7 @@ func busySkaterID(side engine.TeamSide, index int) string {
 
 func seedBusyBout(t *testing.T, b *backend, boutID string, at int64) {
 	t.Helper()
-	game, err := engine.NewGame(engine.StandardFlatTrackRules())
+	game, err := engine.NewGame(publicWireDefaults(t))
 	must(t, err)
 	for _, side := range []engine.TeamSide{engine.Home, engine.Away} {
 		roster := make([]engine.Skater, 15)
