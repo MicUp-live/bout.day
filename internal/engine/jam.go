@@ -28,19 +28,19 @@ type JamID struct {
 }
 
 type TripScore struct {
-	BeforeStarPass int
-	AfterStarPass  int
+	BeforeStarPass int `json:",omitempty"`
+	AfterStarPass  int `json:",omitempty"`
 }
 
 type TeamJamScore struct {
-	StarPassTrip     int
-	Trips            []TripScore
-	FirstTrip        int
-	ImmediateScoring bool
-	Lead             bool
-	Lost             bool
-	Calloff          bool
-	Injury           bool
+	StarPassTrip     int         `json:",omitempty"`
+	Trips            []TripScore `json:",omitempty"`
+	FirstTrip        int         `json:",omitempty"`
+	ImmediateScoring bool        `json:",omitempty"`
+	Lead             bool        `json:",omitempty"`
+	Lost             bool        `json:",omitempty"`
+	Calloff          bool        `json:",omitempty"`
+	Injury           bool        `json:",omitempty"`
 }
 
 func (s TeamJamScore) DisplayLead() bool {

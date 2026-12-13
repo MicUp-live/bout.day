@@ -19,30 +19,58 @@ func (g *Game) LastCommandMs() int64 {
 type gameSnapshot struct {
 	Version                   int                          `json:"version"`
 	State                     GameState                    `json:"state"`
-	LastCommandMs             int64                        `json:"last_command_ms"`
-	LastJamEndedAtMs          int64                        `json:"last_jam_ended_at_ms"`
-	TimeoutEndedAtMs          int64                        `json:"timeout_ended_at_ms"`
-	OvertimeLineupStartedAtMs int64                        `json:"overtime_lineup_started_at_ms"`
-	ShortPeriodAtJamEnd       bool                         `json:"short_period_at_jam_end"`
-	PeriodEndDeclined         bool                         `json:"period_end_declined"`
-	PeriodStatus              periodStatus                 `json:"period_status"`
-	LineupElapsedMs           int64                        `json:"lineup_elapsed_ms"`
+	LastCommandMs             int64                        `json:"last_command_ms,omitempty"`
+	LastJamEndedAtMs          int64                        `json:"last_jam_ended_at_ms,omitempty"`
+	TimeoutEndedAtMs          int64                        `json:"timeout_ended_at_ms,omitempty"`
+	OvertimeLineupStartedAtMs int64                        `json:"overtime_lineup_started_at_ms,omitempty"`
+	ShortPeriodAtJamEnd       bool                         `json:"short_period_at_jam_end,omitempty"`
+	PeriodEndDeclined         bool                         `json:"period_end_declined,omitempty"`
+	PeriodStatus              periodStatus                 `json:"period_status,omitempty"`
+	LineupElapsedMs           int64                        `json:"lineup_elapsed_ms,omitempty"`
 	JamScores                 []jamScoreSnapshot           `json:"jam_scores,omitempty"`
 	TeamPoints                [2]int                       `json:"team_points"`
-	PreviousJamID             JamID                        `json:"previous_jam_id"`
+	PreviousJamID             JamID                        `json:"previous_jam_id,omitzero"`
 	BoxTrips                  []boxTripSnapshot            `json:"box_trips,omitempty"`
 	Rosters                   [2][]skaterSnapshot          `json:"rosters"`
-	Unrostered                [2]map[string]unrosteredSnap `json:"unrostered"`
+	Unrostered                [2]map[string]unrosteredSnap `json:"unrostered,omitzero"`
 	Lineups                   []lineupSnapshot             `json:"lineups,omitempty"`
 	Penalties                 [2][]PenaltyRecord           `json:"penalties"`
-	NextPenaltyID             int                          `json:"next_penalty_id"`
+	NextPenaltyID             int                          `json:"next_penalty_id,omitempty"`
 	Undo                      clockUndoSnapshot            `json:"undo"`
+}
+
+type clockAnchorSnapshot struct {
+	Running           bool  `json:"running,omitempty"`
+	BaseMs            int64 `json:"base_ms,omitempty"`
+	StartedAtServerMs int64 `json:"started_at_server_ms,omitempty"`
+	MaxMs             int64 `json:"max_ms,omitempty"`
+	CountDown         bool  `json:"count_down,omitempty"`
+}
+
+func encodeClockAnchor(c ClockAnchor) clockAnchorSnapshot {
+	return clockAnchorSnapshot{
+		Running:           c.Running,
+		BaseMs:            c.BaseMs,
+		StartedAtServerMs: c.StartedAtServerMs,
+		MaxMs:             c.MaxMs,
+		CountDown:         c.CountDown,
+	}
+}
+
+func decodeClockAnchor(c clockAnchorSnapshot) ClockAnchor {
+	return ClockAnchor{
+		Running:           c.Running,
+		BaseMs:            c.BaseMs,
+		StartedAtServerMs: c.StartedAtServerMs,
+		MaxMs:             c.MaxMs,
+		CountDown:         c.CountDown,
+	}
 }
 
 type jamScoreSnapshot struct {
 	ID       JamID           `json:"id"`
 	Teams    [2]TeamJamScore `json:"teams"`
-	Overtime bool            `json:"overtime"`
+	Overtime bool            `json:"overtime,omitempty"`
 }
 
 type lineupSnapshot struct {
@@ -51,38 +79,38 @@ type lineupSnapshot struct {
 }
 
 type boxTripSnapshot struct {
-	ID                 BoxTripID   `json:"id"`
-	Team               TeamSide    `json:"team"`
-	SkaterID           string      `json:"skater_id"`
-	Role               SkaterRole  `json:"role"`
-	Penalties          int         `json:"penalties"`
-	PenaltyCodes       []string    `json:"penalty_codes,omitempty"`
-	DurationMs         int64       `json:"duration_ms"`
-	ShortenedToMs      int64       `json:"shortened_to_ms"`
-	Served             ClockAnchor `json:"served"`
-	TimingStopped      bool        `json:"timing_stopped"`
-	InQueue            bool        `json:"in_queue"`
-	Standing           bool        `json:"standing"`
-	RemovedFromPlay    bool        `json:"removed_from_play"`
-	StandingBesideBox  bool        `json:"standing_beside_box"`
-	SubstitutedBy      string      `json:"substituted_by,omitempty"`
-	Ended              bool        `json:"ended"`
-	StartedInJam       JamID       `json:"started_in_jam"`
-	StartedBetweenJams bool        `json:"started_between_jams"`
-	EndedInJam         JamID       `json:"ended_in_jam"`
-	EndedBetweenJams   bool        `json:"ended_between_jams"`
-	EndedAtExpiry      bool        `json:"ended_at_expiry"`
-	ManualStop         bool        `json:"manual_stop"`
-	StandingViolation  bool        `json:"standing_violation"`
-	Shortened          bool        `json:"shortened"`
-	WaivedMs           int64       `json:"waived_ms"`
-	ExtraWaivedMs      int64       `json:"extra_waived_ms"`
-	EndedBySwap        bool        `json:"ended_by_swap"`
+	ID                 BoxTripID           `json:"id,omitempty"`
+	Team               TeamSide            `json:"team,omitempty"`
+	SkaterID           string              `json:"skater_id,omitempty"`
+	Role               SkaterRole          `json:"role,omitempty"`
+	Penalties          int                 `json:"penalties,omitempty"`
+	PenaltyCodes       []string            `json:"penalty_codes,omitempty"`
+	DurationMs         int64               `json:"duration_ms,omitempty"`
+	ShortenedToMs      int64               `json:"shortened_to_ms,omitempty"`
+	Served             clockAnchorSnapshot `json:"served,omitzero"`
+	TimingStopped      bool                `json:"timing_stopped,omitempty"`
+	InQueue            bool                `json:"in_queue,omitempty"`
+	Standing           bool                `json:"standing,omitempty"`
+	RemovedFromPlay    bool                `json:"removed_from_play,omitempty"`
+	StandingBesideBox  bool                `json:"standing_beside_box,omitempty"`
+	SubstitutedBy      string              `json:"substituted_by,omitempty"`
+	Ended              bool                `json:"ended,omitempty"`
+	StartedInJam       JamID               `json:"started_in_jam,omitzero"`
+	StartedBetweenJams bool                `json:"started_between_jams,omitempty"`
+	EndedInJam         JamID               `json:"ended_in_jam,omitzero"`
+	EndedBetweenJams   bool                `json:"ended_between_jams,omitempty"`
+	EndedAtExpiry      bool                `json:"ended_at_expiry,omitempty"`
+	ManualStop         bool                `json:"manual_stop,omitempty"`
+	StandingViolation  bool                `json:"standing_violation,omitempty"`
+	Shortened          bool                `json:"shortened,omitempty"`
+	WaivedMs           int64               `json:"waived_ms,omitempty"`
+	ExtraWaivedMs      int64               `json:"extra_waived_ms,omitempty"`
+	EndedBySwap        bool                `json:"ended_by_swap,omitempty"`
 }
 
 type skaterSnapshot struct {
 	ID                string `json:"id"`
-	Number            string `json:"number"`
+	Number            string `json:"number,omitempty"`
 	Name              string `json:"name,omitempty"`
 	Captain           bool   `json:"captain,omitempty"`
 	Alternate         bool   `json:"alternate,omitempty"`
@@ -92,7 +120,7 @@ type skaterSnapshot struct {
 	InjurySitOut      int    `json:"injury_sit_out,omitempty"`
 	PeriodInjuries    int    `json:"period_injuries,omitempty"`
 	RemovedPeriod     int    `json:"removed_period,omitempty"`
-	InjuryRecordedJam JamID  `json:"injury_recorded_jam"`
+	InjuryRecordedJam JamID  `json:"injury_recorded_jam,omitzero"`
 }
 
 type unrosteredSnap struct {
@@ -102,24 +130,24 @@ type unrosteredSnap struct {
 	InjurySitOut      int   `json:"injury_sit_out,omitempty"`
 	PeriodInjuries    int   `json:"period_injuries,omitempty"`
 	RemovedPeriod     int   `json:"removed_period,omitempty"`
-	InjuryRecordedJam JamID `json:"injury_recorded_jam"`
+	InjuryRecordedJam JamID `json:"injury_recorded_jam,omitzero"`
 }
 
 type undoEntrySnapshot struct {
-	Transition                Transition                   `json:"transition"`
-	State                     GameState                    `json:"state"`
-	LastJamEndedAtMs          int64                        `json:"last_jam_ended_at_ms"`
-	TimeoutEndedAtMs          int64                        `json:"timeout_ended_at_ms"`
-	OvertimeLineupStartedAtMs int64                        `json:"overtime_lineup_started_at_ms"`
-	ShortPeriodAtJamEnd       bool                         `json:"short_period_at_jam_end"`
-	PeriodEndDeclined         bool                         `json:"period_end_declined"`
-	PeriodStatus              periodStatus                 `json:"period_status"`
-	LineupElapsedMs           int64                        `json:"lineup_elapsed_ms"`
-	PreviousJamID             JamID                        `json:"previous_jam_id"`
-	JamCount                  int                          `json:"jam_count"`
+	Transition                Transition                   `json:"transition,omitempty"`
+	State                     GameState                    `json:"state,omitzero"`
+	LastJamEndedAtMs          int64                        `json:"last_jam_ended_at_ms,omitempty"`
+	TimeoutEndedAtMs          int64                        `json:"timeout_ended_at_ms,omitempty"`
+	OvertimeLineupStartedAtMs int64                        `json:"overtime_lineup_started_at_ms,omitempty"`
+	ShortPeriodAtJamEnd       bool                         `json:"short_period_at_jam_end,omitempty"`
+	PeriodEndDeclined         bool                         `json:"period_end_declined,omitempty"`
+	PeriodStatus              periodStatus                 `json:"period_status,omitempty"`
+	LineupElapsedMs           int64                        `json:"lineup_elapsed_ms,omitempty"`
+	PreviousJamID             JamID                        `json:"previous_jam_id,omitzero"`
+	JamCount                  int                          `json:"jam_count,omitempty"`
 	BoxTrips                  []boxTripSnapshot            `json:"box_trips,omitempty"`
-	Rosters                   [2][]skaterSnapshot          `json:"rosters"`
-	Unrostered                [2]map[string]unrosteredSnap `json:"unrostered"`
+	Rosters                   [2][]skaterSnapshot          `json:"rosters,omitzero"`
+	Unrostered                [2]map[string]unrosteredSnap `json:"unrostered,omitzero"`
 }
 
 type clockUndoSnapshot struct {
@@ -222,9 +250,9 @@ func (g *Game) encodeUndoRing() clockUndoSnapshot {
 			LineupElapsedMs:           entry.lineupElapsedMs,
 			PreviousJamID:             entry.previousJamID,
 			JamCount:                  entry.jamCount,
-			BoxTrips:                  encodeBoxTrips(entry.boxTrips),
-			Rosters:                   encodeRosters(entry.rosters),
-			Unrostered:                encodeUnrostered(entry.unrostered),
+			BoxTrips:                  encodeUndoBoxTrips(entry.boxTrips),
+			Rosters:                   encodeUndoRosters(entry.rosters),
+			Unrostered:                encodeUndoUnrostered(entry.unrostered),
 		}
 	}
 	return out
@@ -341,6 +369,33 @@ func (g *Game) decodeUndoRing(src clockUndoSnapshot) error {
 	return nil
 }
 
+func encodeUndoBoxTrips(src []BoxTrip) []boxTripSnapshot {
+	if len(src) == 0 {
+		return nil
+	}
+	// ClockUndo reads only length, Ended, Served, queue placement, and shortening deltas from saved trips; keeping Ended+Served on ended trips preserves compatibility with older binaries during rolling deploys.
+	out := make([]boxTripSnapshot, len(src))
+	for i, t := range src {
+		if t.Ended {
+			out[i] = boxTripSnapshot{
+				Ended:  true,
+				Served: encodeClockAnchor(t.Served),
+			}
+			continue
+		}
+		out[i] = boxTripSnapshot{
+			Served:            encodeClockAnchor(t.Served),
+			InQueue:           t.InQueue,
+			StandingBesideBox: t.StandingBesideBox,
+			Shortened:         t.shortened,
+			ShortenedToMs:     t.ShortenedToMs,
+			WaivedMs:          t.waivedMs,
+			ExtraWaivedMs:     t.extraWaivedMs,
+		}
+	}
+	return out
+}
+
 func encodeBoxTrips(src []BoxTrip) []boxTripSnapshot {
 	if src == nil {
 		return nil
@@ -356,7 +411,7 @@ func encodeBoxTrips(src []BoxTrip) []boxTripSnapshot {
 			PenaltyCodes:       slices.Clone(t.PenaltyCodes),
 			DurationMs:         t.DurationMs,
 			ShortenedToMs:      t.ShortenedToMs,
-			Served:             t.Served,
+			Served:             encodeClockAnchor(t.Served),
 			TimingStopped:      t.TimingStopped,
 			InQueue:            t.InQueue,
 			Standing:           t.Standing,
@@ -395,7 +450,7 @@ func decodeBoxTrips(src []boxTripSnapshot) []BoxTrip {
 			PenaltyCodes:       slices.Clone(t.PenaltyCodes),
 			DurationMs:         t.DurationMs,
 			ShortenedToMs:      t.ShortenedToMs,
-			Served:             t.Served,
+			Served:             decodeClockAnchor(t.Served),
 			TimingStopped:      t.TimingStopped,
 			InQueue:            t.InQueue,
 			Standing:           t.Standing,
@@ -414,6 +469,51 @@ func decodeBoxTrips(src []boxTripSnapshot) []BoxTrip {
 			waivedMs:           t.WaivedMs,
 			extraWaivedMs:      t.ExtraWaivedMs,
 			endedBySwap:        t.EndedBySwap,
+		}
+	}
+	return out
+}
+
+func hasInjuryState(sitOut, periodInjuries, removedPeriod int, recordedJam JamID) bool {
+	return sitOut != 0 || periodInjuries != 0 || removedPeriod != 0 || recordedJam != (JamID{})
+}
+
+func encodeUndoRosters(src [2][]Skater) [2][]skaterSnapshot {
+	var out [2][]skaterSnapshot
+	// ClockUndo restores only skater injury counters and resets skaters omitted from the undo snapshot to zero.
+	for team := range src {
+		for _, s := range src[team] {
+			if !hasInjuryState(s.InjurySitOut, s.PeriodInjuries, s.RemovedPeriod, s.injuryRecordedJam) {
+				continue
+			}
+			out[team] = append(out[team], skaterSnapshot{
+				ID:                s.ID,
+				InjurySitOut:      s.InjurySitOut,
+				PeriodInjuries:    s.PeriodInjuries,
+				RemovedPeriod:     s.RemovedPeriod,
+				InjuryRecordedJam: s.injuryRecordedJam,
+			})
+		}
+	}
+	return out
+}
+
+func encodeUndoUnrostered(src [2]map[string]unrosteredStatus) [2]map[string]unrosteredSnap {
+	var out [2]map[string]unrosteredSnap
+	for team := range src {
+		for id, st := range src[team] {
+			if !hasInjuryState(st.InjurySitOut, st.PeriodInjuries, st.RemovedPeriod, st.injuryRecordedJam) {
+				continue
+			}
+			if out[team] == nil {
+				out[team] = make(map[string]unrosteredSnap)
+			}
+			out[team][id] = unrosteredSnap{
+				InjurySitOut:      st.InjurySitOut,
+				PeriodInjuries:    st.PeriodInjuries,
+				RemovedPeriod:     st.RemovedPeriod,
+				InjuryRecordedJam: st.injuryRecordedJam,
+			}
 		}
 	}
 	return out
@@ -476,7 +576,7 @@ func decodeRosters(src [2][]skaterSnapshot) [2][]Skater {
 func encodeUnrostered(src [2]map[string]unrosteredStatus) [2]map[string]unrosteredSnap {
 	var out [2]map[string]unrosteredSnap
 	for team := range src {
-		if src[team] == nil {
+		if len(src[team]) == 0 {
 			continue
 		}
 		out[team] = make(map[string]unrosteredSnap, len(src[team]))

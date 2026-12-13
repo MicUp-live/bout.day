@@ -8,14 +8,14 @@ import (
 type PenaltyID int
 
 type PenaltyRecord struct {
-	ID            PenaltyID
-	Team          TeamSide
-	SkaterID      string
-	Code          string
-	Jam           JamID
-	Role          SkaterRole
-	CaptainServed bool
-	BoxTripID     BoxTripID
+	ID            PenaltyID  `json:",omitempty"`
+	Team          TeamSide   `json:",omitempty"`
+	SkaterID      string     `json:",omitempty"`
+	Code          string     `json:",omitempty"`
+	Jam           JamID      `json:",omitzero"`
+	Role          SkaterRole `json:",omitempty"`
+	CaptainServed bool       `json:",omitempty"`
+	BoxTripID     BoxTripID  `json:",omitempty"`
 }
 
 var (
