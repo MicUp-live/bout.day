@@ -83,8 +83,7 @@ func TestCompactSnapshotPreservesBoxTripsRosterEligibilityAndConsecutiveUndos(t 
 	must(t, live.EndBoxTrip(25_000, trip1))
 	must(t, live.RemoveSkaterFromPlay(36_000, engine.Away, "8", "expulsion"))
 	must(t, live.RemoveSkaterFromPlay(37_000, engine.Away, "9", "safety"))
-	must(t, live.RecordSkaterInjury(38_000, j1, engine.Home, "UNROSTERED-99", false))
-	must(t, live.EndJam(40_000))
+	must(t, live.RecordSkaterInjury(38_000, j1, engine.Home, "UNROSTERED-99", true))
 
 	// Roster correction between jams: rename/renumber skater "6" and verify it survives save/reload and ClockUndo.
 	correctedHome := live.TeamRoster(engine.Home)
@@ -107,9 +106,11 @@ func TestCompactSnapshotPreservesBoxTripsRosterEligibilityAndConsecutiveUndos(t 
 	must(t, err)
 	_, err = live.StartBoxTrip(78_000, engine.Away, "1", 1) // away jammer triggers shortening/swap
 	must(t, err)
-	must(t, live.RecordSkaterInjury(80_000, j2, engine.Home, "6", false))
-	must(t, live.EndJam(82_000))
+	must(t, live.RecordSkaterInjury(80_000, j2, engine.Home, "6", true))
 	must(t, live.StartOfficialTimeout(90_000))
+	must(t, live.EndTimeout(92_000))
+	must(t, live.StartJam(120_000))
+	must(t, live.EndJam(140_000))
 
 	data, err := live.MarshalSnapshot()
 	must(t, err)
@@ -124,7 +125,7 @@ func TestCompactSnapshotPreservesBoxTripsRosterEligibilityAndConsecutiveUndos(t 
 	}
 
 	// Pop all 5 undo slots consecutively on both live and restored games and verify identical evolution at every step.
-	undoAt := int64(95_000)
+	undoAt := int64(145_000)
 	for step := range 5 {
 		undoAt += 1_000
 		must(t, live.ClockUndo(undoAt))
@@ -134,10 +135,22 @@ func TestCompactSnapshotPreservesBoxTripsRosterEligibilityAndConsecutiveUndos(t 
 	if err := restored.ClockUndo(undoAt + 1_000); err != engine.ErrNothingToUndo {
 		t.Fatalf("expected ErrNothingToUndo after popping all 5 slots, got %v", err)
 	}
-	// Roster correction and non-injury eligibility removals must still be preserved after all 5 undos.
+	liveAfter, err := live.MarshalSnapshot()
+	must(t, err)
+	restoredAfter, err := restored.MarshalSnapshot()
+	must(t, err)
+	if !bytes.Equal(liveAfter, restoredAfter) {
+		t.Fatal("live and restored snapshots must remain byte-for-byte identical after 5 consecutive undos")
+	}
+	// Roster correction, non-injury eligibility removals, and unrostered injury state must survive reload + 5 undos.
 	homeRoster := restored.TeamRoster(engine.Home)
 	if homeRoster[5].Number != "66" || homeRoster[5].Name != "Renamed Six" {
 		t.Fatalf("roster correction must survive save/reload and consecutive undos, got %+v", homeRoster[5])
+	}
+	homeRoster = append(homeRoster, engine.Skater{ID: "UNROSTERED-99", Number: "99", Name: "Unrostered"})
+	must(t, restored.SetTeamRoster(engine.Home, homeRoster))
+	if got := restored.TeamRoster(engine.Home); got[len(got)-1].InjurySitOut != 3 {
+		t.Fatalf("unrostered injury sit-out must survive save/reload and consecutive undos, got %+v", got[len(got)-1])
 	}
 	awayRoster := restored.TeamRoster(engine.Away)
 	if !awayRoster[7].Expelled || !awayRoster[8].SafetyRemoved {
@@ -200,19 +213,18 @@ func assertGamesMatch(t *testing.T, live, restored *engine.Game, atMs int64, und
 func TestSnapshotMixedVersionCompatibility(t *testing.T) {
 	rules := engine.StandardFlatTrackRules()
 
-	// 1. Old -> New: pre-compaction v1 snapshot with explicit zero-value box-trip fields, full rosters, and full undo ring.
+	// 1. Old -> New: pre-compaction v1 snapshot with real PascalCase GameState keys, explicit zero-value box-trip fields, full rosters, and full undo ring.
 	legacyJSON := `{
 		"version": 1,
 		"state": {
-			"phase": "lineup",
-			"period": 1,
-			"jam": 1,
-			"period_clock": {"running": true, "base_ms": 1800000, "started_at_server_ms": 1000, "max_ms": 1800000, "count_down": true},
-			"jam_clock": {"running": false, "base_ms": 10000, "started_at_server_ms": 0, "max_ms": 120000, "count_down": true},
-			"lineup_clock": {"running": true, "base_ms": 0, "started_at_server_ms": 11000, "max_ms": 30000, "count_down": false},
-			"timeout_clock": {"running": false, "base_ms": 0, "started_at_server_ms": 0, "max_ms": 0, "count_down": false},
-			"team_timeouts": [3, 3],
-			"official_reviews": [1, 1]
+			"Phase": "lineup",
+			"Period": 1,
+			"Jam": 1,
+			"PeriodClock": {"running": true, "base_ms": 1800000, "started_at_server_ms": 1000, "max_ms": 1800000, "count_down": true},
+			"JamClock": {"running": false, "base_ms": 110000, "started_at_server_ms": 0, "max_ms": 120000, "count_down": true},
+			"LineupClock": {"running": true, "base_ms": 0, "started_at_server_ms": 11000, "max_ms": 30000, "count_down": false},
+			"TimeoutClock": {"running": false, "base_ms": 0, "started_at_server_ms": 0, "max_ms": 0, "count_down": false},
+			"Teams": [{"TimeoutsLeft": 3, "ReviewsLeft": 1}, {"TimeoutsLeft": 2, "ReviewsLeft": 1}]
 		},
 		"last_command_ms": 11000,
 		"last_jam_ended_at_ms": 11000,
@@ -247,12 +259,12 @@ func TestSnapshotMixedVersionCompatibility(t *testing.T) {
 				{
 					"transition": "end_jam",
 					"state": {
-						"phase": "jam", "period": 1, "jam": 1,
-						"period_clock": {"running": true, "base_ms": 1800000, "started_at_server_ms": 1000, "max_ms": 1800000, "count_down": true},
-						"jam_clock": {"running": true, "base_ms": 120000, "started_at_server_ms": 1000, "max_ms": 120000, "count_down": true},
-						"lineup_clock": {"running": false, "base_ms": 0, "started_at_server_ms": 0, "max_ms": 0, "count_down": false},
-						"timeout_clock": {"running": false, "base_ms": 0, "started_at_server_ms": 0, "max_ms": 0, "count_down": false},
-						"team_timeouts": [3, 3], "official_reviews": [1, 1]
+						"Phase": "jam", "Period": 1, "Jam": 1,
+						"PeriodClock": {"running": true, "base_ms": 1800000, "started_at_server_ms": 1000, "max_ms": 1800000, "count_down": true},
+						"JamClock": {"running": true, "base_ms": 120000, "started_at_server_ms": 1000, "max_ms": 120000, "count_down": true},
+						"LineupClock": {"running": false, "base_ms": 0, "started_at_server_ms": 0, "max_ms": 0, "count_down": false},
+						"TimeoutClock": {"running": false, "base_ms": 0, "started_at_server_ms": 0, "max_ms": 0, "count_down": false},
+						"Teams": [{"TimeoutsLeft": 3, "ReviewsLeft": 1}, {"TimeoutsLeft": 2, "ReviewsLeft": 1}]
 					},
 					"jam_count": 1,
 					"box_trips": [{
@@ -271,19 +283,47 @@ func TestSnapshotMixedVersionCompatibility(t *testing.T) {
 	}`
 	fromLegacy, err := engine.UnmarshalSnapshot(rules, []byte(legacyJSON))
 	must(t, err)
+	st := fromLegacy.State()
+	if st.Phase != engine.PhaseLineup || !st.PeriodClock.Running || st.PeriodClock.BaseMs != 1_800_000 ||
+		st.JamClock.BaseMs != 110_000 || !st.LineupClock.Running || st.LineupClock.StartedAtServerMs != 11_000 ||
+		st.Teams[0].TimeoutsLeft != 3 || st.Teams[1].TimeoutsLeft != 2 || st.Teams[0].ReviewsLeft != 1 {
+		t.Fatalf("legacy snapshot did not decode clocks/timeouts: %+v", st)
+	}
 	if fromLegacy.Score() != (engine.BoutScore{Home: 4, Away: 0}) || len(fromLegacy.BoxTrips(12_000)) != 1 {
 		t.Fatalf("legacy snapshot did not decode score/box trips: score=%v trips=%+v", fromLegacy.Score(), fromLegacy.BoxTrips(12_000))
 	}
 	must(t, fromLegacy.ClockUndo(12_000))
-	if fromLegacy.State().Phase != engine.PhaseJam || !fromLegacy.BoxTrips(12_000)[0].Served.Running {
-		t.Fatalf("ClockUndo on legacy snapshot must resume jam and box timer, got state=%+v trips=%+v", fromLegacy.State(), fromLegacy.BoxTrips(12_000))
+	undone := fromLegacy.State()
+	if undone.Phase != engine.PhaseJam || !undone.PeriodClock.Running || !undone.JamClock.Running ||
+		undone.JamClock.BaseMs != 120_000 || undone.LineupClock.Running || undone.Teams[1].TimeoutsLeft != 2 ||
+		!fromLegacy.BoxTrips(12_000)[0].Served.Running {
+		t.Fatalf("ClockUndo on legacy snapshot must restore running jam clocks, timeouts, and box timer: state=%+v trips=%+v", undone, fromLegacy.BoxTrips(12_000))
 	}
 
-	// 2. New -> Old: verify a compact snapshot decodes cleanly into the pre-compaction v1 wire schema.
-	compactData, err := fromLegacy.MarshalSnapshot()
+	// 2. New -> Old: verify a compact snapshot with a populated undo ring (ended + open box trips + injured skater)
+	// decodes cleanly into the pre-compaction v1 wire schema.
+	live := newGame(t, rules)
+	must(t, live.SetTeamRoster(engine.Home, []engine.Skater{
+		{ID: "1", Number: "1", Name: "Jammer 1", Captain: true},
+		{ID: "3", Number: "3", Name: "Blocker 3"},
+		{ID: "4", Number: "4", Name: "Blocker 4"},
+	}))
+	must(t, live.StartJam(1_000))
+	j1 := engine.JamID{Period: 1, Number: 1}
+	t1, err := live.StartBoxTrip(2_000, engine.Home, "3", 1)
+	must(t, err)
+	must(t, live.EndBoxTrip(12_000, t1))
+	must(t, live.RecordSkaterInjury(18_000, j1, engine.Home, "1", true))
+	must(t, live.StartJam(50_000))
+	_, err = live.StartBoxTrip(55_000, engine.Home, "4", 1)
+	must(t, err)
+	must(t, live.EndJam(60_000))
+
+	compactData, err := live.MarshalSnapshot()
 	must(t, err)
 	var preCompactionV1 struct {
-		Version  int `json:"version"`
+		Version  int              `json:"version"`
+		State    engine.GameState `json:"state"`
 		BoxTrips []struct {
 			ID         int                `json:"id"`
 			SkaterID   string             `json:"skater_id"`
@@ -295,16 +335,34 @@ func TestSnapshotMixedVersionCompatibility(t *testing.T) {
 			Head int `json:"head"`
 			Size int `json:"size"`
 			Ring [5]struct {
-				Transition string `json:"transition"`
+				Transition string           `json:"transition"`
+				State      engine.GameState `json:"state"`
 				BoxTrips   []struct {
 					Ended  bool               `json:"ended"`
 					Served engine.ClockAnchor `json:"served"`
 				} `json:"box_trips"`
+				Rosters [2][]struct {
+					ID           string `json:"id"`
+					InjurySitOut int    `json:"injury_sit_out"`
+				} `json:"rosters"`
 			} `json:"ring"`
 		} `json:"undo"`
 	}
 	must(t, json.Unmarshal(compactData, &preCompactionV1))
-	if preCompactionV1.Version != 1 || len(preCompactionV1.BoxTrips) != 1 || preCompactionV1.BoxTrips[0].SkaterID != "3" || !preCompactionV1.BoxTrips[0].Served.Running {
-		t.Fatalf("compact snapshot did not decode into pre-compaction v1 schema: %+v", preCompactionV1)
+	if preCompactionV1.Version != 1 || len(preCompactionV1.BoxTrips) != 2 ||
+		!preCompactionV1.BoxTrips[0].Ended || preCompactionV1.BoxTrips[1].Ended || preCompactionV1.BoxTrips[1].SkaterID != "4" {
+		t.Fatalf("compact snapshot top-level box trips did not decode into pre-compaction v1 schema: %+v", preCompactionV1.BoxTrips)
+	}
+	if preCompactionV1.Undo.Size != 4 {
+		t.Fatalf("expected 4 populated undo slots in compact snapshot, got %d", preCompactionV1.Undo.Size)
+	}
+	headEntry := preCompactionV1.Undo.Ring[preCompactionV1.Undo.Head]
+	if headEntry.Transition != string(engine.TransitionEndJam) || !headEntry.State.JamClock.Running ||
+		len(headEntry.BoxTrips) != 2 || !headEntry.BoxTrips[0].Ended || headEntry.BoxTrips[0].Served.BaseMs != 10_000 ||
+		headEntry.BoxTrips[1].Ended || !headEntry.BoxTrips[1].Served.Running || headEntry.BoxTrips[1].Served.StartedAtServerMs != 55_000 {
+		t.Fatalf("compact undo ring entry did not decode ended/open box trips into pre-compaction v1 schema: %+v", headEntry)
+	}
+	if len(headEntry.Rosters[0]) != 1 || headEntry.Rosters[0][0].ID != "1" || headEntry.Rosters[0][0].InjurySitOut != 3 {
+		t.Fatalf("compact undo ring entry did not preserve injured skater for pre-compaction v1 schema: %+v", headEntry.Rosters[0])
 	}
 }

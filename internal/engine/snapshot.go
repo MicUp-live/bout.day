@@ -576,7 +576,7 @@ func decodeRosters(src [2][]skaterSnapshot) [2][]Skater {
 func encodeUnrostered(src [2]map[string]unrosteredStatus) [2]map[string]unrosteredSnap {
 	var out [2]map[string]unrosteredSnap
 	for team := range src {
-		if src[team] == nil {
+		if len(src[team]) == 0 {
 			continue
 		}
 		out[team] = make(map[string]unrosteredSnap, len(src[team]))
