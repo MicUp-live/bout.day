@@ -323,11 +323,6 @@ type CommandResult struct {
 	Replayed  bool     `json:"-"`
 }
 
-func (r CommandResult) public() CommandResult {
-	r.ActorRole = ""
-	return r
-}
-
 // ApplyCommand verifies the scoped token, then in one transaction: fences on the station's bout_role_leases row FOR UPDATE
 // (DSQL validates write-write conflicts only, so the locking read is what turns a concurrent approve, revoke, or finalize
 // into a 40001 instead of a write-skew commit), honors the role-scoped Idempotency-Key, hydrates the engine from the
