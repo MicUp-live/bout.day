@@ -152,6 +152,85 @@ test('realtime stops reconnecting once the subscription is denied', () => {
   });
 });
 
+test('a live scoreboard recovers a missed jam stop and finalization on the same socket', async ({ browser }) => {
+  const { code, hnso, claim, device } = await setupBout(browser, { title: 'Missed Live Update' });
+  const snapshotPath = `/api/bouts/${code}/public-snapshot`;
+  const initial = await (await hnso.request.get(snapshotPath)).json();
+  const boutPath = `/api/bouts/${initial.bout_id}`;
+  const headers = { Origin: new URL(hnso.url()).origin };
+  await expect(await hnso.request.put(boutPath, {
+    headers, data: { title: initial.title, ruleset_overrides: { periods: 1 } },
+  })).toBeOK();
+  const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const { page: fan } = await device(VIEWPORTS.phone);
+  await fan.clock.install();
+
+  const sockets = [];
+  await fan.routeWebSocket('**/event/realtime', (ws) => {
+    sockets.push(ws);
+    ws.onMessage((raw) => {
+      const { type } = JSON.parse(raw);
+      if (type === 'connection_init') ws.send(JSON.stringify({ type: 'connection_ack' }));
+      if (type === 'subscribe') ws.send(JSON.stringify({ type: 'subscribe_success' }));
+    });
+  });
+
+  let reads = 0;
+  let staleSnapshot;
+  await fan.route(`**${snapshotPath}`, async (route) => {
+    const response = await route.fetch();
+    const snap = staleSnapshot ?? await response.json();
+    staleSnapshot = undefined;
+    snap.realtime = snap.realtime?.realtime_domain ? snap.realtime
+      : { realtime_domain: 'realtime.test', http_domain: 'http.test', api_key: 'test' };
+    await route.fulfill({ response, json: snap });
+    reads++;
+  });
+  await fan.goto(`/b/${code}`);
+  await expect(fan.locator('.status-pill')).toHaveText('Live');
+  await expect.poll(() => reads).toBe(2);
+  await fan.clock.pauseAt(await fan.evaluate(() => Date.now() + 1000));
+
+  const command = async (type, button) => {
+    const response = sbo.page.waitForResponse((r) => r.url().endsWith(`${boutPath}/commands`)
+      && r.request().postDataJSON()?.type === type);
+    await button.click();
+    const result = await response;
+    expect(result.ok()).toBe(true);
+    return result.json();
+  };
+  const start = await command('start_jam', sbo.page.getByRole('button', { name: 'Start jam' }));
+  sockets[0].send(JSON.stringify({ type: 'data', event: JSON.stringify(start) }));
+  await expect(fan.locator('.phase-line')).toContainText(/· Jam$/);
+  await command('end_jam', sbo.page.getByRole('button', { name: 'End jam' }));
+  await expect(fan.locator('.phase-line')).toContainText(/· Jam$/);
+
+  const reconcile = async (expectedReads) => {
+    await fan.clock.fastForward(6500);
+    await expect.poll(() => reads, { timeout: 2500 }).toBe(expectedReads);
+    await fan.clock.runFor(100);
+  };
+  staleSnapshot = { ...initial, title: 'Stale scoreboard title' };
+  await reconcile(3);
+  await expect(fan.locator('.phase-line')).toContainText(/· Jam$/);
+  await expect(fan.getByRole('heading', { name: 'Missed Live Update' })).toBeVisible();
+  sockets[0].send(JSON.stringify({ type: 'ka' }));
+  await reconcile(4);
+  await expect(fan.locator('.phase-line')).toContainText('Lineup');
+
+  await sbo.page.getByRole('button', { name: 'End period' }).click();
+  await command('end_period', sbo.page.getByRole('dialog').getByRole('button', { name: 'End period' }));
+  await expect(await hnso.request.post(`${boutPath}/finalize`, { headers, data: {} })).toBeOK();
+  await reconcile(5);
+  await expect(fan.locator('.phase-line')).toContainText('Official Final');
+  expect(sockets).toHaveLength(1);
+
+  const extraRead = fan.waitForRequest(`**${snapshotPath}`, { timeout: 1000 });
+  const pollingStopped = expect(extraRead).rejects.toThrow(/Timeout/);
+  await fan.clock.fastForward(20_000);
+  await pollingStopped;
+});
+
 // End to end: the NSO outbox must keep a tap queued, and keep retrying it, while the network answers with a gateway
 // error page or a Wi-Fi sign-in page, then deliver it once the real API is back.
 test('NSO taps stay queued through HTML 502s and a captive portal, then flush', async ({ browser }) => {

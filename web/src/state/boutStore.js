@@ -1,4 +1,4 @@
-import { signal } from '@preact/signals';
+import { effect, signal } from '@preact/signals';
 import { get } from './api.js';
 import { subscribe } from '../realtime/appsyncClient.js';
 
@@ -50,8 +50,9 @@ export function ingest(store, delta) {
   if (delta.type) store.lastEvent.value = delta;
 }
 
-async function replayNsoEvents({ boutId, token, store }) {
-  const page = await get(`/api/bouts/${boutId}/events?after_ts=${store.lastEventTs.value}`, { token });
+async function replayNsoEvents({ boutId, token, store, signal }) {
+  const page = await get(`/api/bouts/${boutId}/events?after_ts=${store.lastEventTs.value}`, { token, signal });
+  if (signal.aborted) return;
   for (const ev of page.events ?? []) {
     if (ev.event_id && !rememberEvent(store.seenEvents, ev.event_id)) continue;
     if (ev.type) store.lastEvent.value = ev;
@@ -59,34 +60,15 @@ async function replayNsoEvents({ boutId, token, store }) {
   ingest(store, { state: page.state, last_event_ts: page.last_event_ts });
 }
 
-async function rereadPublicSnapshot({ code, store }) {
-  const snap = await get(`/api/bouts/${code}/public-snapshot`);
+async function rereadPublicSnapshot({ code, store, signal }) {
+  const snap = await get(`/api/bouts/${code}/public-snapshot`, { signal });
+  if (signal.aborted || snap.last_event_ts < store.lastEventTs.value) return;
   store.snapshot.value = snap;
   ingest(store, { state: snap.state, last_event_ts: snap.last_event_ts });
   if (snap.status === 'final') store.final.value = true;
 }
 
-async function catchUpBout({ boutId, code, realtime, token, store }) {
-  try {
-    if (token) await replayNsoEvents({ boutId, token, store });
-    else await rereadPublicSnapshot({ code, store });
-    if (!realtime && store.connection.value === 'offline') {
-      store.connection.value = 'polling';
-    }
-  } catch {
-    store.connection.value = 'offline';
-  }
-}
-
-// connectBout keeps a store current: AppSync when the deployment has it, polling otherwise (local mode). After any
-// reconnect, spectators re-read the CDN-cached public snapshot and NSO consoles replay events after their last timestamp.
-export function connectBout({ boutId, code, realtime, token, store, isBusy }) {
-  const catchUp = () => catchUpBout({ boutId, code, realtime, token, store });
-  if (!realtime) {
-    store.connection.value = 'polling';
-    const id = setInterval(catchUp, 2000);
-    return () => clearInterval(id);
-  }
+function connectRealtime({ boutId, realtime, token, store, isBusy }, catchUp) {
   const channel = `/public/${boutId.replaceAll('_', '-')}`;
   if (realtime.sse_url) {
     let openedOnce = false;
@@ -114,4 +96,40 @@ export function connectBout({ boutId, code, realtime, token, store, isBusy }) {
       if ((s === 'live' || s === 'resync') && !isBusy?.()) void catchUp();
     },
   });
+}
+
+export function connectBout(options) {
+  const { boutId, code, realtime, token, store, reconcilePublic = false } = options;
+  if (reconcilePublic && store.final.value) return () => {};
+  const controller = new AbortController();
+  const { signal } = controller;
+  let pending = false;
+  const catchUp = async () => {
+    if (pending || signal.aborted || (reconcilePublic && store.final.value)) return;
+    pending = true;
+    try {
+      if (token) await replayNsoEvents({ boutId, token, store, signal });
+      else await rereadPublicSnapshot({ code, store, signal });
+      if (!signal.aborted && !realtime) store.connection.value = 'polling';
+    } catch {
+      if (!signal.aborted && (!reconcilePublic || !realtime)) store.connection.value = 'offline';
+    } finally {
+      pending = false;
+    }
+  };
+
+  const disconnect = realtime ? connectRealtime(options, catchUp) : null;
+  if (!realtime) store.connection.value = 'polling';
+  const stopPolling = (!realtime || reconcilePublic) ? effect(() => {
+    if (reconcilePublic && store.final.value) return;
+    // A failed publish leaves the socket healthy. Spread periodic reads across viewers and use the CDN cache.
+    const timer = setInterval(catchUp, realtime ? 4000 + 2000 * Math.random() : 2000);
+    return () => clearInterval(timer);
+  }) : null;
+
+  return () => {
+    controller.abort();
+    stopPolling?.();
+    disconnect?.();
+  };
 }
