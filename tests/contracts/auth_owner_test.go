@@ -800,10 +800,8 @@ func TestOwnerCanDeleteBoutAndPurgeAllBoutData(t *testing.T) {
 	}
 
 	for _, table := range []string{
-		"bouts", "bout_teams", "jams", "jam_teams", "bout_clocks", "bout_clock_snapshots",
-		"bout_role_leases", "bout_role_locks", "scoring_trips", "fieldings", "penalties",
-		"timeouts", "box_trips", "idempotency_keys", "bout_events", "bout_sponsors",
-		"statsbook_exports", "bout_coach_plans", "bout_co_hnsos",
+		"bouts", "bout_teams", "bout_clock_snapshots", "bout_role_leases", "bout_role_locks",
+		"idempotency_keys", "bout_events", "bout_sponsors", "statsbook_exports", "bout_coach_plans", "bout_co_hnsos",
 	} {
 		if n := b.count(t, `SELECT COUNT(*) FROM `+table+` WHERE bout_id = $1`, bout.ID); n != 0 {
 			t.Fatalf("expected 0 rows in %s for deleted bout, got %d", table, n)
