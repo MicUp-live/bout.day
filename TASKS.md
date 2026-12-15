@@ -1,0 +1,23 @@
+# Cost-Abuse Lockdown Tasks
+
+Stay on standard Pay-As-You-Go CloudFront (10M req + 1 TB/mo Always Free Tier).
+CloudFront Flat-Rate Free Plan is incompatible with `infra/cloudfront.tf` (no custom `public_2s`/`spa_html` cache policies, no `PriceClass_100`, 1M req / 100 GB cap, dedicated WAF/OpenTofu drift).
+Keep `appsync-auth` `authorizer_result_ttl_in_seconds = 0`: the Lambda authorizes both `EVENT_CONNECT` (no channel) and `EVENT_SUBSCRIBE` (channel-bound), so caching by token would allow cross-bout subscription bypass.
+
+## Batch 1 — Infra Cost Guardrails (`infra/`, `tests/contracts/`) [in progress]
+- [x] Lower `aws_apigatewayv2_stage.default` `default_route_settings` (`200/400` -> `40/80`) and add explicit throttles for `POST /api/sponsors/upload-url` (`5/10`) and `GET /api/time` (`20/40`).
+- [x] Drop API Gateway `access_log_settings` (stops `$0.50/GB` CloudWatch vended-log amplification during floods) and forget `aws_cloudwatch_log_group.apigateway` from state without destroying it (`deployguard`-safe).
+- [x] Cache CloudFront `400/404/405/414/416` responses for `5s` while keeping `403/5xx` at `0s`.
+- [x] Add 5-minute CloudWatch spike alarms (`api` Lambda `Invocations > 5000`, API Gateway `Count > 10000`) on the existing SNS alerts topic (7 total alarms, stays inside 10-alarm free tier).
+- [x] Set `activate_cost_allocation_tag = true` in `infra/prod.tfvars`.
+- [ ] Optional account check: run `aws lambda get-account-settings` before deciding whether to add `reserved_concurrent_executions` on `api` Lambda.
+
+## Batch 2 — Go Backend Quotas & Abuse Fixes (`internal/service/`, `infra/s3.tf`)
+- [ ] Add per-owner caps on `CreateTeam` (e.g. 50), `UpsertSponsor` (e.g. 30), and `SponsorUploadURL` rate/count in `internal/service/owner.go`.
+- [ ] Stage sponsor uploads under a short-lived prefix (or 24h S3 lifecycle rule) so unattached 2 MiB presigned POSTs expire automatically.
+- [ ] Replace `clear(p.bouts)` in `pinTracker` (`internal/service/rolelocks.go:81-90`) with oldest-entry eviction so probing 1,024 fake bout IDs cannot wipe active PIN lockouts.
+- [ ] Reuse a shared `*http.Client` in `internal/awsapi/client.go:55` instead of allocating one per call when `c.HTTP == nil`.
+
+## Batch 3 — Frontend Polling Cuts (`web/src/`)
+- [ ] `web/src/pages/HnsoConsole.jsx:503-523`: gate polling on `!document.hidden`, drop redundant `ctx.refresh()` (`GET /nso-snapshot`) on every tick, and back off `/role-locks` polling.
+- [ ] `web/src/pages/BoutView.jsx:131`: seed initial clock offset from `PublicSnapshot.server_now_ms` instead of firing 3x `/api/time` calls per spectator load.

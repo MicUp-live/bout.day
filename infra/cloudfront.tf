@@ -305,9 +305,17 @@ resource "aws_cloudfront_distribution" "jamline" {
     response_headers_policy_id = aws_cloudfront_response_headers_policy.sponsors_immutable.id
   }
 
-  # Disable CloudFront's 10s default error cache so transient API 4xx/5xx responses are never cached.
+  # Absorb malformed/random-path bot floods at the edge for 5s while keeping auth (403) and transient 5xx uncached.
   dynamic "custom_error_response" {
-    for_each = toset([400, 403, 404, 405, 414, 416, 500, 501, 502, 503, 504])
+    for_each = toset([400, 404, 405, 414, 416])
+    content {
+      error_code            = custom_error_response.value
+      error_caching_min_ttl = 5
+    }
+  }
+
+  dynamic "custom_error_response" {
+    for_each = toset([403, 500, 501, 502, 503, 504])
     content {
       error_code            = custom_error_response.value
       error_caching_min_ttl = 0

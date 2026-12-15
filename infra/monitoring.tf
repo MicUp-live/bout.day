@@ -84,3 +84,36 @@ resource "aws_cloudwatch_metric_alarm" "appsync_auth_lambda_errors" {
   dimensions          = { FunctionName = aws_lambda_function.appsync_auth.function_name }
   alarm_actions       = [aws_sns_topic.alerts.arn]
 }
+
+resource "aws_cloudwatch_metric_alarm" "api_lambda_invocations_spike" {
+  alarm_name          = "${local.name_prefix}-api-lambda-invocations-spike"
+  alarm_description   = "Triggers on sustained API Lambda traffic spikes (~17 req/s over 5 minutes)"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 1
+  metric_name         = "Invocations"
+  namespace           = "AWS/Lambda"
+  period              = 300
+  statistic           = "Sum"
+  threshold           = 5000
+  treat_missing_data  = "notBreaching"
+  dimensions          = { FunctionName = aws_lambda_function.api.function_name }
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "apigateway_requests_spike" {
+  alarm_name          = "${local.name_prefix}-apigateway-requests-spike"
+  alarm_description   = "Triggers on sustained API Gateway request floods (including 429 throttled traffic)"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 1
+  metric_name         = "Count"
+  namespace           = "AWS/ApiGateway"
+  period              = 300
+  statistic           = "Sum"
+  threshold           = 10000
+  treat_missing_data  = "notBreaching"
+  dimensions = {
+    ApiId = aws_apigatewayv2_api.jamline.id
+    Stage = aws_apigatewayv2_stage.default.name
+  }
+  alarm_actions = [aws_sns_topic.alerts.arn]
+}
