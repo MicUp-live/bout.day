@@ -12,7 +12,11 @@ const action = {
 };
 const jamKey = (entry) => `${entry.period}:${entry.jam}`;
 const flagged = (entry) => entry.late || entry.timing_uncertain;
-const actor = (item) => [...new Set([item.actor_name, roleNames[item.actor_role] ?? item.actor_role, item.actor_user_id].filter(Boolean))].join(' · ');
+function actor({ actor_name: name, actor_role: role, actor_user_id: id }) {
+  const label = roleNames[role] ?? role;
+  if (name && name !== label) return `${name} · ${label}`;
+  return id ? `${label} · #${id.slice(-6)}` : label;
+}
 const timestamp = (ms) => ms ? new Date(ms).toISOString().replace('T', ' ').replace('Z', '') : 'Unknown';
 const points = (p) => `${p.before_star_pass} + ${p.after_star_pass}`;
 
@@ -109,6 +113,7 @@ export function ScoreAudit({ boutId, token, teams, flaggedOnly = false }) {
     });
   };
   const matches = (entry) => (!team.value || entry.team === team.value) && (!jam.value || jamKey(entry) === jam.value);
+  const hasMatches = entries.value.some(matches);
   const jams = new Map(entries.value.map((entry) => [jamKey(entry), `P${entry.period} J${entry.jam}`]));
   return (
     <section class="stack score-audit" aria-label="Correction timeline">
@@ -134,19 +139,21 @@ export function ScoreAudit({ boutId, token, teams, flaggedOnly = false }) {
       </div>
       {busy.value === 'loading' && <span role="status">Loading corrections…</span>}
       {error.value && <span class="error" role="alert">{error.value}</span>}
-      {!busy.value && !error.value && !entries.value.some(matches) && (
+      {!busy.value && !error.value && !hasMatches && (
         <span class="muted">{flaggedOnly ? 'No late or uncertain corrections.' : 'No matching corrections.'}</span>
       )}
-      <ol class="stack list-reset">
-        {entries.value.map((entry) => (
-          <li key={entry.event_id} hidden={!matches(entry)}>
-            <div class="stack">
-              <Correction entry={entry} team={teams[entry.team]} />
-              {!flaggedOnly && <NoteForm entry={entry} path={path} token={token} busy={busy} onSaved={append} />}
-            </div>
-          </li>
-        ))}
-      </ol>
+      {entries.value.length > 0 && (
+        <ol hidden={!hasMatches} class={hasMatches ? 'stack list-reset' : ''}>
+          {entries.value.map((entry) => (
+            <li key={entry.event_id} hidden={!matches(entry)}>
+              <div class="stack">
+                <Correction entry={entry} team={teams[entry.team]} />
+                {!flaggedOnly && <NoteForm entry={entry} path={path} token={token} busy={busy} onSaved={append} />}
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
     </section>
   );
 }

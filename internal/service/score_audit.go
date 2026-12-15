@@ -25,6 +25,9 @@ func auditActor(c Claims) AuditActor {
 	a := AuditActor{ActorRole: c.Role, ActorName: c.OfficialName}
 	if c.Role == RoleHNSO {
 		a.ActorUserID = strings.TrimPrefix(c.DeviceID, "hnso:")
+		if c.AuditHandle != "" {
+			a.ActorName = c.AuditHandle
+		}
 	}
 	return a
 }

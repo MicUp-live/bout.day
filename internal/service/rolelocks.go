@@ -572,8 +572,13 @@ type TokenGrant struct {
 // HNSOToken mints the logged-in owner's (or co-HNSO's) scoped hnso JWT for AllRoles mode, the /hnso channel,
 // and read-only post-bout stats review; commands still check bout.Status != final.
 func (s *Service) HNSOToken(ctx context.Context, sess Session, boutID string) (TokenGrant, error) {
+	var user store.User
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		_, err := ownedBout(ctx, tx, sess, boutID, false)
+		if _, err := ownedBout(ctx, tx, sess, boutID, false); err != nil {
+			return err
+		}
+		var err error
+		user, err = tx.UserByID(ctx, sess.UserID)
 		return err
 	})
 	if err != nil {
@@ -581,9 +586,15 @@ func (s *Service) HNSOToken(ctx context.Context, sess Session, boutID string) (T
 	}
 	now := s.now()
 	g := TokenGrant{Role: RoleHNSO, ExpiresAt: now.Add(roleTokenTTL).Unix()}
+	// Keep legacy email logins out of permanent audit history and handles out of live events.
+	handle := user.Email
+	if _, domain, ok := strings.Cut(handle, "@"); ok && strings.Contains(domain, ".") {
+		handle = ""
+	}
 	g.Token, err = s.tokens.mint(Claims{
 		BoutID: boutID, Role: RoleHNSO, DeviceID: "hnso:" + sess.UserID, OfficialName: "Head NSO", LeaseEpoch: 1,
-		IssuedAt: now.Unix(), ExpiresAt: g.ExpiresAt,
+		AuditHandle: handle,
+		IssuedAt:    now.Unix(), ExpiresAt: g.ExpiresAt,
 	})
 	return g, err
 }

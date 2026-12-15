@@ -35,6 +35,7 @@ type Claims struct {
 	DeviceID     string `json:"device_id"`
 	RequestID    string `json:"request_id,omitempty"`
 	OfficialName string `json:"official_name"`
+	AuditHandle  string `json:"audit_handle,omitempty"`
 	LeaseEpoch   int64  `json:"lease_epoch"`
 	IssuedAt     int64  `json:"iat"`
 	ExpiresAt    int64  `json:"exp"`

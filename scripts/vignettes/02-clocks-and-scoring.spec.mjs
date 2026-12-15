@@ -31,6 +31,12 @@ test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeou
   const sk1 = await claim(VIEWPORTS.phone, 'sk1', 'Sam');
   const sk2 = await claim(VIEWPORTS.phone, 'sk2', 'Riley');
 
+  const signoff = hnso.getByRole('dialog', { name: 'finalize bout' });
+  await hnso.getByRole('button', { name: 'Finalize bout' }).click();
+  await expect(signoff.getByText('No late or uncertain corrections.')).toBeVisible();
+  await expect(signoff.locator('ol')).toHaveCount(0);
+  await signoff.getByRole('button', { name: 'Cancel' }).click();
+
   // 1. Active eJT starts Jam 1 from infield -> Undo -> restarts cleanly (CRG #913/#988 guard)
   await jt.page.getByRole('button', { name: 'Start jam' }).click();
   await expect(arena.getByText(/Period 1 · Jam 1 · Jam/)).toBeVisible();
@@ -277,9 +283,9 @@ test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeou
   await expect(correction.getByRole('alert')).toContainText('Could not save note');
   await correction.getByRole('button', { name: 'Add note' }).click();
   await expect(correction.getByText(note)).toBeVisible();
+  await expect(correction.locator('small')).toHaveText(/^(?:.+ · Head NSO|Head NSO · #[a-f0-9]{6}) · .* UTC$/);
   await timeline.getByRole('button', { name: 'Close' }).click();
   await hnso.getByRole('button', { name: 'Finalize bout' }).click();
-  const signoff = hnso.getByRole('dialog', { name: 'finalize bout' });
   await expect(signoff.getByText(note)).toHaveCount(1);
   await expect(signoff.getByText('Timing uncertain').first()).toBeVisible();
   await expect(signoff.getByRole('button', { name: 'Finalize' })).toBeEnabled();
