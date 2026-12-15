@@ -2,7 +2,7 @@ import { useSignal, useSignalEffect } from '@preact/signals';
 import { useEffect, useMemo } from 'preact/hooks';
 import { get, roleToken } from '../../state/api.js';
 import { boutStore, connectBout, ingest } from '../../state/boutStore.js';
-import { serverNow, startTicker, syncClock } from '../../state/clockSync.js';
+import { serverNow, startTicker, syncClock, synced } from '../../state/clockSync.js';
 import { createOutbox } from '../../state/idbOutbox.js';
 import { applyOptimistic } from '../../state/optimisticReducer.js';
 import { Scoreboard } from '../../components/Scoreboard.jsx';
@@ -35,6 +35,7 @@ const clockCommands = new Set([
   'set_official_review_retained', 'end_timeout', 'set_period_clock', 'set_next_jam_clock', 'set_injury_continuation_upcoming',
 ]);
 
+const scoreAuditCommands = new Set(['set_trip_score', 'correct_trip_score', 'remove_scoring_trip']);
 const STATION_CACHE_PREFIX = 'jamline.station.';
 const CODE_CACHE_PREFIX = 'jamline.code.';
 
@@ -117,6 +118,7 @@ function prepareCommand(role, cmd, at) {
   const full = { ...cmd };
   if (pinnedTeam[role] && !full.team) full.team = pinnedTeam[role];
   if (clockCommands.has(cmd.type)) full.client_occurred_at_server_ms = at;
+  if (scoreAuditCommands.has(cmd.type) && synced.value) full.entered_at_ms = at;
   return full;
 }
 

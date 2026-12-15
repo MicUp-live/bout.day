@@ -56,6 +56,7 @@ type Lineup struct {
 type Command struct {
 	Type              string         `json:"type"`
 	ClientAtMs        int64          `json:"client_occurred_at_server_ms,omitempty"`
+	EnteredAtMs       int64          `json:"entered_at_ms,omitempty"`
 	AtMs              int64          `json:"at_ms,omitempty"`
 	ExpectedPeriod    int            `json:"expected_period,omitempty"`
 	ExpectedJam       int            `json:"expected_jam,omitempty"`
@@ -330,17 +331,20 @@ type CommandResult struct {
 // row, and publishes after commit.
 // Routine NSO commands never lock the bout row; the Head NSO locks it so a concurrent finalize always conflicts.
 type commandTxInput struct {
-	claims      Claims
-	boutID      string
-	perm        permission
-	lease       string
-	cmd         Command
-	scopedKey   string
-	requestHash string
+	receivedAtMs int64
+	enteredAtMs  int64
+	claims       Claims
+	boutID       string
+	perm         permission
+	lease        string
+	cmd          Command
+	scopedKey    string
+	requestHash  string
 }
 
 func (s *Service) ApplyCommand(ctx context.Context, token, boutID, idempotencyKey string, cmd Command) (CommandResult, error) {
-	claims, err := s.tokens.verify(token, s.now(), s.maxFuture)
+	received := s.now()
+	claims, err := s.tokens.verify(token, received, s.maxFuture)
 	if err != nil || claims.BoutID != boutID {
 		return CommandResult{}, ErrInvalidToken
 	}
@@ -355,14 +359,21 @@ func (s *Service) ApplyCommand(ctx context.Context, token, boutID, idempotencyKe
 	if !perm.clientTime {
 		cmd.ClientAtMs = 0
 	}
-	if err := s.checkClientDrift(cmd.ClientAtMs); err != nil {
-		return CommandResult{}, err
+	if cmd.ClientAtMs > 0 && s.outsideDrift(cmd.ClientAtMs, received.UnixMilli()) {
+		return CommandResult{}, ErrDriftExceeded
 	}
+	if cmd.EnteredAtMs < 0 || cmd.EnteredAtMs != 0 && perm.domain != domainScore {
+		return CommandResult{}, ErrInvalidCommand
+	}
+	// Entry time is private evidence, not part of command identity or catch-up.
+	enteredAtMs := cmd.EnteredAtMs
+	cmd.EnteredAtMs = 0
 	raw, err := json.Marshal(cmd)
 	if err != nil {
 		return CommandResult{}, err
 	}
 	in := commandTxInput{
+		receivedAtMs: received.UnixMilli(), enteredAtMs: enteredAtMs,
 		claims: claims, boutID: boutID, perm: perm, lease: lease, cmd: cmd,
 		scopedKey:   claims.Role + ":" + idempotencyKey,
 		requestHash: sha256Hex(claims.Role + "\x00" + string(raw)),
@@ -382,15 +393,8 @@ func (s *Service) ApplyCommand(ctx context.Context, token, boutID, idempotencyKe
 	return result, nil
 }
 
-func (s *Service) checkClientDrift(clientAtMs int64) error {
-	if clientAtMs <= 0 {
-		return nil
-	}
-	nowMs := s.now().UnixMilli()
-	if clientAtMs < nowMs-s.maxPast.Milliseconds() || clientAtMs > nowMs+s.maxFuture.Milliseconds() {
-		return ErrDriftExceeded
-	}
-	return nil
+func (s *Service) outsideDrift(clientAtMs, nowMs int64) bool {
+	return clientAtMs < nowMs-s.maxPast.Milliseconds() || clientAtMs > nowMs+s.maxFuture.Milliseconds()
 }
 
 func (s *Service) applyCommandTx(ctx context.Context, tx store.Tx, in commandTxInput) (CommandResult, error) {
@@ -399,7 +403,9 @@ func (s *Service) applyCommandTx(ctx context.Context, tx store.Tx, in commandTxI
 		return CommandResult{}, err
 	}
 	now := s.now()
-	if replayed, ok, err := checkIdempotency(ctx, tx, in.boutID, in.scopedKey, in.requestHash, now); err != nil || ok {
+	var replayed CommandResult
+	if ok, err := checkIdempotency(ctx, tx, in.boutID, in.scopedKey, in.requestHash, now, &replayed); err != nil || ok {
+		replayed.Replayed = ok
 		return replayed, err
 	}
 	r, err := loadBout(ctx, tx, bout)
@@ -412,11 +418,18 @@ func (s *Service) applyCommandTx(ctx context.Context, tx store.Tx, in commandTxI
 	// within one millisecond.
 	createdAtMs := max(now.UnixMilli(), r.lastTs+1)
 	eventID := newUUIDv7(createdAtMs)
+	audit := s.scoreAuditBefore(r.game, applied, in, eventID)
 	ids, err := applyToGame(r.game, applied)
 	if err != nil {
 		return CommandResult{}, mapApplyError(err)
 	}
 	r.atMs = applied.AtMs
+	if audit != nil {
+		audit.AfterTotal = teamTotal(r.game, applied.Team)
+		if err := insertAuditEvent(ctx, tx, store.ScoreAuditEvent, auditRowID(eventID), createdAtMs, in.claims, audit); err != nil {
+			return CommandResult{}, err
+		}
+	}
 	if err := persistCommandOutcome(ctx, tx, bout, commandOutcome{
 		in: in, applied: applied, eventID: eventID, createdAtMs: createdAtMs,
 		beforePhase: beforePhase, live: r,
@@ -490,20 +503,18 @@ func fenceBoutAndLease(ctx context.Context, tx store.Tx, claims Claims, boutID, 
 	return bout, nil
 }
 
-func checkIdempotency(ctx context.Context, tx store.Tx, boutID, scopedKey, requestHash string, now time.Time) (CommandResult, bool, error) {
+func checkIdempotency(ctx context.Context, tx store.Tx, boutID, scopedKey, requestHash string, now time.Time, result any) (bool, error) {
 	rec, found, err := tx.Idempotency(ctx, boutID, scopedKey)
 	if err != nil || !found || now.Sub(rec.CreatedAt) >= idempotencyTTL {
-		return CommandResult{}, false, err
+		return false, err
 	}
 	if subtle.ConstantTimeCompare([]byte(rec.RequestHash), []byte(requestHash)) != 1 {
-		return CommandResult{}, false, ErrIdempotencyKeyReused
+		return false, ErrIdempotencyKeyReused
 	}
-	var result CommandResult
-	if err := json.Unmarshal([]byte(rec.ResponseJSON), &result); err != nil {
-		return CommandResult{}, false, err
+	if err := json.Unmarshal([]byte(rec.ResponseJSON), result); err != nil {
+		return false, err
 	}
-	result.Replayed = true
-	return result, true, nil
+	return true, nil
 }
 
 func resolveAppliedCommand(cmd Command, now time.Time, lastCmdMs int64) Command {

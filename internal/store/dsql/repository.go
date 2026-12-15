@@ -368,13 +368,20 @@ func (t txn) InsertEvent(ctx context.Context, e store.Event) error {
 
 func (t txn) EventsSince(ctx context.Context, boutID string, sinceMs int64, limit int) ([]store.Event, error) {
 	rows, err := t.tx.Query(ctx, `SELECT `+eventColumns+` FROM bout_events WHERE bout_id = $1 AND created_at_ms >= $2
+		AND event_type NOT IN `+store.ScoreAuditTypesSQL+`
 		ORDER BY created_at_ms, event_id LIMIT $3`, boutID, sinceMs, limit)
+	return collect(rows, err, scanEvent)
+}
+
+func (t txn) ScoreAuditEvents(ctx context.Context, boutID string) ([]store.Event, error) {
+	rows, err := t.tx.Query(ctx, `SELECT `+eventColumns+` FROM bout_events WHERE bout_id = $1 AND event_type IN `+store.ScoreAuditTypesSQL+`
+		ORDER BY created_at_ms, event_id`, boutID)
 	return collect(rows, err, scanEvent)
 }
 
 func (t txn) LatestEventMs(ctx context.Context, boutID string) (int64, error) {
 	var ms int64
-	err := t.tx.QueryRow(ctx, `SELECT COALESCE(MAX(created_at_ms), 0) FROM bout_events WHERE bout_id = $1`, boutID).Scan(&ms)
+	err := t.tx.QueryRow(ctx, `SELECT COALESCE(MAX(created_at_ms), 0) FROM bout_events WHERE bout_id = $1 AND event_type NOT IN `+store.ScoreAuditTypesSQL, boutID).Scan(&ms)
 	return ms, err
 }
 

@@ -199,8 +199,7 @@ func (g *Game) encodeJamScores() []jamScoreSnapshot {
 		}
 		var teams [2]TeamJamScore
 		for i := range js.teams {
-			teams[i] = js.teams[i]
-			teams[i].Trips = slices.Clone(js.teams[i].Trips)
+			teams[i] = js.teams[i].clone()
 		}
 		out = append(out, jamScoreSnapshot{
 			ID:       id,
@@ -314,8 +313,7 @@ func (g *Game) decodeJamScores(src []jamScoreSnapshot) {
 	for _, js := range src {
 		var teams [2]TeamJamScore
 		for i := range js.Teams {
-			teams[i] = js.Teams[i]
-			teams[i].Trips = slices.Clone(js.Teams[i].Trips)
+			teams[i] = js.Teams[i].clone()
 		}
 		g.jamScores[js.ID] = &jamScore{
 			teams:    teams,
