@@ -552,7 +552,10 @@ func (a apiRouter) registerLiveRoutes(mux *http.ServeMux) {
 		if !decode(w, r, &in) {
 			return
 		}
-		note, err := a.s.AddScoreAuditNote(r.Context(), token, r.PathValue("id"), r.PathValue("eventID"), in.Note, r.Header.Get("Idempotency-Key"))
+		note, replayed, err := a.s.AddScoreAuditNote(r.Context(), token, r.PathValue("id"), r.PathValue("eventID"), in.Note, r.Header.Get("Idempotency-Key"))
+		if err == nil && replayed {
+			w.Header().Set("Idempotency-Replayed", "true")
+		}
 		respond(w, r, http.StatusCreated, note, err)
 	}))
 	mux.HandleFunc("GET /api/bouts/{code}/public-snapshot", func(w http.ResponseWriter, r *http.Request) {

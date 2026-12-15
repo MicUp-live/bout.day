@@ -362,7 +362,7 @@ func (s *Service) ApplyCommand(ctx context.Context, token, boutID, idempotencyKe
 	if cmd.ClientAtMs > 0 && s.outsideDrift(cmd.ClientAtMs, received.UnixMilli()) {
 		return CommandResult{}, ErrDriftExceeded
 	}
-	if cmd.EnteredAtMs < 0 || cmd.EnteredAtMs != 0 && perm.domain != domainScore {
+	if cmd.EnteredAtMs < 0 || cmd.EnteredAtMs != 0 && !isScoreAuditCommand(cmd.Type) {
 		return CommandResult{}, ErrInvalidCommand
 	}
 	// Entry time is private evidence, not part of command identity or catch-up.

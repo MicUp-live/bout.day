@@ -68,10 +68,17 @@ func teamTotal(g *engine.Game, team string) int {
 	return g.Score().Home
 }
 
-func (s *Service) scoreAuditBefore(g *engine.Game, cmd Command, in commandTxInput, id string) *ScoreAuditEntry {
-	switch cmd.Type {
+func isScoreAuditCommand(kind string) bool {
+	switch kind {
 	case "set_trip_score", "correct_trip_score", "remove_scoring_trip":
+		return true
 	default:
+		return false
+	}
+}
+
+func (s *Service) scoreAuditBefore(g *engine.Game, cmd Command, in commandTxInput, id string) *ScoreAuditEntry {
+	if !isScoreAuditCommand(cmd.Type) {
 		return nil
 	}
 	jam := engine.JamID{Period: cmd.Period, Number: cmd.Jam}
@@ -80,15 +87,20 @@ func (s *Service) scoreAuditBefore(g *engine.Game, cmd Command, in commandTxInpu
 	if !ok || cmd.Trip < 1 || cmd.Trip > len(card.Trips) || cmd.Type == "set_trip_score" && !card.TripScored(cmd.Trip) {
 		return nil
 	}
-	before := card.Trips[cmd.Trip-1]
+	before := TripPoints(card.Trips[cmd.Trip-1])
 	after := cmd.Points
 	if cmd.Type == "remove_scoring_trip" {
+		if cmd.Trip == len(card.Trips) && !card.TripScored(cmd.Trip) {
+			return nil
+		}
 		after = TripPoints{}
+	} else if before == after {
+		return nil
 	}
 	st := g.State()
 	return &ScoreAuditEntry{
 		AuditActor: auditActor(in.claims), EventID: id, Type: cmd.Type, Team: cmd.Team, Period: cmd.Period, Jam: cmd.Jam, Trip: cmd.Trip,
-		BeforePoints: TripPoints(before), AfterPoints: after, BeforeTotal: teamTotal(g, cmd.Team),
+		BeforePoints: before, AfterPoints: after, BeforeTotal: teamTotal(g, cmd.Team),
 		ActionPhase: st.Phase, ActionPeriod: st.Period, ActionJam: st.Jam, PeriodClockMs: st.PeriodClock.ComputeDisplayMs(cmd.AtMs),
 		AppliedAtMs: cmd.AtMs, ReceivedAtMs: in.receivedAtMs, EnteredAtMs: in.enteredAtMs,
 		Late:            g.LateScoreCorrection(jam, cmd.AtMs),
@@ -158,12 +170,16 @@ func (s *Service) ScoreAudit(ctx context.Context, token, boutID string) (ScoreAu
 	return audit, err
 }
 
-func (s *Service) AddScoreAuditNote(ctx context.Context, token, boutID, eventID, text, key string) (ScoreAuditNote, error) {
+func (s *Service) AddScoreAuditNote(ctx context.Context, token, boutID, eventID, text, key string) (ScoreAuditNote, bool, error) {
+	if key == "" || len(key) > 200 {
+		return ScoreAuditNote{}, false, ErrIdempotencyKeyRequired
+	}
 	text = strings.TrimSpace(text)
-	if text == "" || utf8.RuneCountInString(text) > 500 || len(key) > 200 {
-		return ScoreAuditNote{}, ErrInvalidInput
+	if text == "" || utf8.RuneCountInString(text) > 500 {
+		return ScoreAuditNote{}, false, ErrInvalidInput
 	}
 	var note ScoreAuditNote
+	var replayed bool
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		claims, events, err := s.auditEvents(ctx, tx, token, boutID)
 		if err != nil {
@@ -186,13 +202,12 @@ func (s *Service) AddScoreAuditNote(ctx context.Context, token, boutID, eventID,
 			return ErrNotFound
 		}
 		rec := store.IdempotencyRecord{Key: "score-note:" + claims.DeviceID + ":" + key, RequestHash: sha256Hex(eventID + "\x00" + text)}
-		if key != "" {
-			if ok, err := checkIdempotency(ctx, tx, boutID, rec.Key, rec.RequestHash, now, &note); err != nil || ok {
-				return err
-			}
+		replayed, err = checkIdempotency(ctx, tx, boutID, rec.Key, rec.RequestHash, now, &note)
+		if err != nil || replayed {
+			return err
 		}
 		note = ScoreAuditNote{AuditActor: auditActor(claims), EventID: newUUIDv7(ms), CorrectionID: eventID, CreatedAtMs: ms, Note: text}
-		if err := insertAuditEvent(ctx, tx, store.ScoreAuditNoteEvent, note.EventID, ms, claims, note); err != nil || key == "" {
+		if err := insertAuditEvent(ctx, tx, store.ScoreAuditNoteEvent, note.EventID, ms, claims, note); err != nil {
 			return err
 		}
 		response, err := json.Marshal(note)
@@ -202,5 +217,5 @@ func (s *Service) AddScoreAuditNote(ctx context.Context, token, boutID, eventID,
 		rec.ResponseJSON = string(response)
 		return tx.InsertIdempotency(ctx, boutID, rec)
 	})
-	return note, err
+	return note, replayed, err
 }

@@ -51,7 +51,18 @@ func TestScoreAuditRecordsExplicitZeroOverwritesWithoutReplayingCorrections(t *t
 	if r := o.do(http.MethodPost, path+"/commands", key, set); r.header.Get("Idempotency-Replayed") != "true" {
 		t.Fatalf("retry wasn't replayed: %s", r.raw)
 	}
-	b.command(t, sk, bout.ID, service.Command{Type: "advance_trip", Period: 1, Jam: 1, Trip: 2})
+	b.command(t, sk, bout.ID, set)
+	correction := set
+	correction.Type = "correct_trip_score"
+	b.command(t, sk, bout.ID, correction)
+	advance := service.Command{Type: "advance_trip", Period: 1, Jam: 1, Trip: 2, EnteredAtMs: set.EnteredAtMs}
+	if r := o.do(http.MethodPost, path+"/commands", bearer(sk), advance); r.status != 400 {
+		t.Fatalf("accepted entry time on advance: %d %s", r.status, r.raw)
+	}
+	advance.EnteredAtMs = 0
+	b.command(t, sk, bout.ID, advance)
+	b.command(t, sk, bout.ID, service.Command{Type: "remove_scoring_trip", Period: 1, Jam: 1, Trip: 3, EnteredAtMs: set.EnteredAtMs})
+	b.command(t, sk, bout.ID, advance)
 	set.Trip = 3
 	set.Points = service.TripPoints{AfterStarPass: 4}
 	b.command(t, sk, bout.ID, set)
@@ -75,6 +86,27 @@ func TestScoreAuditRecordsExplicitZeroOverwritesWithoutReplayingCorrections(t *t
 		removed.BeforePoints != first.AfterPoints || removed.AfterPoints != (service.TripPoints{}) ||
 		shifted.BeforePoints.AfterStarPass != 4 || shifted.AfterTotal != 1 || shifted.TimingUncertain {
 		t.Fatalf("removed and renumbered trips: %+v", audit.Entries)
+	}
+}
+
+func TestScoreAuditKeepsRemovalsThatRenumberTripsOrEraseExplicitZero(t *testing.T) {
+	b := auditBackend(t, newTestClock())
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	hnso := o.hnsoToken(t, bout)
+	sk := o.claim(t, bout, "sk1", "tablet", "Bea")
+	b.command(t, hnso, bout.ID, service.Command{Type: "start_jam"})
+	for trip := 1; trip <= 2; trip++ {
+		b.command(t, sk, bout.ID, service.Command{Type: "advance_trip", Period: 1, Jam: 1, Trip: trip})
+	}
+	b.command(t, sk, bout.ID, service.Command{Type: "set_trip_score", Period: 1, Jam: 1, Trip: 3})
+	remove := service.Command{Type: "remove_scoring_trip", Period: 1, Jam: 1, Trip: 2}
+	blank := b.command(t, sk, bout.ID, remove)
+	zero := b.command(t, sk, bout.ID, remove)
+	var audit service.ScoreAudit
+	o.into(o.do(http.MethodGet, "/api/bouts/"+bout.ID+"/score-audit", bearer(hnso), nil), &audit)
+	if len(audit.Entries) != 2 || audit.Entries[0].EventID != blank.EventID || audit.Entries[1].EventID != zero.EventID {
+		t.Fatalf("missing scorecard changes: %+v", audit.Entries)
 	}
 }
 
@@ -182,10 +214,15 @@ func assertScoreAuditReview(t *testing.T, b *backend, clock *testClock) {
 			t.Fatal("invalid note accepted")
 		}
 	}
+	unkeyed := bearer(other)
+	delete(unkeyed, "Idempotency-Key")
+	if r := co.do(http.MethodPost, notes, unkeyed, body); r.status != 400 || !bytes.Contains(r.raw, []byte("IDEMPOTENCY_KEY_REQUIRED")) {
+		t.Fatalf("unkeyed note: %d %s", r.status, r.raw)
+	}
 	auth := bearer(other)
-	for range 2 {
-		if r := co.do(http.MethodPost, notes, auth, body); r.status != 201 {
-			t.Fatalf("append: %d %s", r.status, r.raw)
+	for _, replay := range []string{"", "true"} {
+		if r := co.do(http.MethodPost, notes, auth, body); r.status != 201 || r.header.Get("Idempotency-Replayed") != replay {
+			t.Fatalf("expected replay header %q: %d %v %s", replay, r.status, r.header, r.raw)
 		}
 	}
 	events := o.do(http.MethodGet, base+"/events?after_ts=0", bearer(sk), nil)
