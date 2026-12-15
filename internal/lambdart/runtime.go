@@ -64,19 +64,30 @@ func Serve(ctx context.Context, base string, client *http.Client, h Handler) err
 			path = base + "/invocation/" + id + "/error"
 			body, _ = json.Marshal(map[string]string{"errorMessage": herr.Error(), "errorType": "HandlerError"})
 		}
-		post, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(body))
-		if err != nil {
+		if err := postInvocationResult(ctx, client, path, body); err != nil {
 			return err
 		}
-		post.Header.Set("Content-Type", "application/json")
-		r, err := client.Do(post)
-		if err != nil {
-			return err
-		}
-		_, _ = io.Copy(io.Discard, r.Body)
-		r.Body.Close()
 	}
 	return ctx.Err()
+}
+
+func postInvocationResult(ctx context.Context, client *http.Client, path string, body []byte) error {
+	post, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	post.Header.Set("Content-Type", "application/json")
+	r, err := client.Do(post)
+	if err != nil {
+		return err
+	}
+	defer r.Body.Close()
+	if r.StatusCode < 200 || r.StatusCode >= 300 {
+		snippet, _ := io.ReadAll(io.LimitReader(r.Body, 4<<10))
+		return fmt.Errorf("post %s: status %d: %s", path, r.StatusCode, bytes.TrimSpace(snippet))
+	}
+	_, _ = io.Copy(io.Discard, r.Body)
+	return nil
 }
 
 func invokeWithDeadline(ctx context.Context, h Handler, deadlineHeader string, event []byte) ([]byte, error) {

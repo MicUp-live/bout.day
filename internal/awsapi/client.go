@@ -38,7 +38,6 @@ type Client struct {
 	Now    func() time.Time
 	// Endpoint overrides https://{service}.{region}.amazonaws.com for tests; S3 uses it as a path-style base.
 	Endpoint string
-	signer   *v4.Signer
 }
 
 func New(region string, creds aws.CredentialsProvider) *Client {
@@ -52,7 +51,10 @@ func (c *Client) now() time.Time {
 	return time.Now().UTC()
 }
 
-var defaultHTTPClient = &http.Client{Timeout: 10 * time.Second}
+var (
+	defaultHTTPClient = &http.Client{Timeout: 10 * time.Second}
+	defaultSigner     = v4.NewSigner()
+)
 
 func (c *Client) http() *http.Client {
 	if c.HTTP != nil {
@@ -62,10 +64,7 @@ func (c *Client) http() *http.Client {
 }
 
 func (c *Client) v4() *v4.Signer {
-	if c.signer == nil {
-		c.signer = v4.NewSigner()
-	}
-	return c.signer
+	return defaultSigner
 }
 
 func (c *Client) endpoint(service string) string {

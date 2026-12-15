@@ -52,4 +52,13 @@ Keep `appsync-auth` `authorizer_result_ttl_in_seconds = 0`: the Lambda authorize
 - [x] `ValidateTemplate` OOM / early-rejection guard: bound worksheet XML expansion with `UnzipXMLSizeLimit` and reject workbooks missing required WFTDA sheets immediately after `GetSheetList()`.
 - [x] Drop external Google Fonts: remove `fonts.googleapis.com` / `fonts.gstatic.com` `<link>` tags from `web/index.html` and `web/app.html`, remove `FONT_ORIGINS`/`cacheFirstFont` from `web/public/sw.js`, and bump `CACHE` to `jamline-shell-v7`.
 
+# Ops & Runtime Hardening
+
+- [x] SSM stale-on-error fallback: return cached `RealtimeInfo` with a warning log on transient SSM refresh errors in `internal/wiring/wiring.go` while still failing on cold start.
+- [x] `awsapi` signer race & S3 body drain: replace lazy unsynchronized signer init with a shared `defaultSigner` in `internal/awsapi/client.go` and drain S3 response bodies on success in `internal/awsapi/s3.go`.
+- [x] `lambdart` response status check & IPv6 `RemoteAddr`: return an error with a bounded body snippet on non-2xx `/response` or `/error` posts in `internal/lambdart/runtime.go`, and format `RemoteAddr` via `net.JoinHostPort` in `internal/lambdart/httpapi.go`.
+- [x] Chunked team/skater deletion in `DeleteAccount`: delete owned teams in batches of 5 per transaction in `internal/service/auth.go` before `deleteUserRecord` so accounts near the 50-team cap stay under DSQL's 3,000-row transaction limit.
+- [x] Run `cmd/migrate` before `tofu apply`: migrate existing Aurora DSQL clusters before `tofu apply` in `mise-tasks/infra/deploy`, keeping post-apply migration as a first-time bootstrap fallback.
+
+
 
