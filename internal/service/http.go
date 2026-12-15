@@ -773,7 +773,9 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, ErrBoutNotOver), errors.Is(err, ErrBoutNotFinal), errors.Is(err, ErrRoleRequestRevoked), errors.Is(err, ErrTeamInUse),
 		errors.Is(err, ErrBoutStarted):
 		status, code = http.StatusConflict, "CONFLICT"
-	case errors.Is(err, ErrTooManyRoleRequests), errors.Is(err, ErrTooManyOpenBouts), errors.Is(err, ErrTooManyPINAttempts), errors.Is(err, ErrTooManyRecoveryAttempts):
+	case errors.Is(err, ErrTooManyRoleRequests), errors.Is(err, ErrTooManyOpenBouts), errors.Is(err, ErrTooManyTeams),
+		errors.Is(err, ErrTooManySponsors), errors.Is(err, ErrTooManySponsorUploads),
+		errors.Is(err, ErrTooManyPINAttempts), errors.Is(err, ErrTooManyRecoveryAttempts):
 		status, code = http.StatusTooManyRequests, "TOO_MANY_REQUESTS"
 	case errors.Is(err, ErrIdempotencyKeyRequired):
 		status, code = http.StatusBadRequest, "IDEMPOTENCY_KEY_REQUIRED"

@@ -52,11 +52,13 @@ func (c *Client) now() time.Time {
 	return time.Now().UTC()
 }
 
+var defaultHTTPClient = &http.Client{Timeout: 10 * time.Second}
+
 func (c *Client) http() *http.Client {
 	if c.HTTP != nil {
 		return c.HTTP
 	}
-	return &http.Client{Timeout: 10 * time.Second}
+	return defaultHTTPClient
 }
 
 func (c *Client) v4() *v4.Signer {

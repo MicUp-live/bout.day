@@ -20,16 +20,23 @@ import (
 )
 
 var (
-	ErrTooManyOpenBouts = errors.New("this account already has the maximum number of open bouts; finalize one first")
-	ErrTeamInUse        = errors.New("team is used by an existing bout; delete that bout first")
-	ErrBoutStarted      = errors.New("the bout has started; its ruleset can no longer change")
+	ErrTooManyOpenBouts      = errors.New("this account already has the maximum number of open bouts; finalize one first")
+	ErrTooManyTeams          = errors.New("this account already has the maximum number of saved teams; delete one first")
+	ErrTooManySponsors       = errors.New("this account already has the maximum number of sponsors; delete one first")
+	ErrTooManySponsorUploads = errors.New("too many sponsor upload requests; wait before trying again")
+	ErrTeamInUse             = errors.New("team is used by an existing bout; delete that bout first")
+	ErrBoutStarted           = errors.New("the bout has started; its ruleset can no longer change")
 )
 
-// maxOpenBoutsPerOwner caps scheduled+live bouts per account so one account cannot run up shared hosting spend.
+// Per-owner caps bound DB rows and S3 presigned uploads so one free account cannot run up shared hosting spend.
 const (
-	maxOpenBoutsPerOwner = 20
-	maxSavedRosterSize   = 64
-	maxShortCodeAttempts = 5
+	maxOpenBoutsPerOwner       = 20
+	maxTeamsPerOwner           = 50
+	maxSponsorsPerOwner        = 30
+	maxSponsorUploadsPerWindow = 15
+	sponsorUploadWindow        = 10 * time.Minute
+	maxSavedRosterSize         = 64
+	maxShortCodeAttempts       = 5
 )
 
 // LeaseRoles are the single-device stations pre-seeded for every bout; hnso bypasses the single-device lock and jt is opt-in (read-only until claimed).
@@ -114,6 +121,13 @@ func (s *Service) CreateTeam(ctx context.Context, sess Session, in TeamInput) (T
 	}
 	team := store.Team{ID: "t_" + randomHex(8), OwnerID: sess.UserID, Name: name, ColorHex: in.ColorHex}
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		teams, err := tx.TeamsByOwner(ctx, sess.UserID)
+		if err != nil {
+			return err
+		}
+		if len(teams) >= maxTeamsPerOwner {
+			return ErrTooManyTeams
+		}
 		if err := tx.InsertTeam(ctx, team); err != nil {
 			return err
 		}
@@ -979,25 +993,28 @@ func (s *Service) SponsorUploadURL(ctx context.Context, sess Session, contentTyp
 	if s.objects == nil {
 		return PresignedPost{}, ErrUnavailable
 	}
+	if !s.sponsorUploadLimiter.allow(sess.UserID, s.now()) {
+		return PresignedPost{}, ErrTooManySponsorUploads
+	}
 	key := "sponsors/" + sess.UserID + "/" + randomHex(16) + "." + ext
 	return s.objects.PresignSponsorUpload(ctx, key, contentType, size)
 }
 
-func replacedSponsorAssetKey(ctx context.Context, tx store.Tx, userID, sponsorID, newAssetKey string) (string, error) {
+func replacedSponsorAssetKey(ctx context.Context, tx store.Tx, userID, sponsorID, newAssetKey string) (oldKey string, exists bool, err error) {
 	if sponsorID == "" {
-		return "", nil
+		return "", false, nil
 	}
 	prev, err := tx.Sponsor(ctx, userID, sponsorID)
 	if errors.Is(err, store.ErrNotFound) {
-		return "", nil
+		return "", false, nil
 	}
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if prev.AssetKey != "" && prev.AssetKey != newAssetKey {
-		return prev.AssetKey, nil
+		return prev.AssetKey, true, nil
 	}
-	return "", nil
+	return "", true, nil
 }
 
 func (s *Service) UpsertSponsor(ctx context.Context, sess Session, in SponsorInput) (SponsorView, error) {
@@ -1018,10 +1035,20 @@ func (s *Service) UpsertSponsor(ctx context.Context, sess Session, in SponsorInp
 	}
 	var oldAssetKey string
 	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		var exists bool
 		var err error
-		oldAssetKey, err = replacedSponsorAssetKey(ctx, tx, sess.UserID, in.SponsorID, sp.AssetKey)
+		oldAssetKey, exists, err = replacedSponsorAssetKey(ctx, tx, sess.UserID, in.SponsorID, sp.AssetKey)
 		if err != nil {
 			return err
+		}
+		if !exists {
+			sps, err := tx.SponsorsByOwner(ctx, sess.UserID)
+			if err != nil {
+				return err
+			}
+			if len(sps) >= maxSponsorsPerOwner {
+				return ErrTooManySponsors
+			}
 		}
 		return tx.UpsertSponsor(ctx, sp)
 	})

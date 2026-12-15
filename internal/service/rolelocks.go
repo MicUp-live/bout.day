@@ -54,47 +54,109 @@ type pinFailEntry struct {
 }
 
 type pinTracker struct {
-	mu    sync.Mutex
-	bouts map[string]pinFailEntry
+	mu     sync.Mutex
+	bouts  map[string]pinFailEntry
+	limit  int
+	window time.Duration
+}
+
+func (p *pinTracker) params() (int, time.Duration) {
+	limit := p.limit
+	if limit <= 0 {
+		limit = maxFailedPINAttempts
+	}
+	window := p.window
+	if window <= 0 {
+		window = pinFailWindow
+	}
+	return limit, window
+}
+
+func (p *pinTracker) evictIfFullLocked(key string, now time.Time, limit int, window time.Duration) {
+	if len(p.bouts) < maxTrackedPINBouts {
+		return
+	}
+	if _, exists := p.bouts[key]; exists {
+		return
+	}
+	for id, e := range p.bouts {
+		if now.Sub(e.windowStart) >= window {
+			delete(p.bouts, id)
+		}
+	}
+	if len(p.bouts) < maxTrackedPINBouts {
+		return
+	}
+	// Evict the oldest unlocked entry first so spraying fake keys cannot wipe active lockouts.
+	var victim string
+	var oldest time.Time
+	hasUnlocked := false
+	for id, e := range p.bouts {
+		unlocked := e.count < limit
+		if unlocked && (!hasUnlocked || e.windowStart.Before(oldest)) {
+			hasUnlocked = true
+			victim = id
+			oldest = e.windowStart
+		} else if !hasUnlocked && (victim == "" || e.windowStart.Before(oldest)) {
+			victim = id
+			oldest = e.windowStart
+		}
+	}
+	if victim != "" {
+		delete(p.bouts, victim)
+	}
 }
 
 func (p *pinTracker) isLocked(boutID string, now time.Time) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	limit, window := p.params()
 	e, ok := p.bouts[boutID]
 	if !ok {
 		return false
 	}
-	if now.Sub(e.windowStart) >= pinFailWindow {
+	if now.Sub(e.windowStart) >= window {
 		delete(p.bouts, boutID)
 		return false
 	}
-	return e.count >= maxFailedPINAttempts
+	return e.count >= limit
 }
 
 func (p *pinTracker) recordFailure(boutID string, now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	limit, window := p.params()
 	if p.bouts == nil {
 		p.bouts = make(map[string]pinFailEntry)
 	}
-	if len(p.bouts) >= maxTrackedPINBouts {
-		for id, e := range p.bouts {
-			if now.Sub(e.windowStart) >= pinFailWindow {
-				delete(p.bouts, id)
-			}
-		}
-		if len(p.bouts) >= maxTrackedPINBouts {
-			clear(p.bouts)
-		}
-	}
+	p.evictIfFullLocked(boutID, now, limit, window)
 	e, ok := p.bouts[boutID]
-	if !ok || now.Sub(e.windowStart) >= pinFailWindow {
+	if !ok || now.Sub(e.windowStart) >= window {
 		p.bouts[boutID] = pinFailEntry{count: 1, windowStart: now}
 		return
 	}
 	e.count++
 	p.bouts[boutID] = e
+}
+
+func (p *pinTracker) allow(key string, now time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	limit, window := p.params()
+	if p.bouts == nil {
+		p.bouts = make(map[string]pinFailEntry)
+	}
+	if e, ok := p.bouts[key]; ok && now.Sub(e.windowStart) < window {
+		if e.count >= limit {
+			return false
+		}
+		e.count++
+		p.bouts[key] = e
+		return true
+	}
+	p.evictIfFullLocked(key, now, limit, window)
+	p.bouts[key] = pinFailEntry{count: 1, windowStart: now}
+	return true
 }
 
 func (p *pinTracker) clear(boutID string) {
