@@ -1,4 +1,4 @@
-import { useId, useRef } from 'preact/hooks';
+import { useEffect, useId, useRef } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
 import { pinnedTeam } from './roles.js';
 import { bindDialogLightDismiss } from '../../components/dialogLightDismiss.js';
@@ -21,6 +21,60 @@ export function lineupTarget(s) {
   return { period: s.period, jam: s.jam + 1 };
 }
 
+export function previousLineupTarget(s, target, lineups) {
+  if (target.jam > 1) return { period: target.period, jam: target.jam - 1 };
+  if (target.period > 1) {
+    if (s.period === target.period - 1 && s.jam > 0) return { period: s.period, jam: s.jam };
+    let maxJam = 0;
+    for (const l of lineups ?? []) {
+      if (l.period === target.period - 1 && l.jam > maxJam) maxJam = l.jam;
+    }
+    if (maxJam > 0) return { period: target.period - 1, jam: maxJam };
+  }
+  return null;
+}
+
+function findSavedLineup(lineups, team, period, jam) {
+  return (lineups ?? []).find((l) => l.team === team && l.period === period && l.jam === jam)?.lineup ?? null;
+}
+
+function lineupToPick(lineup) {
+  if (!lineup) return {};
+  const pick = {};
+  if (lineup.jammer) pick[lineup.jammer] = 'jammer';
+  if (lineup.pivot) pick[lineup.pivot] = 'pivot';
+  for (const id of lineup.blockers ?? []) {
+    if (id) pick[id] = 'blocker';
+  }
+  return pick;
+}
+
+function picksEqual(a, b) {
+  const ak = Object.keys(a);
+  const bk = Object.keys(b);
+  return ak.length === bk.length && ak.every((k) => a[k] === b[k]);
+}
+
+function defaultModeForPick(pick) {
+  const vals = Object.values(pick);
+  if (!vals.includes('jammer')) return 'jammer';
+  if (!vals.includes('pivot')) return 'pivot';
+  return 'blocker';
+}
+
+function canAssignSkater(cur, skaterId, pos) {
+  if (cur[skaterId] === pos) return true;
+  const next = { ...cur };
+  if (pos !== 'blocker') {
+    for (const k of Object.keys(next)) if (next[k] === pos) delete next[k];
+  }
+  next[skaterId] = pos;
+  const vals = Object.values(next);
+  const blockers = vals.filter((v) => v === 'blocker').length;
+  const hasPivot = vals.includes('pivot');
+  return vals.length <= 5 && blockers <= (hasPivot ? 3 : 4);
+}
+
 const modeChoices = [
   ['jammer', 'Jammer'],
   ['pivot', 'Pivot'],
@@ -28,14 +82,16 @@ const modeChoices = [
 ];
 
 function TeamLineupPanel({
-  ctx,
   s,
   nso,
   team,
   teamPick,
+  savedLineup,
+  canCopyPrev,
   mode,
   onSetMode,
   onTapSkater,
+  onCopyPrev,
   onSubmit,
   onOpenInjury,
   canRecordInjury,
@@ -52,12 +108,16 @@ function TeamLineupPanel({
   const jammerId = byRole('jammer')[0] ?? '';
   const pivotId = byRole('pivot')[0] ?? '';
   const blockerIds = byRole('blocker');
+  const maxBlockers = pivotId ? 3 : 4;
   const count = Object.keys(teamPick).length;
+  const savedPick = lineupToPick(savedLineup);
+  const hasSaved = Boolean(savedLineup);
+  const isSaved = hasSaved && picksEqual(teamPick, savedPick);
 
   const modeMeta = (pos) => {
     if (pos === 'jammer') return jammerId ? `#${numOf(jammerId)}` : '—';
     if (pos === 'pivot') return pivotId ? `#${numOf(pivotId)}` : 'optional';
-    return `${blockerIds.length}`;
+    return `${blockerIds.length}/${maxBlockers}`;
   };
 
   return (
@@ -68,17 +128,20 @@ function TeamLineupPanel({
       class={dual ? `card plt-team-card ${team} stack` : 'stack'}
       style={dual ? { '--team': teamInfo?.color_hex } : undefined}
     >
-      {dual && (
-        <div class="row plt-card-head">
-          <h3>{teamInfo?.name ?? team}</h3>
-          <div class="row">
-            <span class="badge">{count}/5</span>
-            {canRecordInjury && (
-              <button type="button" class="btn-compact danger" onClick={() => onOpenInjury(team)}>{injuryLabel(rulesOf(s))}</button>
-            )}
-          </div>
+      <div class="row plt-card-head">
+        {dual ? <h3>{teamInfo?.name ?? team}</h3> : <span class="badge">{count}/5</span>}
+        <div class="row">
+          {isSaved && <span class="badge">Saved</span>}
+          {hasSaved && !isSaved && <span class="badge">Unsaved</span>}
+          {canCopyPrev && (
+            <button type="button" class="btn-compact" onClick={onCopyPrev}>Copy prev jam</button>
+          )}
+          {dual && <span class="badge">{count}/5</span>}
+          {dual && canRecordInjury && (
+            <button type="button" class="btn-compact danger" onClick={() => onOpenInjury(team)}>{injuryLabel(rulesOf(s))}</button>
+          )}
         </div>
-      )}
+      </div>
 
       {forfeitWarning && (
         <p class="error" role="alert">Forfeit warning: fewer than {rulesOf(s).min_eligible_skaters} eligible skaters remaining.</p>
@@ -104,13 +167,14 @@ function TeamLineupPanel({
       <div class="nso-grid skaters plt-grid">
         {roster.map((sk) => {
           const assigned = teamPick[sk.id] ?? '';
+          const blocked = ineligible.has(sk.id) || !canAssignSkater(teamPick, sk.id, mode);
           return (
             <button
               key={sk.id}
               type="button"
               class="plt-skater-btn"
               data-pos={assigned}
-              disabled={ineligible.has(sk.id)}
+              disabled={blocked}
               aria-pressed={!!assigned}
               onClick={() => onTapSkater(sk.id)}
             >
@@ -122,13 +186,14 @@ function TeamLineupPanel({
       </div>
 
       <button class="primary tap-lg" type="button" disabled={!jammerId} onClick={() => onSubmit(jammerId, pivotId, blockerIds)}>
-        Save {dual ? `${teamInfo?.name ?? team} ` : ''}lineup ({count}/5)
+        {isSaved ? 'Saved' : 'Save'} {dual ? `${teamInfo?.name ?? team} ` : ''}lineup ({count}/5)
       </button>
     </div>
   );
 }
 
 function applyLineupPick(cur, skaterId, pos) {
+  if (!canAssignSkater(cur, skaterId, pos)) return { next: cur, nextMode: null };
   const next = { ...cur };
   if (next[skaterId] === pos) {
     delete next[skaterId];
@@ -149,18 +214,64 @@ function applyLineupPick(cur, skaterId, pos) {
 export function Plt({ ctx, role }) {
   const lockedTeam = pinnedTeam[role] ?? null;
   const activeTeam = useSignal(lockedTeam ?? 'home');
+  const jamView = useSignal('target');
   const picks = useSignal({ home: {}, away: {} });
+  const dirty = useSignal({ home: false, away: false });
   const modes = useSignal({ home: 'jammer', away: 'jammer' });
   const injuryTeam = useSignal(lockedTeam ?? 'home');
   const injuryDialog = useRef(null);
+  const lastViewKey = useRef('');
 
   const s = ctx.store.state.value;
   const nso = ctx.nso.value;
   const id = useId();
   const tabs = useResponsiveTablist(Boolean(s && nso && !lockedTeam));
+
+  const target = s ? lineupTarget(s) : { period: 1, jam: 1 };
+  const prevTarget = s && nso ? previousLineupTarget(s, target, nso.lineups) : null;
+  const showingPrev = jamView.value === 'prev' && Boolean(prevTarget);
+  const viewJam = showingPrev ? prevTarget : target;
+  const viewKey = `${viewJam.period}:${viewJam.jam}`;
+  const savedHome = nso ? findSavedLineup(nso.lineups, 'home', viewJam.period, viewJam.jam) : null;
+  const savedAway = nso ? findSavedLineup(nso.lineups, 'away', viewJam.period, viewJam.jam) : null;
+  const savedSig = JSON.stringify([savedHome, savedAway]);
+
+  useEffect(() => {
+    if (!nso) return;
+    const savedByTeam = { home: lineupToPick(savedHome), away: lineupToPick(savedAway) };
+    if (lastViewKey.current !== viewKey) {
+      lastViewKey.current = viewKey;
+      picks.value = savedByTeam;
+      dirty.value = { home: false, away: false };
+      modes.value = { home: defaultModeForPick(savedByTeam.home), away: defaultModeForPick(savedByTeam.away) };
+      return;
+    }
+    const nextPicks = { ...picks.value };
+    const nextDirty = { ...dirty.value };
+    const nextModes = { ...modes.value };
+    let changed = false;
+    for (const t of ['home', 'away']) {
+      if (!nextDirty[t] || picksEqual(nextPicks[t], savedByTeam[t])) {
+        if (!picksEqual(nextPicks[t], savedByTeam[t])) {
+          nextPicks[t] = savedByTeam[t];
+          nextModes[t] = defaultModeForPick(savedByTeam[t]);
+          changed = true;
+        }
+        if (nextDirty[t]) {
+          nextDirty[t] = false;
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      picks.value = nextPicks;
+      dirty.value = nextDirty;
+      modes.value = nextModes;
+    }
+  }, [Boolean(nso), viewKey, savedSig]);
+
   if (!s || !nso) return null;
 
-  const target = lineupTarget(s);
   const rules = rulesOf(s);
   const sitOut = rules.injury_sit_out_jams;
   const canRecordInjury = s.jam > 0 && s.phase !== 'scheduled' && s.phase !== 'regulation_ended';
@@ -173,20 +284,37 @@ export function Plt({ ctx, role }) {
   const tapSkater = (t, skaterId) => {
     const ineligible = new Set(s.teams?.[t]?.ineligible_skater_ids ?? []);
     if (ineligible.has(skaterId)) return;
-    const { next, nextMode } = applyLineupPick(picks.value[t], skaterId, modes.value[t] ?? 'jammer');
+    const cur = picks.value[t] ?? {};
+    const { next, nextMode } = applyLineupPick(cur, skaterId, modes.value[t] ?? 'jammer');
+    if (next === cur) return;
     if (nextMode) setTeamMode(t, nextMode);
     picks.value = { ...picks.value, [t]: next };
+    dirty.value = { ...dirty.value, [t]: true };
+  };
+
+  const copyPrevTeam = (t) => {
+    if (!prevTarget) return;
+    const prevSaved = findSavedLineup(nso.lineups, t, prevTarget.period, prevTarget.jam);
+    if (!prevSaved) return;
+    const ineligible = new Set(s.teams?.[t]?.ineligible_skater_ids ?? []);
+    const next = {};
+    for (const [skaterId, pos] of Object.entries(lineupToPick(prevSaved))) {
+      if (!ineligible.has(skaterId)) next[skaterId] = pos;
+    }
+    picks.value = { ...picks.value, [t]: next };
+    dirty.value = { ...dirty.value, [t]: true };
+    setTeamMode(t, defaultModeForPick(next));
   };
 
   const submitTeam = (t, jammerId, pivotId, blockerIds) => {
+    // Keep picks intact until the server snapshot confirms the save so rejected or offline lineups never wipe selections.
     ctx.send({
       type: 'set_jam_lineup',
       team: t,
-      ...target,
+      period: viewJam.period,
+      jam: viewJam.jam,
       lineup: { jammer: jammerId, pivot: pivotId, blockers: blockerIds },
     });
-    picks.value = { ...picks.value, [t]: {} };
-    setTeamMode(t, 'jammer');
   };
 
   const openInjury = (t) => {
@@ -204,26 +332,52 @@ export function Plt({ ctx, role }) {
   };
 
   const injuryRoster = nso.teams[injuryTeam.value]?.roster ?? [];
+  const savedFor = (t) => (t === 'home' ? savedHome : savedAway);
+  const canCopyPrevFor = (t) => !showingPrev && Boolean(prevTarget && findSavedLineup(nso.lineups, t, prevTarget.period, prevTarget.jam));
 
   return (
     <section class="stack plt-console" aria-label="lineup">
-      <div class="row" style={{ justifyContent: 'space-between' }}>
-        <h2>Lineup · P{target.period} J{target.jam}</h2>
-        {lockedTeam && canRecordInjury && (
-          <button type="button" class="btn-compact danger" onClick={() => openInjury(lockedTeam)}>{injuryLabel(rules)}</button>
-        )}
+      <div class="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+        <h2>Lineup · P{viewJam.period} J{viewJam.jam}</h2>
+        <div class="row">
+          {prevTarget && (
+            <div class="row" role="group" aria-label="lineup jam">
+              <button
+                type="button"
+                class="btn-compact"
+                aria-pressed={showingPrev}
+                onClick={() => (jamView.value = 'prev')}
+              >
+                P{prevTarget.period} J{prevTarget.jam} (prev)
+              </button>
+              <button
+                type="button"
+                class="btn-compact"
+                aria-pressed={!showingPrev}
+                onClick={() => (jamView.value = 'target')}
+              >
+                P{target.period} J{target.jam}
+              </button>
+            </div>
+          )}
+          {lockedTeam && canRecordInjury && (
+            <button type="button" class="btn-compact danger" onClick={() => openInjury(lockedTeam)}>{injuryLabel(rules)}</button>
+          )}
+        </div>
       </div>
 
       {lockedTeam ? (
         <TeamLineupPanel
-          ctx={ctx}
           s={s}
           nso={nso}
           team={lockedTeam}
           teamPick={picks.value[lockedTeam] ?? {}}
+          savedLineup={savedFor(lockedTeam)}
+          canCopyPrev={canCopyPrevFor(lockedTeam)}
           mode={modes.value[lockedTeam] ?? 'jammer'}
           onSetMode={(pos) => setTeamMode(lockedTeam, pos)}
-          onTapSkater={(id) => tapSkater(lockedTeam, id)}
+          onTapSkater={(skId) => tapSkater(lockedTeam, skId)}
+          onCopyPrev={() => copyPrevTeam(lockedTeam)}
           onSubmit={(j, p, b) => submitTeam(lockedTeam, j, p, b)}
           onOpenInjury={openInjury}
           canRecordInjury={canRecordInjury}
@@ -274,14 +428,16 @@ export function Plt({ ctx, role }) {
             {['home', 'away'].map((t) => (
               <TeamLineupPanel
                 key={t}
-                ctx={ctx}
                 s={s}
                 nso={nso}
                 team={t}
                 teamPick={picks.value[t] ?? {}}
+                savedLineup={savedFor(t)}
+                canCopyPrev={canCopyPrevFor(t)}
                 mode={modes.value[t] ?? 'jammer'}
                 onSetMode={(pos) => setTeamMode(t, pos)}
-                onTapSkater={(id) => tapSkater(t, id)}
+                onTapSkater={(skId) => tapSkater(t, skId)}
+                onCopyPrev={() => copyPrevTeam(t)}
                 onSubmit={(j, p, b) => submitTeam(t, j, p, b)}
                 onOpenInjury={openInjury}
                 canRecordInjury={canRecordInjury}

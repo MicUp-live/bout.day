@@ -443,3 +443,59 @@ test('applyOptimistic previews record_star_pass matching server engine transitio
   // Out-of-range trip leaves state untouched.
   expect(applyOptimistic(base, { type: 'record_star_pass', team: 'home', period: 1, jam: 1, trip: 3 }, 1300)).toBe(base);
 });
+
+test('a claimed NSO station reloads offline from cached snapshot and BoutView recovers on online', async ({ browser }) => {
+  const { code, claim, device } = await setupBout(browser, { title: 'Offline Reload' });
+  const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  await expect(sbo.page.getByRole('button', { name: 'Start jam' })).toBeVisible();
+
+  // Abort all bout API calls to simulate dead venue Wi-Fi during a reload.
+  await sbo.page.route('**/api/bouts/**', (route) => route.abort('internetdisconnected'));
+  await sbo.page.reload();
+  await expect(sbo.page.getByRole('button', { name: 'Start jam' })).toBeVisible();
+  await sbo.page.getByRole('button', { name: 'Start jam' }).click();
+  await expect(sbo.page.getByText(/1 queued tap/)).toBeVisible();
+
+  // Bring the network back and verify the queued tap flushes to the server.
+  await sbo.page.unroute('**/api/bouts/**');
+  await sbo.page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(sbo.page.getByText(/queued tap/)).toHaveCount(0, { timeout: 15_000 });
+
+  // A spectator whose initial public-snapshot failed offline recovers automatically on the online event.
+  const fan = (await device(VIEWPORTS.phone, '/')).page;
+  await fan.route(`**/api/bouts/${code}/public-snapshot`, (route) => route.abort('internetdisconnected'));
+  await fan.goto(`/b/${code}`);
+  await expect(fan.locator('.error')).toBeVisible();
+
+  await fan.unroute(`**/api/bouts/${code}/public-snapshot`);
+  await fan.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(fan.locator('.phase-line')).toContainText(/Period 1 · Jam 1 · Jam/, { timeout: 10_000 });
+});
+
+test('useRoleJoin survives transient 5xx and network poll errors without dropping claim_secret', async ({ browser }) => {
+  const { code, pin, hnso, device } = await setupBout(browser, { title: 'Join Poll Resilience' });
+  const joiner = await device(VIEWPORTS.phone, `/b/${code}/nso/join?role=jt&pin=${pin}`);
+
+  let pollErrors = 0;
+  await joiner.page.route('**/api/bouts/*/role-requests/*', (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    pollErrors++;
+    if (pollErrors <= 2) {
+      return route.fulfill({ status: 503, contentType: 'text/html', body: '<html>503</html>' });
+    }
+    return route.abort('internetdisconnected');
+  });
+
+  await joiner.page.getByLabel('Your name').fill('Riley');
+  await joiner.page.getByRole('button', { name: 'Request station' }).click();
+  await expect(joiner.page.getByRole('status')).toContainText('Waiting for the Head NSO');
+  await expect.poll(() => pollErrors, { timeout: 15_000 }).toBeGreaterThanOrEqual(3);
+  await expect(joiner.page.getByRole('status')).toContainText('Connection interrupted');
+  await expect(joiner.page.getByRole('button', { name: 'Request station' })).toHaveCount(0);
+
+  await joiner.page.unroute('**/api/bouts/*/role-requests/*');
+  await hnso.getByRole('listitem').filter({ hasText: 'Riley wants' }).getByRole('button', { name: 'Approve' }).click();
+  await expect(joiner.page).toHaveURL(new RegExp(`/b/${code}/nso/jt$`), { timeout: 10_000 });
+  await expect(joiner.page.getByRole('button', { name: 'Start jam' })).toBeVisible();
+});
+

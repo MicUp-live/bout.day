@@ -1,10 +1,27 @@
 import { useSignal, useSignalEffect } from '@preact/signals';
-import { api, deviceId, formString, get, post, roleToken } from './api.js';
+import { api, ApiError, deviceId, formString, get, post, roleToken, TRANSIENT_HTTP_CODES } from './api.js';
 import { navigate } from './navigation.js';
+
+function isTerminalPollError(err) {
+  return (
+    err instanceof ApiError &&
+    err.status >= 400 &&
+    err.status < 500 &&
+    err.status !== 429 &&
+    !TRANSIENT_HTTP_CODES.has(err.code)
+  );
+}
+
+function terminalPollMessage(err) {
+  if (err.status === 404 || err.status === 410) return 'The Head NSO declined or revoked this request.';
+  if (err.status === 401 || err.status === 403) return 'This join request is no longer valid. Please request the station again.';
+  return err.message;
+}
 
 export function useRoleJoin({ code, pollMs, storageKey, targetUrl }) {
   const bout = useSignal(null);
   const waiting = useSignal(null);
+  const reconnecting = useSignal(false);
   const error = useSignal('');
 
   useSignalEffect(() => {
@@ -23,7 +40,10 @@ export function useRoleJoin({ code, pollMs, storageKey, targetUrl }) {
 
   useSignalEffect(() => {
     const w = waiting.value;
-    if (!w) return;
+    if (!w) {
+      reconnecting.value = false;
+      return;
+    }
     let cancelled = false;
     const id = setInterval(async () => {
       try {
@@ -31,6 +51,7 @@ export function useRoleJoin({ code, pollMs, storageKey, targetUrl }) {
           headers: { 'X-Claim-Secret': w.claim_secret },
         });
         if (cancelled) return;
+        reconnecting.value = false;
         if (status === 200 && data.token) {
           clearInterval(id);
           roleToken.set(w.boutId, w.role, data.token);
@@ -38,9 +59,15 @@ export function useRoleJoin({ code, pollMs, storageKey, targetUrl }) {
         }
       } catch (err) {
         if (cancelled) return;
-        clearInterval(id);
-        waiting.value = null;
-        error.value = err.status === 410 ? 'The Head NSO declined or revoked this request.' : err.message;
+        if (isTerminalPollError(err)) {
+          clearInterval(id);
+          waiting.value = null;
+          reconnecting.value = false;
+          error.value = terminalPollMessage(err);
+          return;
+        }
+        // Keep waiting (and claim_secret) across venue Wi-Fi drops, 5xx, or captive portals.
+        reconnecting.value = true;
       }
     }, pollMs);
     return () => {
@@ -53,6 +80,7 @@ export function useRoleJoin({ code, pollMs, storageKey, targetUrl }) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     error.value = '';
+    reconnecting.value = false;
     try {
       const role = formString(f, 'role');
       const name = formString(f, 'name');
@@ -70,5 +98,5 @@ export function useRoleJoin({ code, pollMs, storageKey, targetUrl }) {
     }
   };
 
-  return { bout, waiting, error, submit };
+  return { bout, waiting, reconnecting, error, submit };
 }

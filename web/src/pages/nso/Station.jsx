@@ -35,6 +35,45 @@ const clockCommands = new Set([
   'set_official_review_retained', 'end_timeout', 'set_period_clock', 'set_next_jam_clock', 'set_injury_continuation_upcoming',
 ]);
 
+const STATION_CACHE_PREFIX = 'jamline.station.';
+const CODE_CACHE_PREFIX = 'jamline.code.';
+
+function saveStationCache(code, role, pub, snap) {
+  try {
+    if (!pub?.bout_id || !snap) return;
+    localStorage.setItem(`${CODE_CACHE_PREFIX}${code}`, pub.bout_id);
+    localStorage.setItem(`${STATION_CACHE_PREFIX}${pub.bout_id}.${role}`, JSON.stringify({ pub, nso: snap }));
+  } catch {
+    // Quota or private-mode storage errors must never block live officiating.
+  }
+}
+
+function loadStationCache(code, role, boutId) {
+  try {
+    const id = boutId || localStorage.getItem(`${CODE_CACHE_PREFIX}${code}`);
+    if (!id) return null;
+    const raw = localStorage.getItem(`${STATION_CACHE_PREFIX}${id}.${role}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.pub?.bout_id || !parsed?.nso) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function clearStationCache(boutId, role) {
+  try {
+    localStorage.removeItem(`${STATION_CACHE_PREFIX}${boutId}.${role}`);
+  } catch {
+    // Ignore storage teardown errors.
+  }
+}
+
+const penaltyEvents = new Set(['record_penalty', 'edit_penalty', 'remove_penalty']);
+const penaltySyncRoles = new Set(['hnso', 'pbt', 'pt', 'pt1', 'pt2']);
+const lineupSyncRoles = new Set(['hnso', 'plt', 'plt1', 'plt2']);
+
 // useStation hydrates an NSO console from the uncached snapshot, keeps it live, and routes taps through the outbox.
 export function useStation(code, role, tokenOverride) {
   const store = boutStore(`nso:${code}:${role}`);
@@ -42,7 +81,23 @@ export function useStation(code, role, tokenOverride) {
   const status = useSignal('loading');
   const notice = useSignal('');
   const pending = useSignal(0);
+  const retry = useSignal(0);
   const ctx = useMemo(() => ({ store, nso, status, notice, pending, send: () => {}, refresh: () => Promise.resolve() }), [store]);
+
+  useEffect(() => {
+    const onOnline = () => {
+      if (status.value === 'error') {
+        status.value = 'loading';
+        notice.value = '';
+        retry.value = retry.value + 1;
+      } else if (status.value === 'ready') {
+        syncClock().catch(() => {});
+        ctx.refresh();
+      }
+    };
+    addEventListener('online', onOnline);
+    return () => removeEventListener('online', onOnline);
+  }, [ctx]);
 
   useEffect(() => {
     let stop = () => {};
@@ -51,7 +106,18 @@ export function useStation(code, role, tokenOverride) {
     (async () => {
       startTicker();
       await syncClock().catch(() => {});
-      const pub = await get(`/api/bouts/${code}/public-snapshot`);
+      let pub;
+      let offlineNso = null;
+      try {
+        pub = await get(`/api/bouts/${code}/public-snapshot`);
+      } catch (err) {
+        if (cancelled) return;
+        const cached = loadStationCache(code, role);
+        const cachedToken = cached ? (tokenOverride ?? roleToken.get(cached.pub.bout_id, role)) : null;
+        if (!cached || !cachedToken) throw err;
+        pub = cached.pub;
+        offlineNso = cached.nso;
+      }
       if (cancelled) return;
       const token = tokenOverride ?? roleToken.get(pub.bout_id, role);
       if (!token) {
@@ -62,19 +128,39 @@ export function useStation(code, role, tokenOverride) {
         stop = connectBout({ boutId: pub.bout_id, code, realtime: pub.realtime, store });
         return;
       }
-      const hydrate = async () => {
-        const snap = await get(`/api/bouts/${pub.bout_id}/nso-snapshot`, { token });
+      const applySnapshot = (snap) => {
         nso.value = snap;
+        store.snapshot.value = pub;
         ingest(store, { state: snap.state, last_event_ts: snap.last_event_ts });
         if (snap.status === 'final') store.final.value = true;
       };
+      const hydrate = async () => {
+        const snap = await get(`/api/bouts/${pub.bout_id}/nso-snapshot`, { token });
+        if (cancelled) return;
+        applySnapshot(snap);
+        saveStationCache(code, role, pub, snap);
+      };
       ctx.refresh = () => hydrate().catch(() => {});
-      try {
-        await hydrate();
-      } catch (err) {
-        status.value = err.status === 401 || err.code === 'LEASE_STALE' ? 'standby' : 'error';
-        notice.value = err.message;
-        return;
+      if (offlineNso) {
+        applySnapshot(offlineNso);
+      } else {
+        try {
+          await hydrate();
+        } catch (err) {
+          if (cancelled) return;
+          if (err.status === 401 || err.code === 'LEASE_STALE') {
+            status.value = 'standby';
+            notice.value = err.message;
+            return;
+          }
+          const cached = loadStationCache(code, role, pub.bout_id);
+          if (!cached?.nso) {
+            status.value = 'error';
+            notice.value = err.message;
+            return;
+          }
+          applySnapshot(cached.nso);
+        }
       }
       if (cancelled) return;
       status.value = 'ready';
@@ -82,9 +168,11 @@ export function useStation(code, role, tokenOverride) {
         role,
         token: () => token,
         onCountChange: (n) => (pending.value = n),
-        onResult: (res, hasMore) => {
+        onResult: (res, hasMore, cmd) => {
           if (!hasMore) ingest(store, res);
-          if (res.penalty_id || res.box_trip_id) hydrate().catch(() => {});
+          if (res.penalty_id || res.box_trip_id || (lineupSyncRoles.has(role) && cmd?.type === 'set_jam_lineup')) {
+            hydrate().catch(() => {});
+          }
         },
         onDrop: (cmd, err) => {
           notice.value = friendlyError(cmd, err);
@@ -93,6 +181,7 @@ export function useStation(code, role, tokenOverride) {
         onResync: () => syncClock().catch(() => {}),
         onDemote: (err) => {
           roleToken.clear(pub.bout_id, role);
+          clearStationCache(pub.bout_id, role);
           status.value = err.code === 'BOUT_FINAL' ? 'final' : 'standby';
         },
       });
@@ -107,10 +196,12 @@ export function useStation(code, role, tokenOverride) {
       };
       void outbox.flush();
       const stopConn = connectBout({ boutId: pub.bout_id, code, realtime: pub.realtime, token, store, isBusy: () => outbox.count.value > 0 });
-      const penaltyEvents = new Set(['record_penalty', 'edit_penalty', 'remove_penalty']);
-      const penaltySyncRoles = new Set(['hnso', 'pbt', 'pt', 'pt1', 'pt2']);
       const stopEvents = store.lastEvent.subscribe((ev) => {
-        if (ev?.type === 'set_team_roster' || (penaltySyncRoles.has(role) && penaltyEvents.has(ev?.type))) {
+        if (
+          ev?.type === 'set_team_roster' ||
+          (penaltySyncRoles.has(role) && penaltyEvents.has(ev?.type)) ||
+          (lineupSyncRoles.has(role) && ev?.type === 'set_jam_lineup')
+        ) {
           hydrate().catch(() => {});
         }
       });
@@ -119,15 +210,17 @@ export function useStation(code, role, tokenOverride) {
         stopConn();
       };
     })().catch((err) => {
-      status.value = 'error';
-      notice.value = err.message;
+      if (!cancelled) {
+        status.value = 'error';
+        notice.value = err.message;
+      }
     });
     return () => {
       cancelled = true;
       stop();
       outbox?.dispose();
     };
-  }, [code, role, tokenOverride]);
+  }, [code, role, tokenOverride, retry.value]);
 
   return ctx;
 }
