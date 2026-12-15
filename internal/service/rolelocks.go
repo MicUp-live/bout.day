@@ -641,7 +641,7 @@ func (s *Service) FinalizeBout(ctx context.Context, sess Session, boutID string)
 			return err
 		}
 		if s.statsbooks != nil {
-			err := s.queueStatsbook(ctx, tx, job)
+			err := s.queueStatsbook(ctx, tx, &job, bout.OwnerID)
 			if err != nil && !errors.Is(err, ErrStatsbookTemplateRequired) {
 				return err
 			}

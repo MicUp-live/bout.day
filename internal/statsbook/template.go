@@ -108,7 +108,11 @@ func fingerprintTemplate(data []byte) (templateFingerprint, error) {
 	if err := validateTemplateArchive(data); err != nil {
 		return templateFingerprint{}, err
 	}
-	book, err := excelize.OpenReader(bytes.NewReader(data), excelize.Options{UnzipSizeLimit: maxTemplateUnzipBytes})
+	// Bound per-worksheet XML expansion before DOM allocation on the 256 MB Lambda.
+	book, err := excelize.OpenReader(bytes.NewReader(data), excelize.Options{
+		UnzipSizeLimit:    maxTemplateUnzipBytes,
+		UnzipXMLSizeLimit: maxTemplateUnzipBytes,
+	})
 	if err != nil {
 		return templateFingerprint{}, fmt.Errorf("%w: cannot open XLSX: %v", ErrUnsupportedTemplate, err)
 	}
@@ -116,6 +120,11 @@ func fingerprintTemplate(data []byte) (templateFingerprint, error) {
 	sheets := book.GetSheetList()
 	if len(sheets) > 32 {
 		return templateFingerprint{}, fmt.Errorf("%w: too many worksheets", ErrUnsupportedTemplate)
+	}
+	for req := range layoutHeaderRows {
+		if !slices.Contains(sheets, req) {
+			return templateFingerprint{}, fmt.Errorf("%w: missing required worksheet %q", ErrUnsupportedTemplate, req)
+		}
 	}
 	slices.Sort(sheets)
 	layout := sha256.New()

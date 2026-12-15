@@ -222,3 +222,68 @@ func assertReadyStatsbookDownload(t *testing.T, o *owner, path string, objects *
 	}
 	return status
 }
+
+// Story: a Co-HNSO without their own StatsBook template can export a finalized bout using the bout owner's template,
+// and still receives ErrStatsbookTemplateRequired when neither account has uploaded one.
+func TestCoHNSOStatsbookExportFallsBackToOwnerTemplate(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	objects := &memObjects{puts: map[string][]byte{}, bucket: "books"}
+	jobs := make(chan service.StatsbookJob, 2)
+	queue := statsbookSubmitFunc(func(_ context.Context, job service.StatsbookJob) error {
+		jobs <- job
+		return nil
+	})
+	b := newBackendWith(t, func(c *service.Config, _ *service.HandlerConfig) {
+		c.Now, c.Statsbooks, c.Objects = clock.Now, queue, objects
+		c.StatsbookTemplateFallback = false
+	})
+	o := b.newOwner(t)
+	co := b.newOwner(t)
+
+	var bout service.BoutView
+	o.into(o.post("/api/bouts", map[string]any{
+		"home_team_id": o.home.ID, "away_team_id": o.away.ID, "title": "Co-HNSO Template Fallback",
+		"ruleset_overrides": map[string]any{"periods": 1, "period_duration_ms": 60_000},
+	}), &bout)
+	if r := o.post("/api/bouts/"+bout.ID+"/co-hnsos", map[string]string{"email": co.email}); r.status != http.StatusCreated {
+		t.Fatalf("add co-hnso: %d %s", r.status, r.raw)
+	}
+	sbo := o.claim(t, bout, "sbo", "laptop", "Alex")
+	b.command(t, sbo, bout.ID, service.Command{Type: "start_jam"})
+	clock.advance(70 * time.Second)
+	b.command(t, sbo, bout.ID, service.Command{Type: "end_jam"})
+	if r := o.post("/api/bouts/"+bout.ID+"/finalize", map[string]string{}); r.status != http.StatusOK {
+		t.Fatalf("finalize: %d %s", r.status, r.raw)
+	}
+
+	// Neither owner nor Co-HNSO has uploaded a template yet.
+	if _, err := b.svc.RequestStatsbook(ctx, co.session(t), bout.ID); !errors.Is(err, service.ErrStatsbookTemplateRequired) {
+		t.Fatalf("expected ErrStatsbookTemplateRequired when neither has a template, got %v", err)
+	}
+
+	// Once the bout owner uploads a template, the Co-HNSO can queue an export using the owner's template.
+	must(t, b.svc.SaveStatsbookTemplate(ctx, o.session(t), blankTemplate(t)))
+	st, err := b.svc.RequestStatsbook(ctx, co.session(t), bout.ID)
+	must(t, err)
+	if st.Status != store.ExportQueued {
+		t.Fatalf("expected queued export, got %+v", st)
+	}
+	job := submittedStatsbookJob(t, jobs)
+	if job.UserID != o.session(t).UserID {
+		t.Fatalf("expected fallback job.UserID=%q (owner), got %q", o.session(t).UserID, job.UserID)
+	}
+}
+
+// Story: uploading a valid XLSX that is not a WFTDA StatsBook (missing required sheets) is rejected immediately.
+func TestValidateTemplateRejectsWorkbookMissingRequiredSheets(t *testing.T) {
+	f := excelize.NewFile()
+	defer f.Close()
+	must(t, f.SetCellValue("Sheet1", "A1", "not a statsbook"))
+	var buf bytes.Buffer
+	must(t, f.Write(&buf))
+	err := statsbook.ValidateTemplate(buf.Bytes())
+	if !errors.Is(err, statsbook.ErrUnsupportedTemplate) {
+		t.Fatalf("expected ErrUnsupportedTemplate, got %v", err)
+	}
+}

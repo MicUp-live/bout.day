@@ -254,14 +254,14 @@ func saveStatsbookTemplate(account *owner, path string, workbook []byte) respons
 
 func assertTemplateSaveRules(t *testing.T, o, co *owner, path, base string, ownerBook, coBook []byte) {
 	t.Helper()
+	if r := co.post(base+"/statsbook", map[string]string{}); r.code() != "STATSBOOK_TEMPLATE_REQUIRED" {
+		t.Fatalf("Co-HNSO export when neither owner nor Co-HNSO has a template: %d %s", r.status, r.raw)
+	}
 	if r := saveStatsbookTemplate(o, path, ownerBook); r.status != http.StatusOK {
 		t.Fatalf("save owner template: %d %s", r.status, r.raw)
 	}
 	assertTemplateConfigured(t, o, path, true)
 	assertTemplateConfigured(t, co, path, false)
-	if r := co.post(base+"/statsbook", map[string]string{}); r.code() != "STATSBOOK_TEMPLATE_REQUIRED" {
-		t.Fatalf("Co-HNSO without their own template: %d %s", r.status, r.raw)
-	}
 	if r := co.do(http.MethodPut, path, map[string]string{"Sec-Fetch-Site": "cross-site"}, map[string][]byte{"workbook": coBook}); r.status != http.StatusForbidden {
 		t.Fatalf("cross-site template upload: %d %s", r.status, r.raw)
 	}

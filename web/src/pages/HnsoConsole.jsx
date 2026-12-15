@@ -439,7 +439,89 @@ function MasterControl({ ctx, byRole, boutId, search, onBack, onRefresh }) {
   );
 }
 
-function CrewHub({ ctx, boutId, code, search }) {
+function rosterRowsFromTeam(nso, team) {
+  return (nso?.teams?.[team]?.roster ?? []).map((sk) => ({
+    id: sk.id,
+    number: sk.number ?? '',
+    name: sk.name ?? '',
+    captain: Boolean(sk.captain),
+    alternate: Boolean(sk.alternate),
+  }));
+}
+
+function BoutRosterDialog({ dialogRef, nso, team, rows, onSubmit }) {
+  if (!nso) return null;
+  const updateRow = (id, patch) => {
+    rows.value = rows.value.map((r) => (r.id === id ? { ...r, ...patch } : r));
+  };
+  const removeRow = (id) => {
+    rows.value = rows.value.filter((r) => r.id !== id);
+  };
+  const addRow = () => {
+    rows.value = [...rows.value, { id: `sk_${randomId().slice(0, 8)}`, number: '', name: '', captain: false, alternate: false }];
+  };
+
+  return (
+    <form class="stack" onSubmit={onSubmit}>
+      <h2>Edit Bout Roster</h2>
+      <label class="stack">
+        <span>Team</span>
+        <select
+          name="team"
+          value={team.value}
+          onChange={(e) => {
+            const t = e.currentTarget.value;
+            team.value = t;
+            rows.value = rosterRowsFromTeam(nso, t);
+          }}
+        >
+          <option value="home">{nso.teams.home.name}</option>
+          <option value="away">{nso.teams.away.name}</option>
+        </select>
+      </label>
+      <div class="roster-editor-rows stack" aria-label="skater roster rows">
+        {rows.value.map((sk, idx) => (
+          <div key={sk.id} class="roster-editor-row" data-skater-id={sk.id}>
+            <input
+              type="text"
+              required
+              maxLength={12}
+              placeholder="#"
+              aria-label={`Skater ${idx + 1} number`}
+              value={sk.number}
+              onInput={(e) => updateRow(sk.id, { number: e.currentTarget.value })}
+            />
+            <input
+              type="text"
+              maxLength={64}
+              placeholder="Skater name"
+              aria-label={`Skater ${idx + 1} name`}
+              value={sk.name}
+              onInput={(e) => updateRow(sk.id, { name: e.currentTarget.value })}
+            />
+            <button
+              type="button"
+              class="btn-compact danger"
+              aria-label={`Remove skater ${sk.number || idx + 1}`}
+              onClick={() => removeRow(sk.id)}
+            >
+              Remove
+            </button>
+          </div>
+        ))}
+      </div>
+      <div class="row">
+        <button type="button" class="btn-compact" onClick={addRow}>Add skater</button>
+      </div>
+      <div class="row">
+        <button type="button" onClick={() => dialogRef.current?.close()}>Cancel</button>
+        <button class="primary" type="submit">Save roster</button>
+      </div>
+    </form>
+  );
+}
+
+function CrewHub({ ctx, boutId, code, search, onMasterChange }) {
   const locks = useSignal(null);
   const statsbook = useSignal(null);
   const exportingStatsbook = useSignal(false);
@@ -449,6 +531,9 @@ function CrewHub({ ctx, boutId, code, search }) {
   useEffect(() => {
     view.value = readInitialView(search);
   }, [search]);
+  useSignalEffect(() => {
+    onMasterChange?.(view.value === 'master');
+  });
   const setView = (next) => {
     view.value = next;
     if (next !== 'master') syncViewUrl(next);
@@ -467,7 +552,7 @@ function CrewHub({ ctx, boutId, code, search }) {
   const removeTeam = useSignal('home');
   const rosterDialog = useRef(null);
   const rosterTeam = useSignal('home');
-  const rosterText = useSignal('');
+  const rosterRows = useSignal([]);
   const shareDialog = useRef(null);
   const coHnsos = useSignal([]);
   const shareUsername = useSignal('');
@@ -748,8 +833,7 @@ function CrewHub({ ctx, boutId, code, search }) {
             class="btn-compact"
             type="button"
             onClick={() => {
-              const t = rosterTeam.value;
-              rosterText.value = (ctx.nso.value?.teams?.[t]?.roster ?? []).map((sk) => `${sk.number} ${sk.name}`).join('\n');
+              rosterRows.value = rosterRowsFromTeam(ctx.nso.value, rosterTeam.value);
               rosterDialog.current?.showModal();
             }}
           >
@@ -815,70 +899,37 @@ function CrewHub({ ctx, boutId, code, search }) {
         )}
       </dialog>
       <dialog ref={bindDialogLightDismiss(rosterDialog)} aria-label="edit bout rosters" closedby="any">
-        {ctx.nso.value && (
-          <form
-            class="stack"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const t = rosterTeam.value;
-              const existing = ctx.nso.value.teams[t]?.roster ?? [];
-              const byNum = new Map(existing.map((sk) => [sk.number, sk]));
-              const roster = rosterText.value
-                .split('\n')
-                .map((line) => line.trim())
-                .filter(Boolean)
-                .map((line) => {
-                  const [number, ...rest] = line.split(/\s+/);
-                  const prev = byNum.get(number);
-                  return {
-                    id: prev?.id ?? `sk_${randomId().slice(0, 8)}`,
-                    number,
-                    name: rest.join(' ') || number,
-                    captain: !!prev?.captain,
-                    alternate: !!prev?.alternate,
-                  };
-                });
-              error.value = '';
-              try {
-                await ctx.send({ type: 'set_team_roster', team: t, roster });
-                await ctx.refresh?.();
-                rosterDialog.current?.close();
-              } catch (err) {
-                error.value = `${err.code ?? 'ERROR'}: ${err.message}`;
-              }
-            }}
-          >
-            <h2>Edit Bout Roster</h2>
-            <label class="stack">
-              <span>Team</span>
-              <select
-                name="team"
-                value={rosterTeam.value}
-                onChange={(e) => {
-                  const t = e.currentTarget.value;
-                  rosterTeam.value = t;
-                  rosterText.value = (ctx.nso.value?.teams?.[t]?.roster ?? []).map((sk) => `${sk.number} ${sk.name}`).join('\n');
-                }}
-              >
-                <option value="home">{ctx.nso.value.teams.home.name}</option>
-                <option value="away">{ctx.nso.value.teams.away.name}</option>
-              </select>
-            </label>
-            <label class="stack">
-              <span>Roster (one skater per line: number name)</span>
-              <textarea
-                name="roster"
-                rows={9}
-                value={rosterText.value}
-                onInput={(e) => (rosterText.value = e.currentTarget.value)}
-              />
-            </label>
-            <div class="row">
-              <button type="button" onClick={() => rosterDialog.current?.close()}>Cancel</button>
-              <button class="primary" type="submit">Save roster</button>
-            </div>
-          </form>
-        )}
+        <BoutRosterDialog
+          dialogRef={rosterDialog}
+          nso={ctx.nso.value}
+          team={rosterTeam}
+          rows={rosterRows}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            // Key edits by sk.id so mid-bout jersey number fixes preserve recorded penalties, lineups, and box trips.
+            const roster = rosterRows.value
+              .map((sk) => {
+                const number = sk.number.trim();
+                if (!number) return null;
+                return {
+                  id: sk.id,
+                  number,
+                  name: sk.name.trim() || number,
+                  captain: Boolean(sk.captain),
+                  alternate: Boolean(sk.alternate),
+                };
+              })
+              .filter(Boolean);
+            error.value = '';
+            try {
+              await ctx.send({ type: 'set_team_roster', team: rosterTeam.value, roster });
+              await ctx.refresh?.();
+              rosterDialog.current?.close();
+            } catch (err) {
+              error.value = `${err.code ?? 'ERROR'}: ${err.message}`;
+            }
+          }}
+        />
       </dialog>
       <dialog ref={removeDialog} aria-label="remove skater from play">
         {ctx.nso.value && (
@@ -1027,9 +1078,10 @@ function CrewHub({ ctx, boutId, code, search }) {
 
 function Console({ code, boutId, token, search }) {
   const ctx = useStation(code, 'hnso', token);
+  const masterDesk = useSignal(readInitialView(search) === 'master');
   return (
-    <StationFrame ctx={ctx} role="hnso">
-      <CrewHub ctx={ctx} boutId={boutId} code={code} search={search} />
+    <StationFrame ctx={ctx} role="hnso" className={masterDesk.value ? 'has-master-desk' : ''}>
+      <CrewHub ctx={ctx} boutId={boutId} code={code} search={search} onMasterChange={(on) => (masterDesk.value = on)} />
     </StationFrame>
   );
 }
