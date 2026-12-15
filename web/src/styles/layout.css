@@ -227,6 +227,10 @@
     font-weight: 400;
   }
 
+  .trip-cell.is-editable {
+    padding: 0;
+  }
+
   .trip-cell.is-active {
     background: color-mix(in oklch, var(--team, var(--accent)) 18%, transparent);
     box-shadow: inset 0 -2px 0 var(--team, var(--accent));
@@ -977,6 +981,40 @@
   }
 
   .sk-shortcuts {
+    justify-content: flex-end;
+  }
+
+  .nso .trip-cell-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 100%;
+    min-inline-size: 2.75rem;
+    min-block-size: 2.75rem;
+    padding: 0.35rem 0.6rem;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-decoration: underline dotted var(--muted);
+    text-underline-offset: 3px;
+    box-shadow: none;
+  }
+
+  .sk-correct-dialog {
+    inline-size: min(92vw, 28rem);
+    padding: 1.1rem;
+
+    & h2 {
+      margin: 0;
+      font-size: 1.3rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+  }
+
+  .sk-correct-actions {
     justify-content: flex-end;
   }
 }

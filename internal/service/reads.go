@@ -181,6 +181,14 @@ type JamLineupView struct {
 	Lineup Lineup `json:"lineup"`
 }
 
+type JamScoreView struct {
+	Period           int          `json:"period"`
+	Jam              int          `json:"jam"`
+	ImmediateScoring bool         `json:"immediate_scoring,omitempty"`
+	Home             JamTeamState `json:"home"`
+	Away             JamTeamState `json:"away"`
+}
+
 type NSOSnapshot struct {
 	PublicSnapshot
 	Role         string          `json:"role"`
@@ -190,6 +198,7 @@ type NSOSnapshot struct {
 	Stations     []StationView   `json:"stations"`
 	Penalties    []PenaltyView   `json:"penalties"`
 	Lineups      []JamLineupView `json:"lineups"`
+	JamScores    []JamScoreView  `json:"jam_scores,omitempty"`
 }
 
 // NSOSnapshot is the uncached authoritative hydrate on NSO reload or reconnect; it is ad-free, so sponsors are omitted.
@@ -227,6 +236,10 @@ func (s *Service) NSOSnapshot(ctx context.Context, token, boutID string) (NSOSna
 			Role: claims.Role, DeviceID: claims.DeviceID, OfficialName: claims.OfficialName, LeaseEpoch: claims.LeaseEpoch,
 			Stations: buildStationViews(leases, locks, claims.DeviceID), Penalties: penalties, Lineups: lineups,
 		}
+		switch claims.Role {
+		case RoleSK, RoleSK1, RoleSK2, RoleHNSO:
+			snap.JamScores = collectNSOJamScores(r.game)
+		}
 		return nil
 	})
 	if err != nil {
@@ -255,6 +268,26 @@ func buildStationViews(leases []store.RoleLease, locks []store.RoleLock, callerD
 		stations = append(stations, st)
 	}
 	return stations
+}
+
+func collectNSOJamScores(game *engine.Game) []JamScoreView {
+	ids := game.JamIDs()
+	out := make([]JamScoreView, 0, len(ids))
+	for _, id := range ids {
+		home, okH := game.TeamJamScore(id, engine.Home)
+		away, okA := game.TeamJamScore(id, engine.Away)
+		if !okH && !okA {
+			continue
+		}
+		out = append(out, JamScoreView{
+			Period:           id.Period,
+			Jam:              id.Number,
+			ImmediateScoring: home.ImmediateScoring || away.ImmediateScoring,
+			Home:             jamTeamState(home),
+			Away:             jamTeamState(away),
+		})
+	}
+	return out
 }
 
 func collectNSOPenaltiesAndLineups(game *engine.Game) ([]PenaltyView, []JamLineupView) {

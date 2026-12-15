@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -114,7 +115,7 @@ func (e *Env) configureAWS(region string) {
 		e.Config.Broadcaster = discard{}
 	}
 	if bucket := os.Getenv("STATSBOOK_BUCKET"); bucket != "" && e.AWS != nil {
-		e.Config.Objects = s3Objects{aws: e.AWS, sponsorBucket: os.Getenv("SITE_BUCKET"), statsbookBucket: bucket}
+		e.Config.Objects = NewS3Objects(e.AWS, os.Getenv("SITE_BUCKET"), bucket)
 	}
 	if queue := os.Getenv("STATSBOOK_QUEUE_URL"); queue != "" && e.AWS != nil {
 		e.Config.Statsbooks = sqsQueue{aws: e.AWS, url: queue}
@@ -163,6 +164,10 @@ type discard struct{}
 
 func (discard) Publish(context.Context, string, any) error { return nil }
 
+func NewS3Objects(aws *awsapi.Client, sponsorBucket, statsbookBucket string) service.ObjectStore {
+	return s3Objects{aws: aws, sponsorBucket: sponsorBucket, statsbookBucket: statsbookBucket}
+}
+
 type s3Objects struct {
 	aws                            *awsapi.Client
 	sponsorBucket, statsbookBucket string
@@ -184,7 +189,7 @@ func (o s3Objects) DeleteSponsorAsset(ctx context.Context, key string) error {
 }
 
 func (o s3Objects) PresignStatsbookDownload(ctx context.Context, key string) (string, error) {
-	return o.aws.PresignGet(ctx, o.statsbookBucket, key, "statsbook.xlsx", 5*time.Minute)
+	return o.aws.PresignGet(ctx, o.statsbookBucket, key, path.Base(key), 5*time.Minute)
 }
 
 func (o s3Objects) DeleteStatsbookExport(ctx context.Context, key string) error {

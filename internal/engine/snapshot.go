@@ -116,6 +116,7 @@ type skaterSnapshot struct {
 	Alternate         bool   `json:"alternate,omitempty"`
 	FouledOut         bool   `json:"fouled_out,omitempty"`
 	Expelled          bool   `json:"expelled,omitempty"`
+	ExpelledJam       JamID  `json:"expelled_jam,omitzero"`
 	SafetyRemoved     bool   `json:"safety_removed,omitempty"`
 	InjurySitOut      int    `json:"injury_sit_out,omitempty"`
 	PeriodInjuries    int    `json:"period_injuries,omitempty"`
@@ -126,6 +127,7 @@ type skaterSnapshot struct {
 type unrosteredSnap struct {
 	FouledOut         bool  `json:"fouled_out,omitempty"`
 	Expelled          bool  `json:"expelled,omitempty"`
+	ExpelledJam       JamID `json:"expelled_jam,omitzero"`
 	SafetyRemoved     bool  `json:"safety_removed,omitempty"`
 	InjurySitOut      int   `json:"injury_sit_out,omitempty"`
 	PeriodInjuries    int   `json:"period_injuries,omitempty"`
@@ -535,6 +537,7 @@ func encodeRosters(src [2][]Skater) [2][]skaterSnapshot {
 				Alternate:         s.Alternate,
 				FouledOut:         s.FouledOut,
 				Expelled:          s.Expelled,
+				ExpelledJam:       s.ExpelledJam,
 				SafetyRemoved:     s.SafetyRemoved,
 				InjurySitOut:      s.InjurySitOut,
 				PeriodInjuries:    s.PeriodInjuries,
@@ -562,6 +565,7 @@ func decodeRosters(src [2][]skaterSnapshot) [2][]Skater {
 				Alternate:         s.Alternate,
 				FouledOut:         s.FouledOut,
 				Expelled:          s.Expelled,
+				ExpelledJam:       s.ExpelledJam,
 				SafetyRemoved:     s.SafetyRemoved,
 				InjurySitOut:      s.InjurySitOut,
 				PeriodInjuries:    s.PeriodInjuries,
@@ -584,6 +588,7 @@ func encodeUnrostered(src [2]map[string]unrosteredStatus) [2]map[string]unroster
 			out[team][id] = unrosteredSnap{
 				FouledOut:         st.FouledOut,
 				Expelled:          st.Expelled,
+				ExpelledJam:       st.ExpelledJam,
 				SafetyRemoved:     st.SafetyRemoved,
 				InjurySitOut:      st.InjurySitOut,
 				PeriodInjuries:    st.PeriodInjuries,
@@ -606,6 +611,7 @@ func decodeUnrostered(src [2]map[string]unrosteredSnap) [2]map[string]unrostered
 			out[team][id] = unrosteredStatus{
 				FouledOut:         st.FouledOut,
 				Expelled:          st.Expelled,
+				ExpelledJam:       st.ExpelledJam,
 				SafetyRemoved:     st.SafetyRemoved,
 				InjurySitOut:      st.InjurySitOut,
 				PeriodInjuries:    st.PeriodInjuries,

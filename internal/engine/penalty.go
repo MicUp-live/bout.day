@@ -226,7 +226,7 @@ func (g *Game) reconcileFoulOut(serverNowMs int64, team TeamSide, skaterID strin
 		}
 	}
 	if count >= g.rules.FoulOutLimit {
-		g.markRemoved(team, skaterID, "foul_out")
+		g.markRemoved(team, skaterID, "foul_out", JamID{})
 		g.markOpenTripsRemoved(serverNowMs, team, skaterID)
 		return
 	}

@@ -17,8 +17,22 @@ type JamTeamState struct {
 	Calloff      bool         `json:"calloff"`
 	Injury       bool         `json:"injury"`
 	StarPassTrip int          `json:"star_pass_trip"`
+	FirstTrip    int          `json:"first_trip,omitempty"`
 	Trips        []TripPoints `json:"trips"`
 	Points       int          `json:"points"`
+}
+
+func jamTeamState(score engine.TeamJamScore) JamTeamState {
+	jam := JamTeamState{
+		Lead: score.DisplayLead(), Lost: score.Lost, Calloff: score.Calloff, Injury: score.Injury,
+		StarPassTrip: score.StarPassTrip, FirstTrip: score.FirstTrip,
+		Trips: make([]TripPoints, len(score.Trips)),
+	}
+	for i, trip := range score.Trips {
+		jam.Trips[i] = TripPoints{BeforeStarPass: trip.BeforeStarPass, AfterStarPass: trip.AfterStarPass}
+		jam.Points += trip.BeforeStarPass + trip.AfterStarPass
+	}
+	return jam
 }
 
 // BoxState anchors a seated skater's remaining time at AsOfServerMs; a running clock counts down from there.
@@ -112,15 +126,8 @@ func teamState(game *engine.Game, st engine.GameState, side engine.TeamSide) Tea
 		Box: []BoxState{}, PenaltyCounts: map[string]int{}, Ineligible: []string{}, ForfeitWarning: game.ForfeitWarning(side),
 	}
 	if score, ok := game.TeamJamScore(engine.JamID{Period: st.Period, Number: st.Jam}, side); ok {
-		jam := &JamTeamState{
-			Lead: score.DisplayLead(), Lost: score.Lost, Calloff: score.Calloff, Injury: score.Injury, StarPassTrip: score.StarPassTrip,
-			Trips: make([]TripPoints, len(score.Trips)),
-		}
-		for i, trip := range score.Trips {
-			jam.Trips[i] = TripPoints{BeforeStarPass: trip.BeforeStarPass, AfterStarPass: trip.AfterStarPass}
-			jam.Points += trip.BeforeStarPass + trip.AfterStarPass
-		}
-		ts.Jam = jam
+		jam := jamTeamState(score)
+		ts.Jam = &jam
 	}
 	for _, p := range game.SkaterPenalties(side) {
 		if p.SkaterID != "" {
