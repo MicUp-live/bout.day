@@ -1,0 +1,27 @@
+@layer layout {
+  .score-audit {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .score-audit :where(.stack, label, li) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  .score-audit ol {
+    overflow-y: auto;
+    max-block-size: 48vh;
+    overscroll-behavior: contain;
+    padding: 0.3rem;
+  }
+
+  .score-audit li {
+    border-block-start: 1px solid var(--line);
+    padding-block: 0.6rem;
+  }
+
+  .score-audit-note {
+    white-space: pre-wrap;
+  }
+}

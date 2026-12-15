@@ -17,7 +17,7 @@ test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeou
     summary: 'Active eJT & SBO jam control with Undo recovery, solo and split Scorekeepers, Black vs. White contrast, Star Pass/Call-Off, Team Timeouts, and Official Reviews.',
   });
 
-  const { code, claim, device } = await setupBout(browser, {
+  const { code, claim, device, hnso } = await setupBout(browser, {
     title: 'Clocks & Scoring',
     homeColor: '#000000',
     awayColor: '#ffffff',
@@ -220,6 +220,14 @@ test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeou
   await correctDialog.getByRole('button', { name: 'Save correction' }).click();
   await expect(arena.getByTestId('score-home')).toHaveText('7');
 
+  await sbo.page.getByRole('button', { name: 'End jam' }).click();
+  await expect(sk.page.locator('.phase-line')).toContainText('Lineup');
+  // An unsynchronized station can't supply a reliable entry time.
+  await sk.page.route('**/commands', (route) => {
+    const command = route.request().postDataJSON();
+    delete command.entered_at_ms;
+    return route.continue({ postData: JSON.stringify(command) });
+  }, { times: 1 });
   await sk.page.getByRole('button', { name: 'Correct trip' }).click();
   await expect(correctDialog).toBeVisible();
   await correctDialog.getByLabel('Jam').selectOption('1:1');
@@ -237,6 +245,45 @@ test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeou
   await correctDialog.getByRole('button', { name: 'Save correction' }).click();
   await expect(arena.getByTestId('score-away')).toHaveText('3');
   expect(skCommands.filter((c) => c?.type === 'correct_trip_score')).toHaveLength(2);
+
+  await hnso.setViewportSize(VIEWPORTS.phone);
+  await hnso.getByRole('button', { name: 'Score corrections' }).click();
+  const timeline = hnso.getByRole('dialog', { name: 'Score corrections' });
+  await expect(timeline).toContainText('Removed trip');
+  await expect(timeline).toContainText('Team total: 8 → 7');
+  await timeline.getByLabel('Period / jam').selectOption('1:1');
+  await expect(timeline.getByText('Team total: 8 → 7')).toBeHidden();
+  await timeline.getByRole('combobox', { name: 'Team', exact: true }).selectOption('away');
+  const correction = timeline.getByRole('listitem');
+  await expect(correction).toContainText('Track Titans · P1 J1 T2');
+  await expect(correction).toContainText('Casey · Scorekeeper');
+  await expect(correction).toContainText('Team total: 2 → 3');
+  await expect(correction).toContainText('During P1 J2 · lineup');
+  await expect(correction).toContainText('Entered (UTC): Unknown');
+  await expect(correction).toContainText('Applied (UTC):');
+  await expect(correction).toContainText('Received (UTC):');
+  await expect(correction.getByText('Late', { exact: true })).toBeVisible();
+  await expect(correction.getByText('Timing uncertain')).toBeVisible();
+
+  // Lose the first response after the append commits, then verify the persisted count.
+  await hnso.route('**/score-audit/*/notes', async (route) => {
+    const response = await route.fetch();
+    expect(response.status()).toBe(201);
+    await route.abort();
+  }, { times: 1 });
+  const note = 'Confirmed with the jam referee.';
+  await correction.getByLabel('Optional note').fill(note);
+  await correction.getByRole('button', { name: 'Add note' }).click();
+  await expect(correction.getByRole('alert')).toContainText('Could not save note');
+  await correction.getByRole('button', { name: 'Add note' }).click();
+  await expect(correction.getByText(note)).toBeVisible();
+  await timeline.getByRole('button', { name: 'Close' }).click();
+  await hnso.getByRole('button', { name: 'Finalize bout' }).click();
+  const signoff = hnso.getByRole('dialog', { name: 'finalize bout' });
+  await expect(signoff.getByText(note)).toHaveCount(1);
+  await expect(signoff.getByText('Timing uncertain').first()).toBeVisible();
+  await expect(signoff.getByRole('button', { name: 'Finalize' })).toBeEnabled();
+  await signoff.getByRole('button', { name: 'Cancel' }).click();
 
   wt.write();
   assertNoQaFindings(wt);

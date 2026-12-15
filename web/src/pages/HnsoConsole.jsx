@@ -5,6 +5,7 @@ import { navigate } from '../state/navigation.js';
 import { panels, StationFrame, useStation } from './nso/Station.jsx';
 import { penaltyCodes } from './nso/Pt.jsx';
 import { roleNames, stationGroups } from './nso/roles.js';
+import { ScoreAudit } from './ScoreAudit.jsx';
 import { QrCode } from '../components/QrCode.jsx';
 import { copyReversed } from '../state/compat.js';
 import { bindDialogLightDismiss } from '../components/dialogLightDismiss.js';
@@ -521,7 +522,7 @@ function BoutRosterDialog({ dialogRef, nso, team, rows, onSubmit }) {
   );
 }
 
-function CrewHub({ ctx, boutId, code, search, onMasterChange }) {
+function CrewHub({ ctx, boutId, code, token, search, onMasterChange }) {
   const locks = useSignal(null);
   const statsbook = useSignal(null);
   const exportingStatsbook = useSignal(false);
@@ -543,6 +544,8 @@ function CrewHub({ ctx, boutId, code, search, onMasterChange }) {
   const copiedCoach = useSignal(false);
   const copyCoachTimer = useRef(null);
   const confirmFinal = useRef(null);
+  const corrections = useRef(null);
+  const review = useSignal('');
   const confirmPin = useRef(null);
   const qrDialog = useRef(null);
   const coachQrDialog = useRef(null);
@@ -817,6 +820,10 @@ function CrewHub({ ctx, boutId, code, search, onMasterChange }) {
         <button class="btn-compact" type="button" onClick={() => setView('penalties')}>
           All Penalties ({penCount})
         </button>
+        <button class="btn-compact" type="button" onClick={() => {
+          review.value = 'all';
+          corrections.current.showModal();
+        }}>Score corrections</button>
         <button
           class="btn-compact"
           type="button"
@@ -844,7 +851,10 @@ function CrewHub({ ctx, boutId, code, search, onMasterChange }) {
           <button class="btn-compact" type="button" onClick={() => removeDialog.current?.showModal()}>Remove skater</button>
         )}
         {l.status !== 'final' && (
-          <button class="btn-compact danger crew-finalize" type="button" onClick={() => confirmFinal.current.showModal()}>Finalize bout</button>
+          <button class="btn-compact danger crew-finalize" type="button" onClick={() => {
+            review.value = 'flagged';
+            confirmFinal.current.showModal();
+          }}>Finalize bout</button>
         )}
         {l.status === 'final' && (
           <button class="btn-compact primary" type="button" onClick={exportStatsbook} disabled={exportingStatsbook.value}>
@@ -988,10 +998,20 @@ function CrewHub({ ctx, boutId, code, search, onMasterChange }) {
           </div>
         </form>
       </dialog>
-      <dialog ref={confirmFinal} aria-label="finalize bout">
+      <dialog ref={corrections} aria-label="Score corrections" onClose={() => (review.value = '')}>
+        <div class="stack">
+          <div class="row">
+            <h2>Score corrections</h2>
+            <button type="button" onClick={() => corrections.current.close()}>Close</button>
+          </div>
+          {review.value === 'all' && <ScoreAudit boutId={boutId} token={token} teams={{ home: homeName, away: awayName }} />}
+        </div>
+      </dialog>
+      <dialog ref={confirmFinal} aria-label="finalize bout" onClose={() => (review.value = '')}>
         <form method="dialog" class="stack">
           <h2>Finalize the bout?</h2>
           <p>Every station is closed and the score is locked. This cannot be undone.</p>
+          {review.value === 'flagged' && <ScoreAudit boutId={boutId} token={token} teams={{ home: homeName, away: awayName }} flaggedOnly />}
           {(() => {
             const unknownCount = (ctx.nso.value?.penalties ?? []).filter((p) => p.code === '?').length;
             return unknownCount > 0 ? (
@@ -1081,7 +1101,7 @@ function Console({ code, boutId, token, search }) {
   const masterDesk = useSignal(readInitialView(search) === 'master');
   return (
     <StationFrame ctx={ctx} role="hnso" className={masterDesk.value ? 'has-master-desk' : ''}>
-      <CrewHub ctx={ctx} boutId={boutId} code={code} search={search} onMasterChange={(on) => (masterDesk.value = on)} />
+      <CrewHub ctx={ctx} boutId={boutId} code={code} token={token} search={search} onMasterChange={(on) => (masterDesk.value = on)} />
     </StationFrame>
   );
 }
