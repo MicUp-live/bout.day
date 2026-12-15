@@ -7,7 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,9 +20,11 @@ import (
 	"github.com/xuri/excelize/v2"
 
 	"jamline/internal/engine"
+	"jamline/internal/localserver"
 	"jamline/internal/service"
 	"jamline/internal/statsbook"
 	"jamline/internal/store"
+	"jamline/internal/wiring"
 )
 
 // blankTemplate stands in for the WFTDA workbook: same sheet names, empty cells, so the test pins JamLine's cell
@@ -556,6 +561,7 @@ func makeStatsbookData(g *engine.Game, officials []service.StatsbookOfficial) se
 			EventDate: "2026-12-07",
 			Status:    store.BoutFinal,
 		},
+		Rules: g.Rules(),
 		Teams: service.BoutTeams{
 			Home: service.TeamInfo{Name: "Home", Roster: []service.RosterSkater{{ID: "h1", Number: "1", Name: "H1"}, {ID: "h2", Number: "2", Name: "H2"}}},
 			Away: service.TeamInfo{Name: "Away", Roster: []service.RosterSkater{{ID: "a1", Number: "1", Name: "A1"}, {ID: "a2", Number: "2", Name: "A2"}}},
@@ -725,5 +731,178 @@ func verifyCombinedRolesAndRowLimitExport(t *testing.T) {
 	playJams(t, bigGame, 39, 1_000)
 	if _, err := statsbook.Export(blankTemplate(t), makeStatsbookData(bigGame, nil)); err == nil || !strings.Contains(err.Error(), "StatsBook needs") {
 		t.Fatalf("expected >38 jam row error, got %v", err)
+	}
+}
+
+// Story: Export recorded box trips, configured foul-outs, and expulsions into the February 2025 workbook.
+// CRG StatsbookExporter.fillBoxHead only fills headers. These rows use the elapsed service behavior
+// covered by CRG BoxTripImplTests.testStartStopTimer and WFTDA's log layout.
+func TestStatsbookExportsPenaltyBoxCustomFoulOutAndExpulsions(t *testing.T) {
+	tpl := blankTemplate(t)
+	verifyPenaltyBoxAndExpulsionsExport(t, tpl)
+	verifyZeroFoulOutLimitSuppressesFO(t, tpl)
+}
+
+func verifyPenaltyBoxAndExpulsionsExport(t *testing.T, tpl []byte) {
+	t.Helper()
+	rules := shortPeriodRules()
+	rules.FoulOutLimit = 5
+	g := newGame(t, rules)
+	homeRoster := []engine.Skater{
+		{ID: "h1", Number: "1", Name: "H1"},
+		{ID: "h2", Number: "2", Name: "H2"},
+		{ID: "h3", Number: "3", Name: "H3"},
+	}
+	awayRoster := []engine.Skater{
+		{ID: "a1", Number: "1", Name: "A1"},
+		{ID: "a2", Number: "2", Name: "A2"},
+		{ID: "a3", Number: "3", Name: "A3"},
+	}
+	must(t, g.SetTeamRoster(engine.Home, homeRoster))
+	must(t, g.SetTeamRoster(engine.Away, awayRoster))
+
+	must(t, g.StartJam(1_000))
+	j11 := engine.JamID{Period: 1, Number: 1}
+	must(t, g.SetJamLineup(j11, engine.Home, "h1", "h2", []string{"h3"}))
+	must(t, g.SetJamLineup(j11, engine.Away, "a1", "a2", []string{"a3"}))
+	_, err := g.StartBoxTrip(2_000, engine.Home, "h1", 1)
+	must(t, err)
+	for _, code := range []string{"B", "C", "D", "E", "F"} {
+		_, err = g.RecordPenalty(3_000, engine.Home, "h2", code, j11, false)
+		must(t, err)
+	}
+	_, err = g.RecordPenalty(4_000, engine.Away, "a1", "G", j11, false)
+	must(t, err)
+	must(t, g.RemoveSkaterFromPlay(5_000, engine.Away, "a1", "expulsion"))
+	must(t, g.EndJam(40_000))
+
+	subTrip, err := g.StartBoxTrip(45_000, engine.Home, "h3", 1)
+	must(t, err)
+	must(t, g.SubstituteBoxTrip(46_000, subTrip, "h1"))
+	must(t, g.StartJam(75_000))
+	must(t, g.EndJam(140_000))
+
+	must(t, g.StartJam(175_000))
+	j21 := engine.JamID{Period: 2, Number: 1}
+	must(t, g.SetJamLineup(j21, engine.Away, "a1", "a2", []string{"a3"}))
+	_, err = g.StartBoxTrip(183_000, engine.Away, "a2", 1)
+	must(t, err)
+	must(t, g.RemoveSkaterFromPlay(190_000, engine.Away, "a2", "expulsion"))
+	_, err = g.RecordPenalty(191_000, engine.Home, "h3", "EXP", j21, false)
+	must(t, err)
+	must(t, g.EndJam(195_000))
+
+	d := makeStatsbookData(g, []service.StatsbookOfficial{{Role: service.RolePBT, Name: "Quinn"}})
+	d.Teams.Home.ColorHex = "#112233"
+	d.Teams.Away.ColorHex = "#ddeeff"
+	d.Teams.Home.Roster = append(d.Teams.Home.Roster, service.RosterSkater{ID: "h3", Number: "3", Name: "H3"})
+	d.Teams.Away.Roster = append(d.Teams.Away.Roster, service.RosterSkater{ID: "a3", Number: "3", Name: "A3"})
+
+	xlsx, err := statsbook.Export(tpl, d)
+	must(t, err)
+	f, err := excelize.OpenReader(bytes.NewReader(xlsx))
+	must(t, err)
+	defer f.Close()
+
+	for ref, want := range map[string]string{
+		"Penalty Box!L1": "Quinn", "Penalty Box!AC1": "Quinn", "Penalty Box!L44": "Quinn", "Penalty Box!AC44": "Quinn",
+		"Penalty Box!A4": "1", "Penalty Box!B4": "1", "Penalty Box!C4": "", "Penalty Box!D4": "#112233",
+		"Penalty Box!E4": "1", "Penalty Box!F4": "J", "Penalty Box!G4": "0:00", "Penalty Box!H4": "0:20", "Penalty Box!I4": "0:30", "Penalty Box!J4": "",
+		"Penalty Box!A5": "1", "Penalty Box!B5": "2", "Penalty Box!C5": "X", "Penalty Box!E5": "3/1", "Penalty Box!F5": "B", "Penalty Box!I5": "0:30",
+		"Penalty Box!R47": "2", "Penalty Box!S47": "1", "Penalty Box!T47": "", "Penalty Box!U47": "#ddeeff",
+		"Penalty Box!V47": "2", "Penalty Box!W47": "P", "Penalty Box!X47": "0:00", "Penalty Box!Y47": "", "Penalty Box!Z47": "", "Penalty Box!AA47": "0:12",
+		"Penalties!F6": "F", "Penalties!F7": "1", "Penalties!K6": "FO", "Penalties!K7": "1",
+		"Penalties!Q4": "G", "Penalties!Z4": "G", "Penalties!Z5": "1",
+		"Penalties!BB6": "EXP", "Penalties!BB7": "1",
+		"Penalties!AD8": "EXP", "Penalties!AM8": "EXP", "Penalties!AM9": "1",
+	} {
+		sheet, cell, _ := strings.Cut(ref, "!")
+		if got, err := f.GetCellValue(sheet, cell); err != nil || got != want {
+			t.Errorf("%s = %q (err=%v), want %q", ref, got, err, want)
+		}
+	}
+}
+
+func verifyZeroFoulOutLimitSuppressesFO(t *testing.T, tpl []byte) {
+	t.Helper()
+	rules := engine.StandardFlatTrackRules()
+	rules.FoulOutLimit = 0
+	g := newGame(t, rules)
+	must(t, g.SetTeamRoster(engine.Home, []engine.Skater{{ID: "h1", Number: "1", Name: "H1"}}))
+	must(t, g.StartJam(1_000))
+	j1 := engine.JamID{Period: 1, Number: 1}
+	for _, code := range []string{"B", "C", "D", "E", "F", "G", "H", "X"} {
+		_, err := g.RecordPenalty(2_000, engine.Home, "h1", code, j1, false)
+		must(t, err)
+	}
+	must(t, g.EndJam(10_000))
+
+	xlsx, err := statsbook.Export(tpl, makeStatsbookData(g, nil))
+	must(t, err)
+	f, err := excelize.OpenReader(bytes.NewReader(xlsx))
+	must(t, err)
+	defer f.Close()
+
+	if got, _ := f.GetCellValue("Penalties", "I4"); got != "X" {
+		t.Fatalf("8th penalty (I4) = %q, want X", got)
+	}
+	if fo, _ := f.GetCellValue("Penalties", "K4"); fo != "" {
+		t.Fatalf("FoulOutLimit=0 must leave FO/EXP (K4) blank, got %q", fo)
+	}
+}
+
+// Story: both the S3 presigned GET link and localserver's StatsBook route serve Content-Disposition with statsbook.Filename(...).
+func TestStatsbookPresignedDownloadUsesWFTDAFilename(t *testing.T) {
+	clock := newTestClock()
+	q := &fakeQueue{}
+	awsClient, _ := fakeAWS(t, "")
+	s3Objs := wiring.NewS3Objects(awsClient, "site", "books")
+	b := newBackendWith(t, func(c *service.Config, _ *service.HandlerConfig) {
+		c.Now, c.Objects, c.Statsbooks = clock.Now, s3Objs, q
+		c.StatsbookTemplateFallback = true
+	})
+	o := b.newOwner(t)
+	var bout service.BoutView
+	o.into(o.post("/api/bouts", map[string]any{
+		"home_team_id": o.home.ID, "away_team_id": o.away.ID, "event_date": "2026-12-14",
+		"ruleset_overrides": map[string]any{"Periods": 1, "PeriodDurationMs": 60000},
+	}), &bout)
+	sbo := o.claim(t, bout, "sbo", "desk", "Alex")
+	b.command(t, sbo, bout.ID, service.Command{Type: "start_jam"})
+	clock.advance(70 * time.Second)
+	b.command(t, sbo, bout.ID, service.Command{Type: "end_jam"})
+	if r := o.post("/api/bouts/"+bout.ID+"/finalize", map[string]string{}); r.status != http.StatusOK {
+		t.Fatalf("finalize: %d %s", r.status, r.raw)
+	}
+
+	data, err := b.svc.StatsbookData(context.Background(), bout.ID)
+	must(t, err)
+	wantName := statsbook.Filename(data)
+	wantDisp := `attachment; filename="` + wantName + `"`
+
+	worker := &statsbook.Worker{Service: b.svc, Objects: awsClient, Bucket: "books", Template: blankTemplate(t)}
+	must(t, worker.Export(context.Background(), q.jobs[0]))
+
+	var st service.StatsbookStatus
+	o.into(o.get("/api/bouts/"+bout.ID+"/statsbook"), &st)
+	parsed, err := url.Parse(st.URL)
+	must(t, err)
+	if got := parsed.Query().Get("response-content-disposition"); got != wantDisp {
+		t.Fatalf("presigned response-content-disposition = %q, want %q", got, wantDisp)
+	}
+
+	localObjs := localserver.NewLocalObjects(t.TempDir(), nil)
+	localKey := "statsbooks/" + bout.ID + "/tok/" + wantName
+	must(t, localObjs.PutObject(context.Background(), "", localKey, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", []byte("xlsx")))
+	localURL, err := localObjs.PresignStatsbookDownload(context.Background(), localKey)
+	must(t, err)
+	mux := http.NewServeMux()
+	localObjs.RegisterRoutes(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, localURL, nil))
+	disposition, params, err := mime.ParseMediaType(rec.Header().Get("Content-Disposition"))
+	must(t, err)
+	if rec.Code != http.StatusOK || disposition != "attachment" || params["filename"] != wantName {
+		t.Fatalf("localserver download status=%d Content-Disposition=%q, want attachment named %q", rec.Code, rec.Header().Get("Content-Disposition"), wantName)
 	}
 }

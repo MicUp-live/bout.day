@@ -4,7 +4,13 @@ import { pinnedTeam } from './roles.js';
 import { useResponsiveTablist } from './useResponsiveTablist.js';
 import { ariaShortcuts, SCORE_GROUP, useKeymap } from '../../state/keybindings.js';
 import { ShortcutsButton } from '../../components/KeybindingsDialog.jsx';
+import { bindDialogLightDismiss } from '../../components/dialogLightDismiss.js';
+import { copyReversed } from '../../state/compat.js';
 import { maxTripPoints, rulesOf } from '../../state/rules.js';
+
+function tripHeaderLabel(tripNum, immediate) {
+  return tripNum === 1 && !immediate ? 'Init' : `T${tripNum}`;
+}
 
 function formatTripCell(t, tripNum, tripsLen, starPassTrip, immediate) {
   const before = t.before_star_pass ?? 0;
@@ -19,7 +25,7 @@ function formatTripCell(t, tripNum, tripsLen, starPassTrip, immediate) {
   return isSP ? `${pts}★` : String(pts);
 }
 
-function TripTable({ s, teams, team }) {
+function TripTable({ s, teams, team, onCorrectTrip }) {
   const wrapRef = useRef(null);
   const sides = team ? [team] : ['home', 'away'];
   const rows = sides.map((side) => {
@@ -45,7 +51,7 @@ function TripTable({ s, teams, team }) {
           <tr>
             <th scope="col" class="trip-team-col">Team</th>
             {Array.from({ length: maxTrips }, (_, i) => (
-              <th key={i} scope="col">{i === 0 && !immediate ? 'Init' : `T${i + 1}`}</th>
+              <th key={i} scope="col">{tripHeaderLabel(i + 1, immediate)}</th>
             ))}
           </tr>
         </thead>
@@ -55,19 +61,34 @@ function TripTable({ s, teams, team }) {
               <th scope="row" class="trip-team-col">{info?.name ?? side}</th>
               {Array.from({ length: maxTrips }, (_, i) => {
                 const tripNum = i + 1;
+                const firstTrip = jam?.first_trip || 1;
                 const active = i === trips.length - 1;
-                const hasTrip = i < trips.length;
+                const hasTrip = i < trips.length && tripNum >= firstTrip;
                 const isSP = (jam?.star_pass_trip ?? 0) === tripNum;
+                const editable = Boolean(onCorrectTrip && hasTrip && !active);
                 let cellClass = 'trip-cell is-empty';
                 if (active) cellClass = 'trip-cell is-active';
+                else if (editable) cellClass = 'trip-cell is-editable';
                 else if (hasTrip) cellClass = 'trip-cell';
+                const text = hasTrip ? formatTripCell(trips[i], tripNum, trips.length, jam?.star_pass_trip ?? 0, immediate) : '—';
                 return (
                   <td
                     key={i}
                     class={cellClass}
                     data-star-pass={isSP ? 'true' : undefined}
                   >
-                    {hasTrip ? formatTripCell(trips[i], tripNum, trips.length, jam?.star_pass_trip ?? 0, immediate) : '—'}
+                    {editable ? (
+                      <button
+                        type="button"
+                        class="trip-cell-btn"
+                        aria-label={`Correct ${info?.name ?? side} ${tripHeaderLabel(tripNum, immediate)}`}
+                        onClick={() => onCorrectTrip(side, tripNum)}
+                      >
+                        {text}
+                      </button>
+                    ) : (
+                      text
+                    )}
                   </td>
                 );
               })}
@@ -183,32 +204,205 @@ function TeamScorer({ ctx, s, team, info, compact, tabId, panelId }) {
   );
 }
 
+function buildJamHistory(s, nso) {
+  const list = (nso?.jam_scores ?? []).map((j) => ({ ...j }));
+  if (s.jam > 0 && (s.teams?.home?.jam || s.teams?.away?.jam)) {
+    const live = {
+      period: s.period,
+      jam: s.jam,
+      immediate_scoring: Boolean(s.in_overtime || s.in_sudden_scoring),
+      home: s.teams?.home?.jam ?? { trips: [], points: 0 },
+      away: s.teams?.away?.jam ?? { trips: [], points: 0 },
+    };
+    const idx = list.findIndex((j) => j.period === s.period && j.jam === s.jam);
+    if (idx >= 0) list[idx] = live;
+    else list.push(live);
+  }
+  return copyReversed(list);
+}
+
+function defaultCorrectionTarget(jams, team) {
+  const [current, previous] = jams;
+  const score = current[team];
+  const last = score?.trips?.length ?? 0;
+  const first = score?.first_trip || 1;
+  if (last > first) {
+    return { period: current.period, jam: current.jam, team, trip: last - 1 };
+  }
+  const target = previous ?? current;
+  return { period: target.period, jam: target.jam, team, trip: target[team]?.trips?.length };
+}
+
+function CorrectionPoints({ label, points, cap, onSelect }) {
+  return (
+    <div class="stack" role="group" aria-label={label}>
+      <span>{label}</span>
+      <div class="nso-grid points" style={{ '--trip-cols': cap + 1 }}>
+        {Array.from({ length: cap + 1 }, (_, n) => (
+          <button key={n} type="button" aria-pressed={points === n} onClick={() => onSelect(n)}>{n}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function TripCorrectionDialog({ id, dialogRef, ctx, s, jams, teams, pinnedSide, draft }) {
+  const d = draft.value;
+  const selected = jams.find((j) => j.period === d?.period && j.jam === d?.jam);
+  const side = pinnedSide ?? d?.team;
+  const teamJam = selected?.[side];
+  const trips = teamJam?.trips ?? [];
+  const first = teamJam?.first_trip || 1;
+  const trip = d?.trip ?? trips.length;
+  const saved = trip >= first ? trips[trip - 1] : undefined;
+  const points = d?.points ?? saved;
+  const starPass = teamJam?.star_pass_trip ?? 0;
+  const beforePass = !starPass || trip <= starPass;
+  const afterPass = starPass > 0 && trip >= starPass;
+  const cap = maxTripPoints(rulesOf(s));
+  const updatePoints = (field, n) => {
+    draft.value = { ...d, trip, points: { ...points, [field]: n } };
+  };
+  const submit = (e) => {
+    e.preventDefault();
+    if (!saved || !d.points) return;
+    void ctx.send({
+      type: 'correct_trip_score', team: side, period: d.period, jam: d.jam, trip, points,
+    }).then(() => ctx.refresh());
+    dialogRef.current?.close();
+  };
+
+  return (
+    <dialog ref={bindDialogLightDismiss(dialogRef)} class="sk-correct-dialog" aria-labelledby={`${id}-correct-title`} closedby="any">
+      <form class="stack" onSubmit={submit}>
+        <h2 id={`${id}-correct-title`}>Correct trip score</h2>
+        <div class="stack">
+          <label for={`${id}-correct-jam`}>Jam</label>
+          <select id={`${id}-correct-jam`} value={selected ? `${selected.period}:${selected.jam}` : ''} onChange={(e) => {
+            const [period, jam] = e.currentTarget.value.split(':').map(Number);
+            draft.value = { period, jam, team: side };
+          }}>
+            <option value="" disabled>Choose a jam</option>
+            {jams.map((j) => (
+              <option key={`${j.period}:${j.jam}`} value={`${j.period}:${j.jam}`}>
+                Period {j.period} · Jam {j.jam}{j.period === s.period && j.jam === s.jam ? ' (current)' : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+        {!pinnedSide && (
+          <div class="stack">
+            <label for={`${id}-correct-team`}>Team</label>
+            <select id={`${id}-correct-team`} value={side ?? ''} onChange={(e) => {
+              draft.value = { period: d.period, jam: d.jam, team: e.currentTarget.value };
+            }}>
+              {['home', 'away'].map((t) => <option key={t} value={t}>{teams?.[t]?.name ?? t}</option>)}
+            </select>
+          </div>
+        )}
+        {trips.length >= first ? (
+          <div class="stack">
+            <label for={`${id}-correct-trip`}>Trip</label>
+            <select id={`${id}-correct-trip`} value={saved ? String(trip) : ''} onChange={(e) => {
+              draft.value = { period: d.period, jam: d.jam, team: side, trip: Number(e.currentTarget.value) };
+            }}>
+              <option value="" disabled>Choose a trip</option>
+              {trips.slice(first - 1).map((score, i) => {
+                const n = first + i;
+                return (
+                  <option key={n} value={n}>
+                    {tripHeaderLabel(n, selected.immediate_scoring)} · {formatTripCell(score, n, trips.length, starPass, selected.immediate_scoring)}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+        ) : (
+          selected && <p class="muted">No recorded trips for this jam.</p>
+        )}
+        {saved && beforePass && (
+          <CorrectionPoints label={afterPass ? 'Before star pass' : 'Trip points'} points={points.before_star_pass} cap={cap}
+            onSelect={(n) => updatePoints('before_star_pass', n)} />
+        )}
+        {saved && afterPass && (
+          <CorrectionPoints label="After star pass" points={points.after_star_pass} cap={cap}
+            onSelect={(n) => updatePoints('after_star_pass', n)} />
+        )}
+        <div class="row sk-correct-actions">
+          <button type="button" class="btn-compact" onClick={() => dialogRef.current?.close()}>Cancel</button>
+          <button type="submit" class="primary btn-compact" disabled={!saved || !d?.points}>Save correction</button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
 // Sk handles either a single-team scoresheet (sk1/sk2) or a dual-team quick-score console (sk) for solo scorekeepers.
 export function Sk({ ctx, role, readOnly = false, embedded = false }) {
   const activeTeam = useSignal('home');
+  const correctDialog = useRef(null);
+  const correctDraft = useSignal(null);
   const s = ctx.store.state.value;
   const team = pinnedTeam[role];
   const id = useId();
   const tabs = useResponsiveTablist(Boolean(s && !team));
   useKeymap(team ? teamKeyHandlers(ctx, team) : { ...teamKeyHandlers(ctx, 'home'), ...teamKeyHandlers(ctx, 'away') }, { enabled: !readOnly });
   if (!s) return null;
-  const shortcuts = !embedded && <div key="shortcuts" class="row sk-shortcuts"><ShortcutsButton groups={[SCORE_GROUP]} /></div>;
-  const teams = ctx.nso.value?.teams;
+  const nso = ctx.nso.value;
+  const teams = nso?.teams;
+  const jams = readOnly ? [] : buildJamHistory(s, nso);
+  const canCorrect = !readOnly && jams.length > 0;
+
+  const openCorrect = (target) => {
+    void ctx.refresh?.();
+    correctDraft.value = target ?? defaultCorrectionTarget(jams, team ?? activeTeam.value);
+    correctDialog.current?.showModal();
+  };
+
+  const openCurrentJamTrip = !readOnly
+    ? (side, tripNum) => openCorrect({ period: s.period, jam: s.jam, team: side, trip: tripNum })
+    : undefined;
+
+  const tools = (canCorrect || !embedded) && (
+    <div key="shortcuts" class="row sk-shortcuts">
+      {canCorrect && (
+        <button type="button" class="btn-compact" aria-haspopup="dialog" onClick={() => openCorrect()}>
+          Correct trip
+        </button>
+      )}
+      {!embedded && <ShortcutsButton groups={[SCORE_GROUP]} />}
+    </div>
+  );
+  const dialog = canCorrect && (
+    <TripCorrectionDialog
+      id={id}
+      dialogRef={correctDialog}
+      ctx={ctx}
+      s={s}
+      jams={jams}
+      teams={teams}
+      pinnedSide={team}
+      draft={correctDraft}
+    />
+  );
+
   if (team) {
     const jam = s.teams?.[team]?.jam;
     if (!jam || s.jam === 0) {
       return (
         <section class="stack" aria-label="scoring">
           <p class="muted">Waiting for the first jam.</p>
-          {shortcuts}
+          {tools}
+          {dialog}
         </section>
       );
     }
     return (
       <section class="stack" aria-label="scoring">
-        <TripTable s={s} teams={teams} team={team} />
+        <TripTable s={s} teams={teams} team={team} onCorrectTrip={openCurrentJamTrip} />
         <TeamScorer ctx={ctx} s={s} team={team} info={teams?.[team]} compact={false} />
-        {shortcuts}
+        {tools}
+        {dialog}
       </section>
     );
   }
@@ -227,7 +421,7 @@ export function Sk({ ctx, role, readOnly = false, embedded = false }) {
   };
   return (
     <div class="stack">
-      <TripTable s={s} teams={teams} />
+      <TripTable s={s} teams={teams} onCorrectTrip={openCurrentJamTrip} />
       <section class="dual-scorer" aria-label="scoring" data-active-team={activeTeam.value}>
       <div ref={tabs.ref} class="sk-team-tabs" role="tablist" tabIndex={-1} aria-label="scorekeeper team" onKeyDown={onTabKeyDown}>
         {sideOrder.map((t) => (
@@ -255,7 +449,8 @@ export function Sk({ ctx, role, readOnly = false, embedded = false }) {
           panelId={`${id}-panel-${t}`} tabId={tabs.visible ? `${id}-tab-${t}` : undefined} />
       ))}
       </section>
-      {shortcuts}
+      {tools}
+      {dialog}
     </div>
   );
 }

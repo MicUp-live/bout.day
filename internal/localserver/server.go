@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net/http"
 	"os"
 	"path"
@@ -287,6 +288,9 @@ func (o *LocalObjects) RegisterRoutes(mux *http.ServeMux) {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
+		}
+		if strings.HasSuffix(r.URL.Path, ".xlsx") {
+			w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(r.URL.Path)}))
 		}
 		statsbooks.ServeHTTP(w, r)
 	}))

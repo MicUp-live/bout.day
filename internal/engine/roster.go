@@ -32,6 +32,7 @@ type Skater struct {
 	Alternate      bool
 	FouledOut      bool
 	Expelled       bool
+	ExpelledJam    JamID
 	SafetyRemoved  bool
 	InjurySitOut   int
 	PeriodInjuries int
@@ -56,6 +57,7 @@ type jamLineup struct {
 type unrosteredStatus struct {
 	FouledOut         bool
 	Expelled          bool
+	ExpelledJam       JamID
 	SafetyRemoved     bool
 	InjurySitOut      int
 	PeriodInjuries    int
@@ -113,7 +115,7 @@ func validateRosterEntries(skaters []Skater) error {
 
 func (s Skater) status() unrosteredStatus {
 	return unrosteredStatus{
-		FouledOut: s.FouledOut, Expelled: s.Expelled, SafetyRemoved: s.SafetyRemoved,
+		FouledOut: s.FouledOut, Expelled: s.Expelled, ExpelledJam: s.ExpelledJam, SafetyRemoved: s.SafetyRemoved,
 		InjurySitOut: s.InjurySitOut, PeriodInjuries: s.PeriodInjuries,
 		RemovedPeriod: s.RemovedPeriod, injuryRecordedJam: s.injuryRecordedJam,
 	}
@@ -122,6 +124,9 @@ func (s Skater) status() unrosteredStatus {
 func mergeStatusFlags(s *Skater, prev unrosteredStatus) {
 	s.FouledOut = s.FouledOut || prev.FouledOut
 	s.Expelled = s.Expelled || prev.Expelled
+	if s.ExpelledJam == (JamID{}) {
+		s.ExpelledJam = prev.ExpelledJam
+	}
 	s.SafetyRemoved = s.SafetyRemoved || prev.SafetyRemoved
 	if s.InjurySitOut == 0 {
 		s.InjurySitOut = prev.InjurySitOut
@@ -219,12 +224,15 @@ func (g *Game) RemoveSkaterFromPlay(serverNowMs int64, team TeamSide, skaterID, 
 	if skaterID == "" {
 		return ErrUnknownSkater
 	}
+	var expJam JamID
 	switch reason {
-	case "foul_out", "expulsion", "safety":
+	case "expulsion":
+		expJam = g.currentJamID()
+	case "foul_out", "safety":
 	default:
 		return ErrInvalidRemovalReason
 	}
-	g.markRemoved(team, skaterID, reason)
+	g.markRemoved(team, skaterID, reason, expJam)
 	g.markOpenTripsRemoved(serverNowMs, team, skaterID)
 	g.lastCommandMs = serverNowMs
 	return nil
@@ -295,13 +303,14 @@ func (g *Game) findSkater(team TeamSide, skaterID string) (*Skater, bool) {
 	return nil, false
 }
 
-func (g *Game) markRemoved(team TeamSide, skaterID, reason string) {
+func (g *Game) markRemoved(team TeamSide, skaterID, reason string, expJam JamID) {
 	if s, ok := g.findSkater(team, skaterID); ok {
 		switch reason {
 		case "foul_out":
 			s.FouledOut = true
 		case "expulsion":
 			s.Expelled = true
+			s.ExpelledJam = expJam
 		case "safety":
 			s.SafetyRemoved = true
 		}
@@ -316,6 +325,7 @@ func (g *Game) markRemoved(team TeamSide, skaterID, reason string) {
 		st.FouledOut = true
 	case "expulsion":
 		st.Expelled = true
+		st.ExpelledJam = expJam
 	case "safety":
 		st.SafetyRemoved = true
 	}

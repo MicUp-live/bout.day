@@ -30,3 +30,9 @@ Keep `appsync-auth` `authorizer_result_ttl_in_seconds = 0`: the Lambda authorize
 - [x] Penalty watermark clamping: stop advancing `g.lastCommandMs` on `RecordPenalty`, `EditPenalty`, and `RemovePenalty` in `internal/engine/penalty.go` so PT taps never clamp delayed SBO clock taps.
 - [x] Optimistic star pass: handle `record_star_pass` in `web/src/state/optimisticReducer.js` matching `engine.Game.RecordStarPass`.
 - [x] Co-HNSO sponsor ownership: validate and write bout sponsors against `bout.OwnerID` in `UpdateBout` and `SetBoutSponsors` (`internal/service/owner.go`).
+
+## Batch 2 — Scorekeeper Trip Correction and StatsBook Export [done]
+
+- [x] Correct recorded trips and prior jams from the Scorekeeper console.
+- [x] Export Penalty Box trips, ruleset-specific foul-outs, and expulsions.
+- [x] Serve StatsBook downloads with the generated workbook filename.

@@ -199,6 +199,44 @@ test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeou
   await expect(sbo.page.getByRole('button', { name: 'Start jam' })).toHaveAttribute('aria-keyshortcuts', 'F13');
   await pressDeckKey(sbo.page, 'F13');
   await expect(arena.getByText(/Period 1 · Jam 2 · Jam/)).toBeVisible();
+  await expect(sk.page.getByText(/Period 1 · Jam 2 · Jam/)).toBeVisible();
+
+  const skCommands = [];
+  sk.page.on('request', (req) => {
+    if (req.method() === 'POST' && req.url().endsWith('/commands')) {
+      skCommands.push(req.postDataJSON());
+    }
+  });
+  await homeCard.getByRole('button', { name: 'Next trip' }).click();
+  await homeCard.getByRole('button', { name: '3', exact: true }).click();
+  await homeCard.getByRole('button', { name: 'Next trip' }).click();
+  await homeCard.getByRole('button', { name: '1', exact: true }).click();
+  await expect(arena.getByTestId('score-home')).toHaveText('8');
+
+  await sk.page.getByRole('button', { name: /Correct .* T2/ }).click();
+  const correctDialog = sk.page.getByRole('dialog', { name: 'Correct trip score' });
+  await expect(correctDialog).toBeVisible();
+  await correctDialog.getByRole('group', { name: 'Trip points' }).getByRole('button', { name: '2', exact: true }).click();
+  await correctDialog.getByRole('button', { name: 'Save correction' }).click();
+  await expect(arena.getByTestId('score-home')).toHaveText('7');
+
+  await sk.page.getByRole('button', { name: 'Correct trip' }).click();
+  await expect(correctDialog).toBeVisible();
+  await correctDialog.getByLabel('Jam').selectOption('1:1');
+  await correctDialog.getByLabel('Team').selectOption('away');
+  await correctDialog.getByLabel('Trip', { exact: true }).selectOption('2');
+  await correctDialog.getByRole('group', { name: 'Trip points' }).getByRole('button', { name: '3', exact: true }).click();
+  await wt.step(
+    'Correct a recorded trip',
+    { 'sk-correction': sk.page },
+    {
+      summary: 'Tap an earlier trip in the scoresheet or open Correct trip. Choose the jam, team, and trip. Enter the corrected points and save.',
+      roles: ['scorekeeper'],
+    },
+  );
+  await correctDialog.getByRole('button', { name: 'Save correction' }).click();
+  await expect(arena.getByTestId('score-away')).toHaveText('3');
+  expect(skCommands.filter((c) => c?.type === 'correct_trip_score')).toHaveLength(2);
 
   wt.write();
   assertNoQaFindings(wt);

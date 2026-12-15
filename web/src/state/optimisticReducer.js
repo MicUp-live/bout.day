@@ -36,7 +36,7 @@ function applyScoreOptimistic(state, cmd) {
   else if (cmd.type === 'advance_trip') {
     ensureTrips(jam, Math.max(1, jam.trips?.length ?? 0));
     if (cmd.trip === jam.trips.length) jam.trips.push({ before_star_pass: 0, after_star_pass: 0 });
-  } else if (cmd.type === 'set_trip_score' && cmd.trip >= 1) {
+  } else if ((cmd.type === 'set_trip_score' || cmd.type === 'correct_trip_score') && cmd.trip >= 1) {
     ensureTrips(jam, cmd.trip);
     jam.trips[cmd.trip - 1] = { ...cmd.points };
     const points = jam.trips.reduce((n, t) => n + (t.before_star_pass ?? 0) + (t.after_star_pass ?? 0), 0);
@@ -92,6 +92,7 @@ export function applyOptimistic(state, cmd, at) {
     case 'set_calloff':
     case 'advance_trip':
     case 'set_trip_score':
+    case 'correct_trip_score':
     case 'record_star_pass':
       return applyScoreOptimistic(s, cmd) ?? state;
     default:

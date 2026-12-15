@@ -17,9 +17,10 @@ import (
 )
 
 const (
-	jamRowsPerPeriod = 38
-	maxRosterRows    = 20
-	maxPenaltyNumber = 9
+	jamRowsPerPeriod    = 38
+	maxBoxRowsPerPeriod = 40
+	maxRosterRows       = 20
+	maxPenaltyNumber    = 9
 
 	sheetIGRF       = "IGRF"
 	sheetScore      = "Score"
@@ -34,6 +35,8 @@ const (
 
 // periodFirstRow is the first jam row of each period on Score and Lineups (Excel rows 4 and 46).
 var periodFirstRow = [2]int{4, 46}
+
+var boxPeriodFirstRow = [2]int{4, 47}
 
 var igrfRole = map[string]string{
 	service.RoleSBO:  "ScoreBoard Operator",
@@ -109,6 +112,7 @@ func Export(template []byte, d service.StatsbookData) ([]byte, error) {
 		return nil, err
 	}
 	fillPenalties(w, d)
+	fillPenaltyBox(w, d, numbers)
 	if w.err != nil {
 		return nil, w.err
 	}
@@ -187,8 +191,10 @@ func fillIGRF(w *writer, d service.StatsbookData, names map[string][]string) {
 	}
 	w.set(sheetPenalties, 13, 1, first(slices.Concat(names[service.RolePT1], names[service.RolePT])))
 	w.set(sheetPenalties, 41, 1, first(slices.Concat(names[service.RolePT2], names[service.RolePT])))
-	w.set(sheetPenaltyBox, 11, 1, first(names[service.RolePBT]))
-	w.set(sheetPenaltyBox, 28, 1, first(names[service.RolePBT]))
+	for _, row := range []int{1, 44} {
+		w.set(sheetPenaltyBox, 11, row, first(names[service.RolePBT]))
+		w.set(sheetPenaltyBox, 28, row, first(names[service.RolePBT]))
+	}
 }
 
 func sortedRoster(src []service.RosterSkater) []service.RosterSkater {
@@ -397,17 +403,16 @@ func fillLineupsTeamJam(w *writer, c, row int, starPassed bool, jammer, pivot st
 	}
 }
 
-// fillPenalties mirrors CRG fillPenalties: one row pair per rostered skater in number order, the nth penalty in column n
-// (period 2 shifted 28 columns, away 15), and a seventh-penalty foul-out repeated as FO in the FO/EXP column.
 func fillPenalties(w *writer, d service.StatsbookData) {
-	fillTeamPenalties(w, 0, d.Teams.Home, d.Game.SkaterPenalties(engine.Home))
-	fillTeamPenalties(w, 1, d.Teams.Away, d.Game.SkaterPenalties(engine.Away))
+	limit := d.Rules.FoulOutLimit
+	fillTeamPenalties(w, 0, d.Teams.Home, limit, d.Game.SkaterPenalties(engine.Home), d.Game.TeamRoster(engine.Home))
+	fillTeamPenalties(w, 1, d.Teams.Away, limit, d.Game.SkaterPenalties(engine.Away), d.Game.TeamRoster(engine.Away))
 }
 
-func fillTeamPenalties(w *writer, teamIdx int, team service.TeamInfo, penalties []engine.PenaltyRecord) {
+func fillTeamPenalties(w *writer, teamIdx int, team service.TeamInfo, foulOutLimit int, penalties []engine.PenaltyRecord, roster []engine.Skater) {
 	rowOf := rosterPenaltyRowMap(team.Roster)
 	count := map[string]int{}
-	var foul []engine.PenaltyRecord
+	expulsions := map[string]engine.JamID{}
 	for _, p := range penalties {
 		row, ok := rowOf[p.SkaterID]
 		if !ok || p.Jam.Period < 1 || p.Jam.Period > 2 {
@@ -415,21 +420,61 @@ func fillTeamPenalties(w *writer, teamIdx int, team service.TeamInfo, penalties 
 		}
 		count[p.SkaterID]++
 		n := count[p.SkaterID]
-		if n == 7 {
-			foul = append(foul, p)
+		if foulOutLimit > 0 && n == foulOutLimit {
+			writeFOEXP(w, teamIdx, row, p.Jam, "FO")
 		}
-		if n > maxPenaltyNumber {
+		if p.Code == "EXP" {
+			expulsions[p.SkaterID] = p.Jam
+		}
+		if n <= maxPenaltyNumber {
+			col := n + 15*teamIdx + 28*(p.Jam.Period-1)
+			w.set(sheetPenalties, col, row, p.Code)
+			w.set(sheetPenalties, col, row+1, p.Jam.Number)
+		}
+	}
+	for id, jam := range expulsions {
+		writeFOEXP(w, teamIdx, rowOf[id], jam, "EXP")
+	}
+	for _, skater := range roster {
+		row, ok := rowOf[skater.ID]
+		if !ok || !skater.Expelled {
 			continue
 		}
-		col := n + 15*teamIdx + 28*(p.Jam.Period-1)
-		w.set(sheetPenalties, col, row, p.Code)
-		w.set(sheetPenalties, col, row+1, p.Jam.Number)
+		if _, explicit := expulsions[skater.ID]; explicit {
+			continue
+		}
+		writeFOEXP(w, teamIdx, row, skater.ExpelledJam, expulsionCode(skater, penalties))
 	}
-	for _, p := range foul {
-		col := 10 + 15*teamIdx + 28*(p.Jam.Period-1)
-		w.set(sheetPenalties, col, rowOf[p.SkaterID], "FO")
-		w.set(sheetPenalties, col, rowOf[p.SkaterID]+1, p.Jam.Number)
+}
+
+func writeFOEXP(w *writer, teamIdx, row int, jam engine.JamID, code string) {
+	if jam.Period > 2 {
+		return
 	}
+	// Older snapshots can identify an expulsion without its jam.
+	col := 10 + 15*teamIdx + 28*(max(1, jam.Period)-1)
+	w.set(sheetPenalties, col, row, code)
+	if jam.Number > 0 {
+		w.set(sheetPenalties, col, row+1, jam.Number)
+	}
+}
+
+func expulsionCode(skater engine.Skater, penalties []engine.PenaltyRecord) string {
+	// Removal does not identify a specific penalty. Use a code only if the recorded penalties agree.
+	var code string
+	for _, p := range penalties {
+		if p.SkaterID != skater.ID || p.Jam != skater.ExpelledJam || p.Code == "" || p.Code == "?" {
+			continue
+		}
+		if code != "" && code != p.Code {
+			return "EXP"
+		}
+		code = p.Code
+	}
+	if code == "" {
+		return "EXP"
+	}
+	return code
 }
 
 func rosterPenaltyRowMap(src []service.RosterSkater) map[string]int {
@@ -439,4 +484,106 @@ func rosterPenaltyRowMap(src []service.RosterSkater) map[string]int {
 		rowOf[sk.ID] = 4 + 2*j
 	}
 	return rowOf
+}
+
+func fillPenaltyBox(w *writer, d service.StatsbookData, numbers [2]map[string]string) {
+	atMs := d.Game.LastCommandMs()
+	jams := d.Game.JamIDs()
+	used := [2][2]int{}
+	for _, t := range d.Game.BoxTrips(atMs) {
+		teamIdx, team := 0, d.Teams.Home
+		if t.Team == engine.Away {
+			teamIdx, team = 1, d.Teams.Away
+		}
+		jam := boxTripSheetJam(t, jams)
+		if jam.Period < 1 || jam.Period > 2 {
+			continue
+		}
+		p := jam.Period - 1
+		if used[p][teamIdx] >= maxBoxRowsPerPeriod {
+			continue
+		}
+		row := boxPeriodFirstRow[p] + used[p][teamIdx]
+		used[p][teamIdx]++
+		fillPenaltyBoxRow(w, 17*teamIdx, row, jam, t, team, numbers[teamIdx], d.Rules.PenaltyStandingCueMs, atMs)
+	}
+}
+
+func fillPenaltyBoxRow(w *writer, base, row int, jam engine.JamID, t engine.BoxTrip, team service.TeamInfo, nums map[string]string, cueMs, atMs int64) {
+	teamLabel := team.ColorHex
+	if teamLabel == "" {
+		teamLabel = team.Name
+	}
+	w.set(sheetPenaltyBox, base, row, jam.Period)
+	w.set(sheetPenaltyBox, base+1, row, max(1, jam.Number))
+	w.set(sheetPenaltyBox, base+2, row, mark(t.StartedBetweenJams))
+	w.set(sheetPenaltyBox, base+3, row, teamLabel)
+	w.set(sheetPenaltyBox, base+4, row, boxSkaterNumber(t, nums))
+	w.set(sheetPenaltyBox, base+5, row, boxPositionCode(t.Role))
+	// Anchor a separate elapsed stopwatch at each seating because BoxTrips store service time only.
+	w.set(sheetPenaltyBox, base+6, row, "0:00")
+	served := t.DurationMs - t.RemainingMs(atMs)
+	standAt := max(int64(0), t.DurationMs-cueMs)
+	if cueMs > 0 && served >= standAt && served > 0 {
+		w.set(sheetPenaltyBox, base+7, row, formatBoxClock(standAt))
+	}
+	if t.Ended {
+		w.set(sheetPenaltyBox, base+8, row, formatBoxClock(served))
+	} else {
+		w.set(sheetPenaltyBox, base+9, row, formatBoxClock(served))
+	}
+}
+
+// Per the WFTDA StatsBook Manual, a skater seated between jams is logged under the upcoming jam with Btwn Jams marked X.
+func boxTripSheetJam(t engine.BoxTrip, jams []engine.JamID) engine.JamID {
+	if !t.StartedBetweenJams {
+		if t.StartedInJam.Period > 0 {
+			return t.StartedInJam
+		}
+		return engine.JamID{Period: 1, Number: 1}
+	}
+	if t.StartedInJam.Period == 0 {
+		if len(jams) > 0 {
+			return jams[0]
+		}
+		return engine.JamID{Period: 1, Number: 1}
+	}
+	if idx := slices.Index(jams, t.StartedInJam); idx >= 0 && idx+1 < len(jams) {
+		return jams[idx+1]
+	}
+	return engine.JamID{Period: t.StartedInJam.Period, Number: t.StartedInJam.Number + 1}
+}
+
+func boxSkaterNumber(t engine.BoxTrip, nums map[string]string) string {
+	num := nums[t.SkaterID]
+	if t.SubstitutedBy == "" {
+		return num
+	}
+	sub := nums[t.SubstitutedBy]
+	if num != "" && sub != "" && sub != num {
+		return num + "/" + sub
+	}
+	if num != "" {
+		return num
+	}
+	return sub
+}
+
+func boxPositionCode(role engine.SkaterRole) string {
+	switch role {
+	case engine.RoleJammer:
+		return "J"
+	case engine.RolePivot:
+		return "P"
+	default:
+		return "B"
+	}
+}
+
+func formatBoxClock(ms int64) string {
+	sec := ms / 1000
+	if ms%1000 > 0 {
+		sec++
+	}
+	return fmt.Sprintf("%d:%02d", sec/60, sec%60)
 }
