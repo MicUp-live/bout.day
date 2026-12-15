@@ -293,6 +293,8 @@ func collectNSOJamScores(game *engine.Game) []JamScoreView {
 func collectNSOPenaltiesAndLineups(game *engine.Game) ([]PenaltyView, []JamLineupView) {
 	penalties := []PenaltyView{}
 	lineups := []JamLineupView{}
+	// A lineup can be saved before the starting whistle adds its jam to JamIDs.
+	jams := append(game.JamIDs(), game.NextJamID())
 	for _, side := range []engine.TeamSide{engine.Home, engine.Away} {
 		for _, p := range game.SkaterPenalties(side) {
 			pv := PenaltyView{PenaltyID: itoa(int(p.ID)), Team: teamID(side), SkaterID: p.SkaterID, Code: p.Code, Period: p.Jam.Period, Jam: p.Jam.Number}
@@ -301,7 +303,7 @@ func collectNSOPenaltiesAndLineups(game *engine.Game) ([]PenaltyView, []JamLineu
 			}
 			penalties = append(penalties, pv)
 		}
-		for _, jam := range game.JamIDs() {
+		for _, jam := range jams {
 			if jammer, pivot, blockers, ok := game.JamLineup(jam, side); ok {
 				lineups = append(lineups, JamLineupView{
 					Period: jam.Period, Jam: jam.Number, Team: teamID(side), Lineup: Lineup{Jammer: jammer, Pivot: pivot, Blockers: blockers},

@@ -7,6 +7,7 @@ import { bindDialogLightDismiss } from '../../components/dialogLightDismiss.js';
 import { usePenaltyCountSync } from './usePenaltyCountSync.js';
 import { copyReversed } from '../../state/compat.js';
 import { rulesOf } from '../../state/rules.js';
+import { eligibilityWarnings } from './Plt.jsx';
 
 function remainingCue(sec, standCueSec) {
   if (sec === 0) return 'done';
@@ -47,6 +48,7 @@ export function Pbt({ ctx }) {
   const sound = useSignal(false);
   const seatAsJammer = useSignal('');
   const subTrip = useSignal(null);
+  const subId = useSignal('');
   const subDialog = useRef(null);
   const { s, nso } = usePenaltyCountSync(ctx);
   if (!s || !nso) return null;
@@ -54,7 +56,6 @@ export function Pbt({ ctx }) {
   const roster = (t) => nso.teams[t].roster ?? [];
   const number = (t, id) => roster(t).find((r) => r.id === id)?.number ?? '?';
   const seated = new Set(['home', 'away'].flatMap((t) => (s.teams?.[t]?.box ?? []).flatMap((b) => [b.skater_id, b.substituted_by].filter(Boolean))));
-  const ineligible = (t) => new Set(s.teams?.[t]?.ineligible_skater_ids ?? []);
   const send = (type, extra) => ctx.send({ type, ...extra });
   const rules = rulesOf(s);
   const standCueSec = rules.penalty_standing_cue_ms / 1000;
@@ -73,25 +74,26 @@ export function Pbt({ ctx }) {
   }
 
   const openSub = (t, trip) => {
+    subId.value = '';
     subTrip.value = { team: t, trip };
     subDialog.current?.showModal();
   };
 
+  const subCandidates = subTrip.value
+    ? roster(subTrip.value.team).filter((sk) => !seated.has(sk.id) && sk.id !== subTrip.value.trip.skater_id)
+    : [];
+  const warnings = subTrip.value && eligibilityWarnings(s, subTrip.value.team);
+  const selected = subCandidates.find((sk) => sk.id === subId.value);
+  const warning = selected && warnings.get(selected.id);
+
   const confirmSub = (e) => {
     e.preventDefault();
     const cur = subTrip.value;
-    if (!cur) return;
-    const skaterId = new FormData(e.currentTarget).get('skater_id');
-    if (skaterId) send('substitute_box_trip', { box_trip_id: cur.trip.box_trip_id, skater_id: skaterId });
+    if (!cur || !selected || !canSub) return;
+    send('substitute_box_trip', { box_trip_id: cur.trip.box_trip_id, skater_id: selected.id });
     subDialog.current?.close();
     subTrip.value = null;
   };
-
-  const subCandidates = subTrip.value
-    ? roster(subTrip.value.team).filter(
-        (sk) => !seated.has(sk.id) && !ineligible(subTrip.value.team).has(sk.id) && sk.id !== subTrip.value.trip.skater_id,
-      )
-    : [];
 
   return (
     <section class="stack" aria-label="penalty box">
@@ -208,20 +210,26 @@ export function Pbt({ ctx }) {
           <form class="stack" onSubmit={confirmSub}>
             <h2>Substitute #{number(subTrip.value.team, subTrip.value.trip.skater_id)}</h2>
             {subCandidates.length === 0 ? (
-              <p class="muted">No eligible unseated teammates available.</p>
+              <p class="muted">No unseated teammates available.</p>
             ) : (
               <label class="stack">
                 <span>Substitute skater</span>
-                <select name="skater_id">
+                <select name="skater_id" value={selected?.id ?? ''} onChange={(e) => (subId.value = e.currentTarget.value)}>
+                  <option value="" disabled>Choose a teammate</option>
                   {subCandidates.map((sk) => (
-                    <option key={sk.id} value={sk.id}>#{sk.number} {sk.name}</option>
+                    <option key={sk.id} value={sk.id}>#{sk.number} {sk.name}{warnings.has(sk.id) && ' · Flagged'}</option>
                   ))}
                 </select>
               </label>
             )}
+            {warning && (
+              <p class="eligibility-warning" role="alert">
+                <strong>Check eligibility:</strong> #{selected.number}: {warning}. Follow the officials’ decision.
+              </p>
+            )}
             <div class="row">
               <button type="button" onClick={() => subDialog.current?.close()}>Cancel</button>
-              <button class="primary" type="submit" disabled={subCandidates.length === 0}>Substitute</button>
+              <button class="primary" type="submit" disabled={!selected || !canSub}>{warning ? 'Substitute anyway' : 'Substitute'}</button>
             </div>
           </form>
         )}

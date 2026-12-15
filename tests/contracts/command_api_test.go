@@ -188,6 +188,22 @@ func TestNSOCatchUpAndPublicFanOut(t *testing.T) {
 	}
 }
 
+func TestUpcomingLineupSurvivesReloadAfterEligibilityWarning(t *testing.T) {
+	b := newBackend(t)
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	c := o.fullCrew(t, bout)
+	jammer := o.skater(o.home, "12")
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "start_jam"})
+	b.command(t, c.plt1, bout.ID, service.Command{Type: "record_skater_injury", Period: 1, Jam: 1, SkaterID: jammer, Value: yes})
+	b.command(t, c.plt1, bout.ID, service.Command{Type: "set_jam_lineup", Period: 1, Jam: 2, Lineup: &service.Lineup{Jammer: jammer}})
+	snap, err := b.svc.NSOSnapshot(t.Context(), c.plt1, bout.ID)
+	must(t, err)
+	if len(snap.Lineups) != 1 || snap.Lineups[0].Jam != 2 || snap.Lineups[0].Lineup.Jammer != jammer {
+		t.Fatalf("expected the recorded upcoming lineup before the whistle, got %+v", snap.Lineups)
+	}
+}
+
 // Story: spectator, NSO, and StatsBook reads agree on a jam after a timeout and undo.
 func TestCommandsPersistOfficiatingStateWithoutRelationalProjections(t *testing.T) {
 	b := newBackend(t)

@@ -14,6 +14,16 @@ function injuryLabel(rules) {
   return rules.injury_sit_out_jams > 0 ? `Injury (Sit ${rules.injury_sit_out_jams})` : 'Injury';
 }
 
+export function eligibilityWarnings(s, team) {
+  const state = s.teams?.[team];
+  const limit = rulesOf(s).foul_out_limit;
+  // NSO snapshots expose flagged IDs and penalty counts, not injury or removal reasons.
+  return new Map((state?.ineligible_skater_ids ?? []).map((id) => {
+    const count = state.penalty_counts?.[id] ?? 0;
+    return [id, limit > 0 && count >= limit ? `Foul-out limit reached (${count})` : 'Marked ineligible'];
+  }));
+}
+
 export function lineupTarget(s) {
   if (s.phase === 'scheduled') return { period: 1, jam: 1 };
   if (s.phase === 'jam') return { period: s.period, jam: s.jam };
@@ -101,7 +111,7 @@ function TeamLineupPanel({
 }) {
   const teamInfo = nso.teams[team];
   const roster = teamInfo?.roster ?? [];
-  const ineligible = new Set(s.teams?.[team]?.ineligible_skater_ids ?? []);
+  const warnings = eligibilityWarnings(s, team);
   const forfeitWarning = !!s.teams?.[team]?.forfeit_warning;
   const byRole = (r) => Object.keys(teamPick).filter((k) => teamPick[k] === r);
   const numOf = (id) => roster.find((r) => r.id === id)?.number ?? '?';
@@ -113,6 +123,7 @@ function TeamLineupPanel({
   const savedPick = lineupToPick(savedLineup);
   const hasSaved = Boolean(savedLineup);
   const isSaved = hasSaved && picksEqual(teamPick, savedPick);
+  const flagged = Object.keys(teamPick).filter((id) => warnings.has(id));
 
   const modeMeta = (pos) => {
     if (pos === 'jammer') return jammerId ? `#${numOf(jammerId)}` : '—';
@@ -167,26 +178,33 @@ function TeamLineupPanel({
       <div class="nso-grid skaters plt-grid">
         {roster.map((sk) => {
           const assigned = teamPick[sk.id] ?? '';
-          const blocked = ineligible.has(sk.id) || !canAssignSkater(teamPick, sk.id, mode);
+          const warning = warnings.get(sk.id);
           return (
             <button
               key={sk.id}
               type="button"
               class="plt-skater-btn"
               data-pos={assigned}
-              disabled={blocked}
+              disabled={!canAssignSkater(teamPick, sk.id, mode)}
               aria-pressed={!!assigned}
               onClick={() => onTapSkater(sk.id)}
             >
               <strong>{sk.number}</strong>{' '}
               <small>{assigned || sk.name}</small>
+              {warning && <small class="eligibility-flag" title={warning}>Flagged</small>}
             </button>
           );
         })}
       </div>
 
+      {flagged.length > 0 && (
+        <p class="eligibility-warning" role="alert">
+          <strong>Check eligibility:</strong>{' '}
+          {flagged.map((id) => `#${numOf(id)}: ${warnings.get(id)}`).join('; ')}. Follow the officials’ decision.
+        </p>
+      )}
       <button class="primary tap-lg" type="button" disabled={!jammerId} onClick={() => onSubmit(jammerId, pivotId, blockerIds)}>
-        {isSaved ? 'Saved' : 'Save'} {dual ? `${teamInfo?.name ?? team} ` : ''}lineup ({count}/5)
+        {isSaved ? 'Saved' : 'Save'} {dual ? `${teamInfo?.name ?? team} ` : ''}lineup{!isSaved && flagged.length > 0 && ' anyway'} ({count}/5)
       </button>
     </div>
   );
@@ -282,8 +300,6 @@ export function Plt({ ctx, role }) {
   };
 
   const tapSkater = (t, skaterId) => {
-    const ineligible = new Set(s.teams?.[t]?.ineligible_skater_ids ?? []);
-    if (ineligible.has(skaterId)) return;
     const cur = picks.value[t] ?? {};
     const { next, nextMode } = applyLineupPick(cur, skaterId, modes.value[t] ?? 'jammer');
     if (next === cur) return;
@@ -296,11 +312,7 @@ export function Plt({ ctx, role }) {
     if (!prevTarget) return;
     const prevSaved = findSavedLineup(nso.lineups, t, prevTarget.period, prevTarget.jam);
     if (!prevSaved) return;
-    const ineligible = new Set(s.teams?.[t]?.ineligible_skater_ids ?? []);
-    const next = {};
-    for (const [skaterId, pos] of Object.entries(lineupToPick(prevSaved))) {
-      if (!ineligible.has(skaterId)) next[skaterId] = pos;
-    }
+    const next = lineupToPick(prevSaved);
     picks.value = { ...picks.value, [t]: next };
     dirty.value = { ...dirty.value, [t]: true };
     setTeamMode(t, defaultModeForPick(next));

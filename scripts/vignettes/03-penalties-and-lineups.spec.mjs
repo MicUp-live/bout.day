@@ -178,7 +178,6 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
     },
   );
 
-  // 3. Multi-seat PT quick Undo on misclick + 7-penalty Foul-Out disabling Home #3 on PLT1
   await pt2.page.getByRole('button', { name: /^21/ }).click();
   await pt2.page.getByRole('button', { name: /^F Forearm$/ }).click();
   await expect(pt2.page.getByText(/Track Titans #21 F/)).toBeVisible();
@@ -191,12 +190,13 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
     await pt1.page.getByRole('button', { name: new RegExp(`^${label}$`) }).click();
   }
   await expect(pt1.page.getByText(/Rink Rockets #3 C/)).toBeVisible();
-  await expect(plt1.page.locator('.nso-grid button').filter({ has: plt1.page.locator('strong', { hasText: /^3$/ }) })).toBeDisabled();
+  const warning = plt1.page.locator('.eligibility-warning');
+  await expect(warning).toContainText('#3: Foul-out limit reached (7)');
   await wt.step(
-    '7-penalty Foul-Out disables Home #3 on Lineup Tracker',
+    '7-penalty Foul-Out flags Home #3 on Lineup Tracker',
     { 'pt1-foulout': pt1.page, 'plt1-ineligible': plt1.page },
     {
-      summary: 'Every logged penalty offers a 20-second quick Undo for misclicks; reaching 7 penalties marks the skater fouled out and disables them on the Lineup Tracker automatically.',
+      summary: 'Use quick Undo within 20 seconds for a misclick. Review the foul-out warning and record the lineup as directed by officials.',
       roles: ['penalty-tracker', 'lineup-tracker'],
     },
   );
@@ -234,41 +234,42 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
   await fan.getByRole('button', { name: 'Close' }).click();
   await hnso.getByRole('button', { name: '← Crew' }).click();
 
-  // 5. PLT Injury (Sit 3) stops the jam and locks #45 out for 3 jams
   await plt1.page.getByRole('button', { name: 'Injury (Sit 3)' }).click();
   const injDialog = plt1.page.getByRole('dialog', { name: 'record skater injury' });
   await expect(injDialog).toBeVisible();
   await injDialog.getByLabel('Injured skater').selectOption({ label: '#45 Rocket 45' });
   await injDialog.getByRole('button', { name: 'Record injury' }).click();
   await expect(arena.locator('.phase-line')).toContainText('Lineup');
-  await expect(plt1.page.locator('.nso-grid.skaters').getByRole('button', { name: /^45\b/ })).toBeDisabled();
+  await expect(plt1.page.getByRole('button', { name: /^45\b.*Flagged/ })).toBeEnabled();
+  await tapSkater(plt1.page, '45');
+  await expect(warning).toContainText('#45: Marked ineligible');
+  await plt1.page.getByRole('button', { name: 'Save lineup anyway (1/5)' }).click();
+  await expect(plt1.page.getByRole('button', { name: 'Saved lineup (1/5)' })).toBeVisible();
   await wt.step(
-    'PLT Injury (Sit 3) stops the jam and disables #45 for 3 jams',
+    'PLT Injury (Sit 3) stops the jam and flags #45 for 3 jams',
     { plt1: plt1.page, arena },
     {
-      summary: 'Recording an injury stops the active jam and automatically locks the injured skater out of lineups for the next 3 jams.',
+      summary: 'Review the injury sit-out flag for the next 3 jams. Save anyway only if officials confirm the lineup.',
       roles: ['lineup-tracker', 'sbo-jt'],
     },
   );
 
-  // 6. HNSO Expulsion removes Home #58 from play -> disabled on PLT1
   await hnso.getByRole('button', { name: 'Remove skater' }).click();
   const remDialog = hnso.getByRole('dialog', { name: 'remove skater from play' });
   await expect(remDialog).toBeVisible();
   await remDialog.getByLabel('Skater').selectOption({ label: '#58 Rocket 58' });
   await remDialog.getByLabel('Reason').selectOption('expulsion');
   await remDialog.getByRole('button', { name: 'Remove skater' }).click();
-  await expect(plt1.page.locator('.nso-grid.skaters').getByRole('button', { name: /^58\b/ })).toBeDisabled();
+  await expect(plt1.page.getByRole('button', { name: /^58\b.*Flagged/ })).toBeEnabled();
   await wt.step(
-    'HNSO Expulsion removes #58 from play and locks them out of PLT',
+    'HNSO Expulsion removes #58 from play and flags them on PLT',
     { hnso, plt1: plt1.page },
     {
-      summary: 'Expulsions or medical removals logged in the HNSO Hub immediately disable the skater across Lineup Trackers and record the reason for StatsBook.',
+      summary: 'Check the eligibility flag on Lineup Trackers after recording an expulsion or medical removal in the HNSO Hub.',
       roles: ['hnso', 'lineup-tracker'],
     },
   );
 
-  // 7. PLT saved lineup hydration, Jam N-1 edit, 4-blocker cap, and 1-tap Copy prev jam excluding ineligible skaters
   await expect(plt1.page.getByRole('heading', { name: 'Lineup · P1 J2' })).toBeVisible();
   await plt1.page.getByRole('button', { name: 'P1 J1 (prev)' }).click();
   await expect(plt1.page.getByRole('heading', { name: 'Lineup · P1 J1' })).toBeVisible();
@@ -278,7 +279,7 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
   await plt1.page.getByRole('radio', { name: /Blocker/ }).click();
   await tapSkater(plt1.page, '33');
   await expect(plt1.page.locator('.plt-skater-btn').filter({ hasText: /^90\b/ })).toBeDisabled();
-  await plt1.page.getByRole('button', { name: /Save lineup \(5\/5\)/ }).click();
+  await plt1.page.getByRole('button', { name: 'Save lineup anyway (5/5)' }).click();
   await expect(plt1.page.getByRole('button', { name: /Saved lineup \(5\/5\)/ })).toBeVisible();
 
   await plt1.page.reload();
@@ -286,14 +287,16 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
   await expect(plt1.page.getByRole('button', { name: /Saved lineup \(5\/5\)/ })).toBeVisible();
   await expect(plt1.page.locator('.plt-skater-btn').filter({ hasText: /^33\b/ })).toHaveAttribute('aria-pressed', 'true');
 
-  // Switch back to P1 J2 and Copy prev jam: #7, #12, #21, #33 copy over while fouled-out #3 is excluded.
   await plt1.page.getByRole('button', { name: 'P1 J2', exact: true }).click();
+  await expect(warning).toContainText('#45: Marked ineligible');
   await plt1.page.getByRole('button', { name: 'Copy prev jam' }).click();
-  for (const num of ['7', '12', '21', '33']) {
+  for (const num of ['3', '7', '12', '21', '33']) {
     await expect(plt1.page.locator('.plt-skater-btn').filter({ hasText: new RegExp(`^${num}\\b`) })).toHaveAttribute('aria-pressed', 'true');
   }
-  await expect(plt1.page.locator('.plt-skater-btn').filter({ hasText: /^3\b/ })).toHaveAttribute('aria-pressed', 'false');
-  await expect(plt1.page.locator('.plt-skater-btn').filter({ hasText: /^3\b/ })).toBeDisabled();
+  await expect(warning).toContainText('#3: Foul-out limit reached (7)');
+  await expect(warning).not.toContainText('#45');
+  await plt1.page.getByRole('button', { name: 'Save lineup anyway (5/5)' }).click();
+  await expect(plt1.page.getByRole('button', { name: 'Saved lineup (5/5)' })).toBeVisible();
 
   wt.write();
   assertNoQaFindings(wt);

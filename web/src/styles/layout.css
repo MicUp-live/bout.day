@@ -1599,6 +1599,17 @@
       }
     }
   }
+  .eligibility-flag,
+  .eligibility-warning {
+    background: var(--warn);
+    color: var(--warn-ink);
+    border-radius: var(--radius-sm);
+    padding: 0.1rem 0.3rem;
+  }
+  .eligibility-warning {
+    margin: 0;
+    padding: 0.5rem;
+  }
   .plt-skater-btn {
     inline-size: 100%;
     display: flex;
