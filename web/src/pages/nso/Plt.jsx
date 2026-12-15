@@ -341,7 +341,7 @@ export function Plt({ ctx, role }) {
         <h2>Lineup · P{viewJam.period} J{viewJam.jam}</h2>
         <div class="row">
           {prevTarget && (
-            <div class="row" role="group" aria-label="lineup jam">
+            <fieldset class="row" aria-label="lineup jam" style={{ border: 0, margin: 0, padding: 0 }}>
               <button
                 type="button"
                 class="btn-compact"
@@ -358,7 +358,7 @@ export function Plt({ ctx, role }) {
               >
                 P{target.period} J{target.jam}
               </button>
-            </div>
+            </fieldset>
           )}
           {lockedTeam && canRecordInjury && (
             <button type="button" class="btn-compact danger" onClick={() => openInjury(lockedTeam)}>{injuryLabel(rules)}</button>

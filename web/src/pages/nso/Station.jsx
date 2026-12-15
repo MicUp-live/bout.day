@@ -74,6 +74,68 @@ const penaltyEvents = new Set(['record_penalty', 'edit_penalty', 'remove_penalty
 const penaltySyncRoles = new Set(['hnso', 'pbt', 'pt', 'pt1', 'pt2']);
 const lineupSyncRoles = new Set(['hnso', 'plt', 'plt1', 'plt2']);
 
+async function loadPublicWithCache(code, role, tokenOverride) {
+  try {
+    return { pub: await get(`/api/bouts/${code}/public-snapshot`), offlineNso: null };
+  } catch (err) {
+    const cached = loadStationCache(code, role);
+    const cachedToken = cached ? (tokenOverride ?? roleToken.get(cached.pub.bout_id, role)) : null;
+    if (!cached || !cachedToken) throw err;
+    return { pub: cached.pub, offlineNso: cached.nso };
+  }
+}
+
+function applyNsoSnapshot(store, nso, pub, snap) {
+  nso.value = snap;
+  store.snapshot.value = pub;
+  ingest(store, { state: snap.state, last_event_ts: snap.last_event_ts });
+  if (snap.status === 'final') store.final.value = true;
+}
+
+async function hydrateInitialSnapshot({ offlineNso, hydrate, applySnapshot, code, role, boutId }) {
+  if (offlineNso) {
+    applySnapshot(offlineNso);
+    return null;
+  }
+  try {
+    await hydrate();
+    return null;
+  } catch (err) {
+    if (err.status === 401 || err.code === 'LEASE_STALE') {
+      return { status: 'standby', message: err.message };
+    }
+    const cached = loadStationCache(code, role, boutId);
+    if (!cached?.nso) {
+      return { status: 'error', message: err.message };
+    }
+    applySnapshot(cached.nso);
+    return null;
+  }
+}
+
+function prepareCommand(role, cmd, at) {
+  const full = { ...cmd };
+  if (pinnedTeam[role] && !full.team) full.team = pinnedTeam[role];
+  if (clockCommands.has(cmd.type)) full.client_occurred_at_server_ms = at;
+  return full;
+}
+
+function shouldRefreshOnResult(role, res, cmd) {
+  return Boolean(res.penalty_id || res.box_trip_id || (lineupSyncRoles.has(role) && cmd?.type === 'set_jam_lineup'));
+}
+
+function shouldRefreshOnEvent(role, ev) {
+  return (
+    ev?.type === 'set_team_roster' ||
+    (penaltySyncRoles.has(role) && penaltyEvents.has(ev?.type)) ||
+    (lineupSyncRoles.has(role) && ev?.type === 'set_jam_lineup')
+  );
+}
+
+function demoteStatus(err) {
+  return err.code === 'BOUT_FINAL' ? 'final' : 'standby';
+}
+
 // useStation hydrates an NSO console from the uncached snapshot, keeps it live, and routes taps through the outbox.
 export function useStation(code, role, tokenOverride) {
   const store = boutStore(`nso:${code}:${role}`);
@@ -106,18 +168,7 @@ export function useStation(code, role, tokenOverride) {
     (async () => {
       startTicker();
       await syncClock().catch(() => {});
-      let pub;
-      let offlineNso = null;
-      try {
-        pub = await get(`/api/bouts/${code}/public-snapshot`);
-      } catch (err) {
-        if (cancelled) return;
-        const cached = loadStationCache(code, role);
-        const cachedToken = cached ? (tokenOverride ?? roleToken.get(cached.pub.bout_id, role)) : null;
-        if (!cached || !cachedToken) throw err;
-        pub = cached.pub;
-        offlineNso = cached.nso;
-      }
+      const { pub, offlineNso } = await loadPublicWithCache(code, role, tokenOverride);
       if (cancelled) return;
       const token = tokenOverride ?? roleToken.get(pub.bout_id, role);
       if (!token) {
@@ -128,12 +179,7 @@ export function useStation(code, role, tokenOverride) {
         stop = connectBout({ boutId: pub.bout_id, code, realtime: pub.realtime, store });
         return;
       }
-      const applySnapshot = (snap) => {
-        nso.value = snap;
-        store.snapshot.value = pub;
-        ingest(store, { state: snap.state, last_event_ts: snap.last_event_ts });
-        if (snap.status === 'final') store.final.value = true;
-      };
+      const applySnapshot = (snap) => applyNsoSnapshot(store, nso, pub, snap);
       const hydrate = async () => {
         const snap = await get(`/api/bouts/${pub.bout_id}/nso-snapshot`, { token });
         if (cancelled) return;
@@ -141,28 +187,13 @@ export function useStation(code, role, tokenOverride) {
         saveStationCache(code, role, pub, snap);
       };
       ctx.refresh = () => hydrate().catch(() => {});
-      if (offlineNso) {
-        applySnapshot(offlineNso);
-      } else {
-        try {
-          await hydrate();
-        } catch (err) {
-          if (cancelled) return;
-          if (err.status === 401 || err.code === 'LEASE_STALE') {
-            status.value = 'standby';
-            notice.value = err.message;
-            return;
-          }
-          const cached = loadStationCache(code, role, pub.bout_id);
-          if (!cached?.nso) {
-            status.value = 'error';
-            notice.value = err.message;
-            return;
-          }
-          applySnapshot(cached.nso);
-        }
-      }
+      const failure = await hydrateInitialSnapshot({ offlineNso, hydrate, applySnapshot, code, role, boutId: pub.bout_id });
       if (cancelled) return;
+      if (failure) {
+        status.value = failure.status;
+        notice.value = failure.message;
+        return;
+      }
       status.value = 'ready';
       outbox = createOutbox(pub.bout_id, {
         role,
@@ -170,9 +201,7 @@ export function useStation(code, role, tokenOverride) {
         onCountChange: (n) => (pending.value = n),
         onResult: (res, hasMore, cmd) => {
           if (!hasMore) ingest(store, res);
-          if (res.penalty_id || res.box_trip_id || (lineupSyncRoles.has(role) && cmd?.type === 'set_jam_lineup')) {
-            hydrate().catch(() => {});
-          }
+          if (shouldRefreshOnResult(role, res, cmd)) hydrate().catch(() => {});
         },
         onDrop: (cmd, err) => {
           notice.value = friendlyError(cmd, err);
@@ -182,28 +211,19 @@ export function useStation(code, role, tokenOverride) {
         onDemote: (err) => {
           roleToken.clear(pub.bout_id, role);
           clearStationCache(pub.bout_id, role);
-          status.value = err.code === 'BOUT_FINAL' ? 'final' : 'standby';
+          status.value = demoteStatus(err);
         },
       });
       ctx.send = (cmd) => {
-        const s = store.state.value;
-        const full = { ...cmd };
-        if (pinnedTeam[role] && !full.team) full.team = pinnedTeam[role];
         const at = Math.round(serverNow());
-        if (clockCommands.has(cmd.type)) full.client_occurred_at_server_ms = at;
-        store.state.value = applyOptimistic(s, full, at);
+        const full = prepareCommand(role, cmd, at);
+        store.state.value = applyOptimistic(store.state.value, full, at);
         return outbox.enqueue(full);
       };
       void outbox.flush();
       const stopConn = connectBout({ boutId: pub.bout_id, code, realtime: pub.realtime, token, store, isBusy: () => outbox.count.value > 0 });
       const stopEvents = store.lastEvent.subscribe((ev) => {
-        if (
-          ev?.type === 'set_team_roster' ||
-          (penaltySyncRoles.has(role) && penaltyEvents.has(ev?.type)) ||
-          (lineupSyncRoles.has(role) && ev?.type === 'set_jam_lineup')
-        ) {
-          hydrate().catch(() => {});
-        }
+        if (shouldRefreshOnEvent(role, ev)) hydrate().catch(() => {});
       });
       stop = () => {
         stopEvents();

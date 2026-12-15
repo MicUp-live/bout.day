@@ -15,7 +15,7 @@ function precacheSwAssets() {
       const assets = Object.keys(bundle)
         .filter((f) => f.startsWith('assets/') && (f.endsWith('.js') || f.endsWith('.css')))
         .map((f) => `/${f}`)
-        .sort();
+        .sort((a, b) => a.localeCompare(b));
       const swPath = resolve(options.dir ?? 'dist', 'sw.js');
       const src = readFileSync(swPath, 'utf8');
       const next = src.replace('/*__PRECACHE_ASSETS__*/ []', JSON.stringify(assets));
