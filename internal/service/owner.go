@@ -672,17 +672,17 @@ func uniqueIDs(ids []string) []string {
 	return out
 }
 
-func updatedBoutSponsors(ctx context.Context, tx store.Tx, sess Session, boutID string, ids *[]string) ([]string, error) {
+func updatedBoutSponsors(ctx context.Context, tx store.Tx, ownerID, boutID string, ids *[]string) ([]string, error) {
 	if ids == nil {
 		return tx.BoutSponsorIDs(ctx, boutID)
 	}
 	dedup := uniqueIDs(*ids)
 	for _, id := range dedup {
-		if _, err := tx.Sponsor(ctx, sess.UserID, id); err != nil {
+		if _, err := tx.Sponsor(ctx, ownerID, id); err != nil {
 			return nil, ErrNotFound
 		}
 	}
-	if err := tx.ReplaceBoutSponsors(ctx, boutID, sess.UserID, dedup); err != nil {
+	if err := tx.ReplaceBoutSponsors(ctx, boutID, ownerID, dedup); err != nil {
 		return nil, err
 	}
 	return dedup, nil
@@ -731,7 +731,7 @@ func (s *Service) UpdateBout(ctx context.Context, sess Session, boutID string, i
 			return err
 		}
 		b.Title, b.Venue, b.EventDate, b.SanctioningBody = title, venue, in.EventDate, body
-		sponsorIDs, err := updatedBoutSponsors(ctx, tx, sess, boutID, in.SponsorIDs)
+		sponsorIDs, err := updatedBoutSponsors(ctx, tx, b.OwnerID, boutID, in.SponsorIDs)
 		if err != nil {
 			return err
 		}
@@ -922,15 +922,12 @@ func (s *Service) SetBoutSponsors(ctx context.Context, sess Session, boutID stri
 		return ErrInvalidInput
 	}
 	return s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		if _, err := ownedBout(ctx, tx, sess, boutID, false); err != nil {
+		b, err := ownedBout(ctx, tx, sess, boutID, false)
+		if err != nil {
 			return err
 		}
-		for _, id := range sponsorIDs {
-			if _, err := tx.Sponsor(ctx, sess.UserID, id); err != nil {
-				return ErrNotFound
-			}
-		}
-		return tx.ReplaceBoutSponsors(ctx, boutID, sess.UserID, uniqueIDs(sponsorIDs))
+		_, err = updatedBoutSponsors(ctx, tx, b.OwnerID, boutID, &sponsorIDs)
+		return err
 	})
 }
 

@@ -127,7 +127,7 @@ export function Sbo({ ctx, readOnly = false, embedded = false }) {
           }}
         >
           <label>
-            <span>Period clock</span> <input name="clock" required pattern="[0-9]{1,2}:[0-5][0-9]" placeholder="m:ss" size={5} inputMode="numeric" />
+            <span>Period clock</span> <input name="clock" required pattern="[0-9]{1,2}:[0-5][0-9]" placeholder="m:ss" size={5} inputMode="text" />
           </label>
           <button type="submit">Set</button>
         </form>

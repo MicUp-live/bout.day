@@ -151,6 +151,15 @@ export function BoutView({ code, mode, query }) {
     };
   }, [code, venueDisplay]);
 
+  useEffect(() => {
+    // OBS 28–30 ships CEF 103 (no CSS :has()), so mode lives on <html> for transparent overlay backgrounds.
+    if (!mode) return;
+    document.documentElement.dataset.mode = mode;
+    return () => {
+      delete document.documentElement.dataset.mode;
+    };
+  }, [mode]);
+
   useWakeLock(mode !== 'overlay' && !!snap && !store.final.value);
 
   const sponsors = snap?.sponsors ?? [];

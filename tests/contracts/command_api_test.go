@@ -372,3 +372,40 @@ func TestNonClockJamEndingUpdatesBoutSummary(t *testing.T) {
 		t.Fatal("non-clock command ending a jam must clear bouts.in_jam")
 	}
 }
+
+// Story: Penalty Tracker writes are independent of jam/period clock transitions, so a penalty recorded, edited, or
+// removed at t must not clamp or reject a slightly delayed SBO clock tap stamped before t.
+func TestPenaltyCommandsDoNotClampDelayedSBOClockTaps(t *testing.T) {
+	clk := newTestClock()
+	b := newBackendWith(t, func(c *service.Config, _ *service.HandlerConfig) { c.Now = clk.Now })
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	c := o.fullCrew(t, bout)
+	away9 := o.skater(o.away, "9")
+
+	started := b.command(t, c.sbo, bout.ID, service.Command{Type: "start_jam"})
+	startMs := started.AtMs
+
+	clk.advance(10 * time.Second)
+	pen := b.command(t, c.pt, bout.ID, service.Command{
+		Type: "record_penalty", Team: "away", Period: 1, Jam: 1, SkaterID: away9, Code: "B",
+	})
+	clk.advance(100 * time.Millisecond)
+	b.command(t, c.pt, bout.ID, service.Command{
+		Type: "edit_penalty", PenaltyID: pen.PenaltyID, Team: "away", Period: 1, Jam: 1, SkaterID: away9, Code: "C",
+	})
+	clk.advance(100 * time.Millisecond)
+	b.command(t, c.pt, bout.ID, service.Command{
+		Type: "remove_penalty", PenaltyID: pen.PenaltyID,
+	})
+
+	delayedTapMs := startMs + 9_500
+	ended := b.command(t, c.sbo, bout.ID, service.Command{Type: "end_jam", ClientAtMs: delayedTapMs})
+	if ended.AtMs != delayedTapMs {
+		t.Fatalf("delayed SBO end_jam must land at %d, got clamped to %d", delayedTapMs, ended.AtMs)
+	}
+	wantJamRemaining := started.State.JamClock.BaseMs - 9_500
+	if ended.State.JamClock.BaseMs != wantJamRemaining {
+		t.Fatalf("jam clock must stop at delayed SBO tap (%d ms left), got %d ms", wantJamRemaining, ended.State.JamClock.BaseMs)
+	}
+}

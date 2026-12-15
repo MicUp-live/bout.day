@@ -3,6 +3,7 @@
 import { test, expect } from '../../web/node_modules/@playwright/test/index.mjs';
 import { setupBout, VIEWPORTS } from './lib/bout-fixture.mjs';
 import { api, ApiError, TRANSIENT_HTTP_CODES } from '../../web/src/state/api.js';
+import { applyOptimistic } from '../../web/src/state/optimisticReducer.js';
 import { subscribe } from '../../web/src/realtime/appsyncClient.js';
 
 const htmlResponse = (status, body) => new Response(body, { status, headers: { 'Content-Type': 'text/html' } });
@@ -389,4 +390,56 @@ test('spectator loads skip /api/time while arena displays sync clock', async ({ 
   await arena.goto(`/b/${code}?mode=arena`);
   await expect(arena.locator('.phase-line')).toBeVisible();
   await expect.poll(() => arenaTimeCalls).toBeGreaterThanOrEqual(1);
+});
+
+test('applyOptimistic previews record_star_pass matching server engine transitions', () => {
+  const base = {
+    period: 1,
+    jam: 1,
+    in_overtime: false,
+    in_sudden_scoring: false,
+    score: { home: 4, away: 0 },
+    teams: {
+      home: {
+        jam: {
+          lead: true,
+          lost: false,
+          calloff: false,
+          star_pass_trip: 0,
+          points: 4,
+          trips: [
+            { before_star_pass: 0, after_star_pass: 0 },
+            { before_star_pass: 4, after_star_pass: 0 },
+          ],
+        },
+      },
+      away: { jam: { lead: false, lost: false, calloff: false, star_pass_trip: 0, points: 0, trips: [{ before_star_pass: 0, after_star_pass: 0 }] } },
+    },
+  };
+
+  // Passing the star on trip 1 loses lead, marks star_pass_trip=1, and moves subsequent trip points after the star pass.
+  const passed = applyOptimistic(base, { type: 'record_star_pass', team: 'home', period: 1, jam: 1, trip: 1 }, 1000);
+  expect(passed.teams.home.jam.star_pass_trip).toBe(1);
+  expect(passed.teams.home.jam.lost).toBe(true);
+  expect(passed.teams.home.jam.lead).toBe(false);
+  expect(passed.teams.home.jam.trips).toEqual([
+    { before_star_pass: 0, after_star_pass: 0 },
+    { before_star_pass: 0, after_star_pass: 4 },
+  ]);
+
+  // Moving the star pass to trip 2 folds trip 2 back to before_star_pass.
+  const moved = applyOptimistic(passed, { type: 'record_star_pass', team: 'home', period: 1, jam: 1, trip: 2 }, 1100);
+  expect(moved.teams.home.jam.star_pass_trip).toBe(2);
+  expect(moved.teams.home.jam.trips).toEqual([
+    { before_star_pass: 0, after_star_pass: 0 },
+    { before_star_pass: 4, after_star_pass: 0 },
+  ]);
+
+  // Immediate scoring (overtime) does not set lost.
+  const ot = applyOptimistic({ ...base, in_overtime: true }, { type: 'record_star_pass', team: 'away', period: 1, jam: 1, trip: 1 }, 1200);
+  expect(ot.teams.away.jam.star_pass_trip).toBe(1);
+  expect(ot.teams.away.jam.lost).toBe(false);
+
+  // Out-of-range trip leaves state untouched.
+  expect(applyOptimistic(base, { type: 'record_star_pass', team: 'home', period: 1, jam: 1, trip: 3 }, 1300)).toBe(base);
 });

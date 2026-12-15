@@ -53,3 +53,37 @@ func TestRepeatedSponsorIDsAreKeptOnceInCallerOrder(t *testing.T) {
 		t.Fatalf("set sponsors must keep first occurrences in order, got %v / %v", set.SponsorIDs, boutSponsors(t, o, bout.ID))
 	}
 }
+
+// Story: a Co-HNSO editing a shared bout or its sponsor list validates sponsor IDs against the bout owner's library so
+// the owner's attached sponsors are preserved and selectable without a false 404.
+func TestCoHNSOUpdatesBoutWithOwnersSponsors(t *testing.T) {
+	b := newBackendWith(t, func(c *service.Config, _ *service.HandlerConfig) { c.Objects = &fakeObjects{} })
+	o, co := b.newOwner(t), b.newOwner(t)
+	sp1, sp2 := newSponsor(t, o, "Wheel Co"), newSponsor(t, o, "Rink Coffee")
+	coSponsor := newSponsor(t, co, "Other League")
+
+	var bout service.BoutView
+	o.into(o.post("/api/bouts", map[string]any{"home_team_id": o.home.ID, "away_team_id": o.away.ID,
+		"sponsor_ids": []string{sp1, sp2}}), &bout)
+	o.into(o.post("/api/bouts/"+bout.ID+"/co-hnsos", map[string]string{"email": co.email}), &service.CoHNSOView{})
+
+	var updated service.BoutView
+	co.into(co.do(http.MethodPut, "/api/bouts/"+bout.ID, nil, map[string]any{
+		"title": "Co-HNSO Edited", "sponsor_ids": []string{sp2, sp1},
+	}), &updated)
+	if want := []string{sp2, sp1}; updated.Title != "Co-HNSO Edited" || !slices.Equal(updated.SponsorIDs, want) || !slices.Equal(boutSponsors(t, o, bout.ID), want) {
+		t.Fatalf("Co-HNSO bout update must accept owner's sponsors, got %+v / %v", updated, boutSponsors(t, o, bout.ID))
+	}
+
+	var set struct {
+		SponsorIDs []string `json:"sponsor_ids"`
+	}
+	co.into(co.do(http.MethodPut, "/api/bouts/"+bout.ID+"/sponsors", nil, map[string]any{"sponsor_ids": []string{sp1}}), &set)
+	if want := []string{sp1}; !slices.Equal(set.SponsorIDs, want) || !slices.Equal(boutSponsors(t, o, bout.ID), want) {
+		t.Fatalf("Co-HNSO sponsor update must accept owner's sponsors, got %v / %v", set.SponsorIDs, boutSponsors(t, o, bout.ID))
+	}
+
+	if r := co.do(http.MethodPut, "/api/bouts/"+bout.ID+"/sponsors", nil, map[string]any{"sponsor_ids": []string{coSponsor}}); r.status != http.StatusNotFound {
+		t.Fatalf("sponsor outside bout owner's library must be rejected with 404, got %d %s", r.status, r.raw)
+	}
+}

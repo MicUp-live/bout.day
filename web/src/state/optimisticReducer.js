@@ -42,6 +42,23 @@ function applyScoreOptimistic(state, cmd) {
     const points = jam.trips.reduce((n, t) => n + (t.before_star_pass ?? 0) + (t.after_star_pass ?? 0), 0);
     state.score[cmd.team] += points - jam.points;
     jam.points = points;
+  } else if (cmd.type === 'record_star_pass') {
+    const trips = jam.trips ?? [];
+    if (cmd.trip < 1 || cmd.trip > trips.length) return null;
+    if (jam.star_pass_trip === cmd.trip) return state;
+    if (jam.star_pass_trip > 0) {
+      for (let t = Math.max(0, jam.star_pass_trip - 1); t < trips.length; t++) {
+        trips[t] = { before_star_pass: (trips[t].before_star_pass ?? 0) + (trips[t].after_star_pass ?? 0), after_star_pass: 0 };
+      }
+    }
+    jam.star_pass_trip = cmd.trip;
+    for (let next = cmd.trip; next < trips.length; next++) {
+      trips[next] = { before_star_pass: 0, after_star_pass: trips[next].before_star_pass ?? 0 };
+    }
+    if (!state.in_overtime && !state.in_sudden_scoring) {
+      jam.lost = true;
+      jam.lead = false;
+    }
   }
   return state;
 }
@@ -75,6 +92,7 @@ export function applyOptimistic(state, cmd, at) {
     case 'set_calloff':
     case 'advance_trip':
     case 'set_trip_score':
+    case 'record_star_pass':
       return applyScoreOptimistic(s, cmd) ?? state;
     default:
       return state;
