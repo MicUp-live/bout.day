@@ -12,12 +12,12 @@ Keep `appsync-auth` `authorizer_result_ttl_in_seconds = 0`: the Lambda authorize
 - [x] Set `activate_cost_allocation_tag = true` in `infra/prod.tfvars`.
 - [x] Checked `aws lambda get-account-settings`: account is already hard-capped at `ConcurrentExecutions = 10`; leave `reserved_concurrent_executions` unset.
 
-## Batch 2 — Go Backend Quotas & Abuse Fixes (`internal/service/`, `internal/awsapi/`) [in progress]
+## Batch 2 — Go Backend Quotas & Abuse Fixes (`internal/service/`, `internal/awsapi/`) [done, PR #31]
 - [x] Add per-owner caps on `CreateTeam` (50), `UpsertSponsor` (30), and `SponsorUploadURL` (15 presigned uploads per 10 minutes per owner) in `internal/service/owner.go`.
 - [x] Replace `clear(p.bouts)` in `pinTracker` (`internal/service/rolelocks.go`) with oldest-unlocked-first eviction so flooding 1,024+ fake keys cannot wipe active PIN or recovery lockouts.
 - [x] Reuse a shared `defaultHTTPClient` in `internal/awsapi/client.go` instead of allocating a new `*http.Client` per call when `c.HTTP == nil`.
 - [ ] Optional future follow-up: stage sponsor uploads under a 24h-expiring S3 prefix with server-side copy on `UpsertSponsor` if orphaned uploads ever become noticeable.
 
-## Batch 3 — Frontend Polling Cuts (`web/src/`)
-- [ ] `web/src/pages/HnsoConsole.jsx:503-523`: gate polling on `!document.hidden`, drop redundant `ctx.refresh()` (`GET /nso-snapshot`) on every tick, and back off `/role-locks` polling.
-- [ ] `web/src/pages/BoutView.jsx:131`: seed initial clock offset from `PublicSnapshot.server_now_ms` instead of firing 3x `/api/time` calls per spectator load.
+## Batch 3 — Frontend Polling Cuts (`web/src/`) [in progress]
+- [x] `web/src/pages/HnsoConsole.jsx`: gate polling on `!document.hidden`, drop redundant `ctx.refresh()` (`GET /nso-snapshot`) on background ticks, back off `/role-locks` poll to 8s, and refresh immediately on `visibilitychange`.
+- [x] `web/src/pages/BoutView.jsx` & `web/src/state/clockSync.js`: seed spectator clock offset from `PublicSnapshot.server_now_ms` (0 `/api/time` calls on fan loads; keep `syncClock()` for venue/OBS displays).
