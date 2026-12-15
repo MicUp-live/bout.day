@@ -95,6 +95,7 @@ func NewHandler(s *Service, cfg HandlerConfig) http.Handler {
 	a.registerKeybindingRoutes(mux)
 	a.registerTeamRoutes(mux)
 	a.registerBoutRoutes(mux)
+	a.registerScoreAuditRoutes(mux)
 	a.registerLiveRoutes(mux)
 	a.registerRoleRoutes(mux)
 	a.registerSponsorRoutes(mux)
@@ -536,6 +537,28 @@ func bearerRoute(fn func(http.ResponseWriter, *http.Request, string)) http.Handl
 		}
 		fn(w, r, token)
 	}
+}
+
+func (a apiRouter) registerScoreAuditRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/bouts/{id}/score-audit", bearerRoute(func(w http.ResponseWriter, r *http.Request, token string) {
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		audit, err := a.s.ScoreAudit(r.Context(), token, r.PathValue("id"))
+		respond(w, r, http.StatusOK, audit, err)
+	}))
+	mux.HandleFunc("POST /api/bouts/{id}/score-audit/{eventID}/notes", bearerRoute(func(w http.ResponseWriter, r *http.Request, token string) {
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		var in struct {
+			Note string `json:"note"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		note, replayed, err := a.s.AddScoreAuditNote(r.Context(), token, r.PathValue("id"), r.PathValue("eventID"), in.Note, r.Header.Get("Idempotency-Key"))
+		if err == nil && replayed {
+			w.Header().Set("Idempotency-Replayed", "true")
+		}
+		respond(w, r, http.StatusCreated, note, err)
+	}))
 }
 
 func (a apiRouter) registerLiveRoutes(mux *http.ServeMux) {

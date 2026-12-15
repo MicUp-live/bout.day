@@ -119,6 +119,11 @@ type RoleLock struct {
 	UpdatedAt       time.Time
 }
 
+const (
+	ScoreAuditEvent     = "score_audit"
+	ScoreAuditNoteEvent = "score_audit_note"
+)
+
 type Event struct {
 	BoutID      string
 	CreatedAtMs int64
@@ -270,6 +275,7 @@ type Tx interface {
 
 	InsertEvent(ctx context.Context, e Event) error
 	EventsSince(ctx context.Context, boutID string, sinceMs int64, limit int) ([]Event, error)
+	ScoreAuditEvents(ctx context.Context, boutID string) ([]Event, error)
 	LatestEventMs(ctx context.Context, boutID string) (int64, error)
 
 	Idempotency(ctx context.Context, boutID, key string) (IdempotencyRecord, bool, error)

@@ -28,7 +28,11 @@ func (g *Game) TeamJamScore(jam JamID, team TeamSide) (TeamJamScore, bool) {
 	if err != nil {
 		return TeamJamScore{}, false
 	}
-	teamScore := *score
-	teamScore.Trips = slices.Clone(teamScore.Trips)
-	return teamScore, true
+	return score.clone(), true
+}
+
+func (s TeamJamScore) clone() TeamJamScore {
+	s.Trips = slices.Clone(s.Trips)
+	s.Scored = slices.Clone(s.Scored)
+	return s
 }

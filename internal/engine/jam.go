@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"math"
+	"slices"
 )
 
 var (
@@ -33,18 +34,34 @@ type TripScore struct {
 }
 
 type TeamJamScore struct {
-	StarPassTrip     int         `json:",omitempty"`
-	Trips            []TripScore `json:",omitempty"`
-	FirstTrip        int         `json:",omitempty"`
-	ImmediateScoring bool        `json:",omitempty"`
-	Lead             bool        `json:",omitempty"`
-	Lost             bool        `json:",omitempty"`
-	Calloff          bool        `json:",omitempty"`
-	Injury           bool        `json:",omitempty"`
+	StarPassTrip int         `json:",omitempty"`
+	Trips        []TripScore `json:",omitempty"`
+	// A scored zero is indistinguishable from an untouched trip without this snapshot history.
+	Scored           []bool `json:",omitempty"`
+	FirstTrip        int    `json:",omitempty"`
+	ImmediateScoring bool   `json:",omitempty"`
+	Lead             bool   `json:",omitempty"`
+	Lost             bool   `json:",omitempty"`
+	Calloff          bool   `json:",omitempty"`
+	Injury           bool   `json:",omitempty"`
 }
 
 func (s TeamJamScore) DisplayLead() bool {
 	return s.Lead && !s.Lost
+}
+
+func (s TeamJamScore) TripScored(trip int) bool {
+	// Older snapshots have no flags but nonzero scores are unambiguous.
+	return trip > 0 && trip <= len(s.Trips) && (s.Trips[trip-1] != (TripScore{}) || trip <= len(s.Scored) && s.Scored[trip-1])
+}
+
+func (g *Game) LateScoreCorrection(jam JamID, atMs int64) bool {
+	// CRG TeamJamImpl.possiblyChangeOsOffset and GameImpl.isLastTwoMinutes; only flag, never offset officials' points.
+	if jam == g.currentJamID() {
+		return false
+	}
+	lastMinutes := g.state.Period == g.rules.Periods && g.state.PeriodClock.ComputeDisplayMs(atMs) < g.rules.LateScoreCorrectionThresholdMs
+	return lastMinutes || g.state.Phase != PhaseJam || jam != g.previousJamID
 }
 
 type jamScore struct {
@@ -194,6 +211,9 @@ func (g *Game) RemoveScoringTrip(jam JamID, team TeamSide, trip int) error {
 		return ErrInvalidTrip
 	}
 	removed := score.Trips[trip-1]
+	if trip <= len(score.Scored) {
+		score.Scored = slices.Delete(score.Scored, trip-1, trip)
+	}
 	if trip == len(score.Trips) && trip == score.FirstTrip {
 		// Mirrors CRG ScoringTrip REMOVE: the only trip of a scorecard stays and is zeroed.
 		score.Trips[trip-1] = TripScore{}
@@ -251,6 +271,10 @@ func (g *Game) setTripScore(score *TeamJamScore, team TeamSide, trip int, points
 		return ErrScoreOverflow
 	}
 	score.Trips[trip-1] = points
+	if trip > len(score.Scored) {
+		score.Scored = append(score.Scored, make([]bool, trip-len(score.Scored))...)
+	}
+	score.Scored[trip-1] = true
 	g.teamPoints[teamIndex] += delta
 	return nil
 }
