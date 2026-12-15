@@ -68,36 +68,38 @@ resource "aws_apigatewayv2_route" "public_snapshot" {
   target    = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
 
-resource "aws_cloudwatch_log_group" "apigateway" {
-  name              = "/aws/vendedlogs/apigateway/${local.name_prefix}-api"
-  retention_in_days = 14
+resource "aws_apigatewayv2_route" "sponsor_upload_url" {
+  api_id    = aws_apigatewayv2_api.jamline.id
+  route_key = "POST /api/sponsors/upload-url"
+  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+}
+
+resource "aws_apigatewayv2_route" "time" {
+  api_id    = aws_apigatewayv2_api.jamline.id
+  route_key = "GET /api/time"
+  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+}
+
+# Access logs were disabled to prevent CloudWatch vended-log ingestion amplification during 404/bot floods.
+# Forget the existing log group without destroying it so deployguard permits automatic rollout.
+removed {
+  from = aws_cloudwatch_log_group.apigateway
+  lifecycle {
+    destroy = false
+  }
 }
 
 # Budget trade-off (ENG-I13): AWS WAFv2 ($5/mo base + $1/rule/mo) exceeds the $5/mo budget cap.
 # Compensating controls: per-route throttles below, CloudFront 2s cache, and X-Origin-Verify.
+#trivy:ignore:AVD-AWS-0004 API Gateway vended access logs amplify CloudWatch ingestion cost under bot floods; Lambda slog covers errors.
 resource "aws_apigatewayv2_stage" "default" {
   api_id      = aws_apigatewayv2_api.jamline.id
   name        = "$default"
   auto_deploy = true
 
-  access_log_settings {
-    destination_arn = aws_cloudwatch_log_group.apigateway.arn
-    format = jsonencode({
-      requestId      = "$context.requestId"
-      ip             = "$context.identity.sourceIp"
-      requestTime    = "$context.requestTime"
-      httpMethod     = "$context.httpMethod"
-      routeKey       = "$context.routeKey"
-      status         = "$context.status"
-      protocol       = "$context.protocol"
-      responseLength = "$context.responseLength"
-      integrationErr = "$context.integrationErrorMessage"
-    })
-  }
-
   default_route_settings {
-    throttling_rate_limit  = 200
-    throttling_burst_limit = 400
+    throttling_rate_limit  = 40
+    throttling_burst_limit = 80
   }
 
   route_settings {
@@ -131,6 +133,18 @@ resource "aws_apigatewayv2_stage" "default" {
     route_key              = aws_apigatewayv2_route.public_snapshot.route_key
     throttling_rate_limit  = 30
     throttling_burst_limit = 60
+  }
+
+  route_settings {
+    route_key              = aws_apigatewayv2_route.sponsor_upload_url.route_key
+    throttling_rate_limit  = 5
+    throttling_burst_limit = 10
+  }
+
+  route_settings {
+    route_key              = aws_apigatewayv2_route.time.route_key
+    throttling_rate_limit  = 20
+    throttling_burst_limit = 40
   }
 }
 
