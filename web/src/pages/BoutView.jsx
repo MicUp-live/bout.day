@@ -2,7 +2,7 @@ import { useSignal } from '@preact/signals';
 import { useEffect, useRef } from 'preact/hooks';
 import { get } from '../state/api.js';
 import { boutStore, connectBout, ingest } from '../state/boutStore.js';
-import { startTicker, syncClock } from '../state/clockSync.js';
+import { seedClockFromServer, startTicker, syncClock } from '../state/clockSync.js';
 import { ClockText, Scoreboard } from '../components/Scoreboard.jsx';
 import { QrCode } from '../components/QrCode.jsx';
 import { bindDialogLightDismiss } from '../components/dialogLightDismiss.js';
@@ -124,14 +124,18 @@ export function BoutView({ code, mode, query }) {
   const error = useSignal('');
   const snap = store.snapshot.value;
 
+  const venueDisplay = mode === 'arena' || mode === 'projector' || mode === 'overlay' || mode === 'led';
+
   useEffect(() => {
     let cancelled = false;
     let stop = () => {};
     startTicker();
-    syncClock().catch(() => {});
+    if (venueDisplay) syncClock().catch(() => {});
+    const t0 = performance.timeOrigin + performance.now();
     get(`/api/bouts/${code}/public-snapshot`)
       .then((s) => {
         if (cancelled) return;
+        if (!venueDisplay) seedClockFromServer(s.server_now_ms, Math.max(0, performance.timeOrigin + performance.now() - t0));
         store.snapshot.value = s;
         ingest(store, { state: s.state, last_event_ts: s.last_event_ts });
         if (s.status === 'final') store.final.value = true;
@@ -145,7 +149,7 @@ export function BoutView({ code, mode, query }) {
       cancelled = true;
       stop();
     };
-  }, [code]);
+  }, [code, venueDisplay]);
 
   useWakeLock(mode !== 'overlay' && !!snap && !store.final.value);
 

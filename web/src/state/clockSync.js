@@ -9,6 +9,14 @@ export const synced = signal(false);
 const localNow = () => performance.timeOrigin + performance.now();
 export const serverNow = () => localNow() + offsetMs.value;
 
+// Seed clock offset from a snapshot's server_now_ms without extra /api/time round trips.
+export function seedClockFromServer(serverNowMs, rttMs = 0) {
+  if (typeof serverNowMs !== 'number' || !Number.isFinite(serverNowMs)) return;
+  const halfRtt = typeof rttMs === 'number' && Number.isFinite(rttMs) && rttMs > 0 ? rttMs / 2 : 0;
+  offsetMs.value = serverNowMs + halfRtt - localNow();
+  synced.value = true;
+}
+
 // Three samples, keep the one with the shortest round trip: its midpoint estimate has the least queueing error.
 export async function syncClock(samples = 3) {
   let best;

@@ -500,7 +500,7 @@ function CrewHub({ ctx, boutId, code, search }) {
     clearTimeout(copyCoachTimer.current);
   }, []);
 
-  const load = async () => {
+  const load = async ({ refreshSnapshot = false } = {}) => {
     try {
       const next = await get(`/api/bouts/${boutId}/role-locks`);
       locks.value = next;
@@ -509,7 +509,7 @@ function CrewHub({ ctx, boutId, code, search }) {
           if (!statsbook.value && !exportingStatsbook.value) statsbook.value = sb;
         }).catch(() => {});
       }
-      ctx.refresh?.();
+      if (refreshSnapshot) ctx.refresh?.();
       return true;
     } catch (err) {
       error.value = err.message;
@@ -517,14 +517,24 @@ function CrewHub({ ctx, boutId, code, search }) {
     }
   };
   useSignalEffect(() => {
-    void load();
-    const id = setInterval(() => { void load(); }, 3000);
-    return () => clearInterval(id);
+    void load({ refreshSnapshot: true });
+    const id = setInterval(() => {
+      if (!document.hidden) void load();
+    }, 8000);
+    const onVisible = () => {
+      if (!document.hidden) void load({ refreshSnapshot: true });
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   });
   useSignalEffect(() => {
     if (exportingStatsbook.value || statsbook.value?.status !== 'queued') return;
     let cancelled = false;
     const id = setInterval(async () => {
+      if (document.hidden) return;
       try {
         const next = await get(statsbookPath);
         if (!cancelled) statsbook.value = next;
@@ -541,7 +551,7 @@ function CrewHub({ ctx, boutId, code, search }) {
     error.value = '';
     try {
       await fn();
-      await load();
+      await load({ refreshSnapshot: true });
     } catch (err) {
       error.value = `${err.code ?? 'ERROR'}: ${err.message}`;
     }

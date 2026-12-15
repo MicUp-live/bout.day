@@ -364,3 +364,29 @@ test('NSO taps stay queued through HTML 502s and a captive portal, then flush', 
   await expect(sbo.page.getByText(/queued tap/)).toHaveCount(0, { timeout: 15_000 });
   await expect(fan.getByText(/Period 1 · Jam 1 · Jam/)).toBeVisible();
 });
+
+// End to end: standard spectator loads derive clock offset from public-snapshot without calling /api/time,
+// while venue displays (?mode=arena) still run /api/time for tight clock sync.
+test('spectator loads skip /api/time while arena displays sync clock', async ({ browser }) => {
+  const { code, device } = await setupBout(browser, { title: 'Clock Sync Budget' });
+
+  const fan = (await device(VIEWPORTS.phone, '/')).page;
+  let fanTimeCalls = 0;
+  await fan.route('**/api/time', (route) => {
+    fanTimeCalls++;
+    return route.continue();
+  });
+  await fan.goto(`/b/${code}`);
+  await expect(fan.locator('.phase-line')).toBeVisible();
+  expect(fanTimeCalls).toBe(0);
+
+  const arena = (await device(VIEWPORTS.arena, '/')).page;
+  let arenaTimeCalls = 0;
+  await arena.route('**/api/time', (route) => {
+    arenaTimeCalls++;
+    return route.continue();
+  });
+  await arena.goto(`/b/${code}?mode=arena`);
+  await expect(arena.locator('.phase-line')).toBeVisible();
+  await expect.poll(() => arenaTimeCalls).toBeGreaterThanOrEqual(1);
+});
