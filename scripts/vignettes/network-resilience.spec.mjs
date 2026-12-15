@@ -289,6 +289,33 @@ test('a live scoreboard recovers a missed jam stop and finalization on the same 
   await pollingStopped;
 });
 
+test('an arena that missed the last correction shows the confirmed winner at sign-off', async ({ browser }) => {
+  const { code, device } = await setupBout(browser, { title: 'Final Score Correction' });
+  const { page } = await device(VIEWPORTS.wide);
+  const { sockets, closed } = await mockAppSync(page);
+  let reads = 0;
+  await page.route(`**/api/bouts/${code}/public-snapshot`, async (route) => {
+    const response = await route.fetch();
+    const snap = withAppSync(await response.json());
+    snap.state.phase = 'regulation_ended';
+    snap.state.score = { home: 147, away: 145 };
+    await route.fulfill({ response, json: snap });
+    reads++;
+  });
+  await page.goto(`/b/${code}?mode=arena`);
+  await expect.poll(() => reads).toBe(2);
+  await expect(page.locator('.phase-line')).toContainText('Unofficial Final');
+  await expect(page.getByTestId('score-away')).toHaveText('145');
+
+  const final = { type: 'bout_final', score: { home: 147, away: 149 } };
+  sockets[0].send(JSON.stringify({ type: 'data', event: JSON.stringify(final) }));
+  await expect(page.locator('.phase-line')).toContainText('Official Final');
+  await expect(page.getByTestId('score-home')).toHaveText('147');
+  await expect(page.getByTestId('score-away')).toHaveText('149');
+  await expect.poll(() => closed).toEqual([sockets[0]]);
+  expect(reads).toBe(2);
+});
+
 test('a hidden spectator tab pauses its socket and polling, then refreshes on return', async ({ browser }) => {
   const { code, claim, device } = await setupBout(browser, { title: 'Hidden Spectator Tab' });
   const snapshotPath = `/api/bouts/${code}/public-snapshot`;

@@ -1,4 +1,4 @@
-import { effect, signal } from '@preact/signals';
+import { batch, effect, signal } from '@preact/signals';
 import { get } from './api.js';
 import { subscribe } from '../realtime/appsyncClient.js';
 
@@ -38,10 +38,16 @@ export function boutStore(boutId) {
 
 // ingest applies a public delta or a command result; older results never overwrite newer state.
 export function ingest(store, delta) {
-  if (!delta) return;
+  if (!delta || store.final.value) return;
   if (delta.event_id) rememberEvent(store.seenEvents, delta.event_id);
   if (delta.type === 'bout_final') {
-    store.final.value = true;
+    // The last correction or period end may have been missed. Final stops public reconciliation.
+    const { home, away } = delta.score ?? {};
+    if (!Number.isSafeInteger(home) || !Number.isSafeInteger(away)) return;
+    batch(() => {
+      store.state.value = { ...store.state.value, phase: 'regulation_ended', score: { home, away } };
+      store.final.value = true;
+    });
     return;
   }
   if (!delta.state) return;
