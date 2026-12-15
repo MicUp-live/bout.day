@@ -107,7 +107,7 @@ func (s *Service) RequestStatsbook(ctx context.Context, sess Session, boutID str
 		if bout.Status != store.BoutFinal {
 			return ErrBoutNotFinal
 		}
-		return s.queueStatsbook(ctx, tx, job)
+		return s.queueStatsbook(ctx, tx, &job, bout.OwnerID)
 	})
 	if err != nil {
 		return StatsbookStatus{}, err
@@ -118,10 +118,21 @@ func (s *Service) RequestStatsbook(ctx context.Context, sess Session, boutID str
 	return StatsbookStatus{Status: store.ExportQueued}, nil
 }
 
-func (s *Service) queueStatsbook(ctx context.Context, tx store.Tx, job StatsbookJob) error {
+func (s *Service) queueStatsbook(ctx context.Context, tx store.Tx, job *StatsbookJob, ownerID string) error {
 	configured, err := tx.HasStatsbookTemplate(ctx, job.UserID)
 	if err != nil {
 		return err
+	}
+	// A Co-HNSO without their own template uses the bout owner's template when available.
+	if !configured && ownerID != "" && ownerID != job.UserID {
+		ownerConfigured, err := tx.HasStatsbookTemplate(ctx, ownerID)
+		if err != nil {
+			return err
+		}
+		if ownerConfigured {
+			job.UserID = ownerID
+			configured = true
+		}
 	}
 	if !configured && !s.statsbookTemplateFallback {
 		return ErrStatsbookTemplateRequired

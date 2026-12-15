@@ -262,7 +262,7 @@ function offlineBannerMessage(isOnline, pendingCount) {
   return 'Reconnecting to server…';
 }
 
-export function StationFrame({ ctx, role, children }) {
+export function StationFrame({ ctx, role, className = '', children }) {
   const { status, notice, store, nso, pending } = ctx;
   const online = useSignal(typeof navigator === 'undefined' ? true : navigator.onLine);
   useEffect(() => {
@@ -287,7 +287,7 @@ export function StationFrame({ ctx, role, children }) {
   const connClass = !online.value ? 'offline' : store.connection.value;
   const showOfflineBanner = !online.value || store.connection.value === 'offline' || pending.value > 0;
   return (
-    <main class="page nso" data-role={role}>
+    <main class={`page nso${className ? ` ${className}` : ''}`} data-role={role}>
       <header class="row">
         <h1>{roleNames[role] ?? role}</h1>
         {showOfficialName && <span class="muted">{officialName}</span>}

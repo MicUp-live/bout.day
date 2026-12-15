@@ -277,8 +277,10 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
   await hnso.getByRole('button', { name: 'Edit rosters' }).click();
   const rosterDlg = hnso.getByRole('dialog', { name: 'edit bout rosters' });
   await expect(rosterDlg).toBeVisible();
-  const curRoster = await rosterDlg.getByLabel(/Roster/).inputValue();
-  await rosterDlg.getByLabel(/Roster/).fill(`${curRoster}\n99 Late Arrival`);
+  await rosterDlg.getByRole('button', { name: 'Add skater' }).click();
+  const addedRow = rosterDlg.locator('.roster-editor-row').last();
+  await addedRow.locator('input[placeholder="#"]').fill('99');
+  await addedRow.locator('input[placeholder="Skater name"]').fill('Late Arrival');
   await wt.step(
     'Live roster edit from the HNSO Hub before Jam 1',
     { 'hnso-edit-rosters': hnso },
@@ -330,6 +332,25 @@ test('pre-bout setup, roster edits, crew onboarding, and HNSO safe peek/takeover
   await expect(hnso.locator('.station-tile').getByRole('button', { name: 'Revoke' })).toHaveCount(0);
   await sbo.page.getByRole('button', { name: 'Start jam' }).click();
   await expect(sbo.page.locator('.phase-line')).toContainText('Period 1 · Jam 1 · Jam');
+
+  // Mid-bout jersey-number edit preserves skater_id and recorded penalties.
+  await pt.page.locator('.pt-team-card.home').getByRole('button', { name: /^99\b/ }).click();
+  await pt.page.getByRole('button', { name: /^B Back block$/ }).click();
+  await expect(pt.page.getByText(/#99 B/)).toBeVisible();
+  await hnso.getByRole('button', { name: 'Edit rosters' }).click();
+  await expect(rosterDlg).toBeVisible();
+  const row99 = rosterDlg.locator('.roster-editor-row', { has: hnso.getByRole('button', { name: 'Remove skater 99' }) });
+  const skaterId99 = await row99.getAttribute('data-skater-id');
+  await row99.locator('input[placeholder="#"]').fill('98');
+  await rosterDlg.getByRole('button', { name: 'Save roster' }).click();
+  await expect(rosterDlg).toBeHidden();
+  await expect(plt1.page.locator('.nso-grid.skaters').getByRole('button', { name: /^98\b/ })).toBeVisible();
+  await hnso.getByRole('button', { name: 'Edit rosters' }).click();
+  await expect(rosterDlg.locator(`.roster-editor-row[data-skater-id="${skaterId99}"] input[placeholder="#"]`)).toHaveValue('98');
+  await rosterDlg.getByRole('button', { name: 'Cancel' }).click();
+  await hnso.getByRole('button', { name: /All Penalties/ }).click();
+  await expect(hnso.locator('.penalty-audit-row').filter({ hasText: '#98' })).toBeVisible();
+  await hnso.getByRole('button', { name: '← Crew' }).click();
 
   await hnso.getByRole('button', { name: /Scoreboard Operator/ }).click();
   const takeSwitch = hnso.getByRole('switch', { name: 'Take control' });

@@ -50,9 +50,10 @@ function findRecentMatch(penalties, recent) {
 }
 
 function PtTeamStep({ nso, candidateTeams, lockedTeam, currentTab, allSkaters, onSelectTeam, onPickSkater }) {
+  const showDualPanels = !lockedTeam && currentTab === 'team';
   return (
     <>
-      <div class="pt-teams">
+      <div class={showDualPanels ? 'pt-teams has-dual-panels' : 'pt-teams'}>
         {candidateTeams.map((t) => (
           <button
             key={t}
@@ -66,7 +67,7 @@ function PtTeamStep({ nso, candidateTeams, lockedTeam, currentTab, allSkaters, o
           </button>
         ))}
       </div>
-      {!lockedTeam && currentTab === 'team' && (
+      {showDualPanels && (
         <div class="dual-pt-panels">
           {['home', 'away'].map((t) => {
             const teamSkaters = allSkaters

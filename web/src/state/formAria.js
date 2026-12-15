@@ -69,6 +69,7 @@ export function attachFormValidationAria(form) {
     if (!supportsUserInvalid && dirty.get(el)?.hasBlurred) {
       el.classList.toggle('user-invalid-fallback', !el.validity.valid);
     }
+    el.closest('.field')?.classList.toggle('is-invalid', invalid);
     if (invalid) {
       if (announce && !announced.has(el)) {
         announceError(el);

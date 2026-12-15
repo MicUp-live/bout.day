@@ -1,10 +1,9 @@
-// Offline shell: keeps the SPA and broadcast fonts working through venue Wi-Fi blips.
+// Offline shell: keeps the SPA working through venue Wi-Fi blips.
 // API calls are never cached here; IndexedDB outbox owns NSO taps and public snapshots use CDN caching.
-const CACHE = 'jamline-shell-v6';
+const CACHE = 'jamline-shell-v7';
 // The homepage is cached as / only (index.html is deliberately absent): CloudFront 301s it to '/', and browsers refuse to serve a redirected response to a navigation.
 const PRECACHE_ASSETS = /*__PRECACHE_ASSETS__*/ [];
 const PRECACHE = ['/', '/app.html', '/manifest.webmanifest', '/icon.svg', ...PRECACHE_ASSETS];
-const FONT_ORIGINS = new Set(['https://fonts.googleapis.com', 'https://fonts.gstatic.com']);
 const SHELL_TIMEOUT_MS = 3000;
 
 self.addEventListener('install', (event) => {
@@ -16,17 +15,6 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()),
   );
 });
-
-async function cacheFirstFont(request) {
-  const hit = await caches.match(request);
-  if (hit) return hit;
-  const res = await fetch(request);
-  if (res.ok || res.type === 'opaque') {
-    const cache = await caches.open(CACHE);
-    await cache.put(request, res.clone()).catch(() => {});
-  }
-  return res;
-}
 
 async function cacheFirstAsset(request, url) {
   const hit = await caches.match(request);
@@ -72,11 +60,6 @@ async function refreshShell(request, url) {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
-
-  if (FONT_ORIGINS.has(url.origin)) {
-    event.respondWith(cacheFirstFont(event.request));
-    return;
-  }
 
   if (url.origin !== self.location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/_local/')) {
     return;

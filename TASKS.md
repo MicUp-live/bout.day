@@ -44,3 +44,12 @@ Keep `appsync-auth` `authorizer_result_ttl_in_seconds = 0`: the Lambda authorize
 - [x] iOS Safari audio cue unlock: synchronously create and resume shared `AudioContext` inside `Jt.jsx` and `Pbt.jsx` sound toggle `onChange` handlers (`web/src/state/audioCue.js`).
 - [x] Join polling resilience: retain `waiting` (`claim_secret`) and keep polling with a reconnecting notice on transient network/`5xx` errors in `useRoleJoin.js`, clearing only on terminal `4xx` responses.
 
+## Batch 4 — Edge Bugs & Co-HNSO Polish [done]
+
+- [x] Mid-bout jersey-number edit keyed by `skater_id`: replace textarea roster editor in `HnsoConsole.jsx` with structured per-skater rows keyed by `sk.id` so editing jersey numbers or names preserves `sk.id`, `captain`, `alternate`, and recorded penalties/lineups/box trips.
+- [x] Dark `--team` contrast & CSS `:has()` removal: switch `.pt-dot-pill` to a contrast-safe dark surface with colored `--team` ring and replace all 3 remaining `:has()` selectors in `web/src/styles/layout.css` with explicit classes (`has-master-desk`, `has-dual-panels`, `is-invalid`).
+- [x] Co-HNSO StatsBook template fallback: fall back to `bout.OwnerID`'s uploaded template in `queueStatsbook` (`RequestStatsbook` and `FinalizeBout`) when a Co-HNSO has no personal template.
+- [x] `ValidateTemplate` OOM / early-rejection guard: bound worksheet XML expansion with `UnzipXMLSizeLimit` and reject workbooks missing required WFTDA sheets immediately after `GetSheetList()`.
+- [x] Drop external Google Fonts: remove `fonts.googleapis.com` / `fonts.gstatic.com` `<link>` tags from `web/index.html` and `web/app.html`, remove `FONT_ORIGINS`/`cacheFirstFont` from `web/public/sw.js`, and bump `CACHE` to `jamline-shell-v7`.
+
+
