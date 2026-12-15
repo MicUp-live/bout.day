@@ -191,6 +191,9 @@ func assertScoreAuditReview(t *testing.T, b *backend, clock *testClock) {
 	path := base + "/score-audit"
 	var added service.CoHNSOView
 	o.into(o.post(base+"/co-hnsos", map[string]string{"email": co.email}), &added)
+	handle := "reviewer-" + randomID() + "@league"
+	var renamed service.User
+	co.into(co.do(http.MethodPut, "/api/auth/username", nil, map[string]string{"username": handle}), &renamed)
 	hnso, other := o.hnsoToken(t, bout), co.hnsoToken(t, bout)
 	sk := o.claim(t, bout, "sk1", "tablet", "Bea")
 	b.command(t, hnso, bout.ID, service.Command{Type: "start_jam"})
@@ -227,6 +230,7 @@ func assertScoreAuditReview(t *testing.T, b *backend, clock *testClock) {
 	entry := audit.Entries[0]
 	if entry.Period != 1 || entry.Jam != 1 || entry.ActionPhase != engine.PhaseJam || entry.ActionPeriod != 1 || entry.ActionJam != 2 ||
 		entry.PeriodClockMs != 59_000 || !entry.Late || entry.Notes[0].ActorUserID != added.UserID ||
+		entry.Notes[0].ActorName != renamed.Username || entry.Notes[1].ActorName != "Head NSO" ||
 		entry.Notes[0].Note != "private review note" || entry.Notes[1].Note != "Reviewed" {
 		t.Fatalf("review history changed: %+v", entry)
 	}
