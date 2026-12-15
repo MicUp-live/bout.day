@@ -53,7 +53,7 @@ export const ROLE_GUIDES = [
         'Only the Head NSO signs in (password, passkey, or one-time recovery codes managed in Account & Security at /profile, where you can also permanently delete your account)—volunteers join via QR code or 6-digit PIN with zero account creation.',
         'Use Share HNSO to grant full Co-HNSO access to another bout.day account so a second official can approve crew, run Master Control, finalize, or export the StatsBook from their own Dashboard.',
         'Tap any station to inspect it read-only without interrupting the active NSO, or open Master Control on a laptop to run Clocks, Scoring, and any unfilled stations side-by-side.',
-        'All Penalties, Edit rosters, Remove skater, Finalize bout, read-only post-bout stats review, and Export StatsBook live in one zero-scroll Mission Control Hub.',
+        'Use Score corrections to review changes privately with Co-HNSOs. Keep notes separate from the public scoreboard.',
       ],
       playbook: [
         'Sign in at /login (password or passkey), optionally add a passkey and save your recovery codes under /profile, then create Home and Away teams with rosters and create the bout.',
@@ -61,8 +61,11 @@ export const ROLE_GUIDES = [
         'Click Approve on each incoming crew request; click any station card to Peek read-only, or click Take control to operate it yourself.',
         'Running short-staffed? Click Master Control and toggle the station panels you want side-by-side.',
         'Use Edit rosters, All Penalties, or Remove skater anytime during or after regulation for live fixes or post-bout cleanup.',
-        'Upload a blank WFTDA workbook in Account & Security. After the final whistle and score and penalty check, click Finalize bout in the HNSO Hub, then Export StatsBook. When StatsBook ready appears, click Download StatsBook. The workbook includes penalty-box trips, ruleset-specific foul-outs, and expulsions.',
-        'Open finalized bouts from your Dashboard for read-only review. Delete unneeded bouts you own to remove them while keeping your saved teams.',
+        'Open Score corrections. Filter by Team and Period / jam. Compare the trip points and team totals. Select Add note to record the decision or Refresh to see new changes.',
+        'Open Finalize bout after the final whistle. Check Late (outside the correction window) and Timing uncertain (missing or unreliable entry time). Treat both as cues for review, not reasons to reject points.',
+        'Choose Cancel to investigate or fix a score. Choose Finalize to lock scores and close stations. Neither flags nor an unavailable review block sign-off.',
+        'Upload a blank WFTDA workbook in Account & Security. After finalization, click Export StatsBook, then Download StatsBook when ready.',
+        'Reopen a finalized bout from the Dashboard to review locked stats or add notes under Score corrections. Delete unneeded bouts you own to remove them while keeping your saved teams.',
       ],
     },
   ),
@@ -108,6 +111,7 @@ export const ROLE_GUIDES = [
         'Scoring Passes (2-tap rhythm): when the Jam Ref holds up points (0–4), tap that number (0, 1, 2, 3, or 4) to fill the highlighted trip — then tap Next trip as the Jammer starts their next pass so the next score lands in T3, T4, etc. instead of overwriting T2.',
         'Fixing a point count: tap a different number (0–4) while still on that trip to update it; if you tapped Next trip by mistake, tap Remove trip to step back.',
         'Tap a completed trip in the scoresheet to correct it. To fix an earlier jam, tap Correct trip, choose the jam, choose a team if you score both teams, then choose the trip. Enter the corrected points and tap Save correction.',
+        'Record the points officials confirm, even after the correction window. Late changes still update the score and are flagged for Head NSO review.',
         'Star Pass: tap Star pass on the trip where the Pivot takes the star (the trip cell shows ★ and points entered afterward credit the Pivot-turned-Jammer). Tap Clear star pass to undo.',
         'Jam End: tap Call off or Injury to mark the scoresheet when signaled by the Jam Ref (Clocks ends the jam separately); you can also finish entering late points after the whistle.',
       ],
@@ -142,7 +146,7 @@ export const ROLE_GUIDES = [
     'plt plt1 plt2',
     {
       deviceRec: 'Phone for infield single-team tracking (plt1 / plt2) — lightweight and thumb-friendly at the pivot line; Tablet for solo Both-Teams tracking (plt) to see both rosters at once.',
-      summary: 'Solo or split lineup declarations with a 1-tap Jammer → Pivot → Blocker selector, injury sit-out lockouts (Injury (Sit 3) by default), and foul-out/expulsion cues.',
+      summary: 'Solo or split lineup declarations with a 1-tap Jammer → Pivot → Blocker selector and warnings for injury sit-outs, foul-outs, and expulsions.',
       intro: [
         'Assign a full 5-skater lineup in 5 taps: the position bar starts on Jammer, auto-advances to Pivot after your first tap, and then stays on Blocker for the remaining skaters.',
         'Fouled-out, injured (the Injury (Sit 3) button label follows the bout’s ruleset), and expelled skaters are clearly flagged on the roster grid.',
@@ -153,6 +157,7 @@ export const ROLE_GUIDES = [
         'Tap the Jammer on the roster grid — the brush automatically advances to Pivot.',
         'Tap the Pivot (or tap Blocker in the brush first if the team is skating without a Pivot) — the brush advances to Blocker.',
         'Tap the remaining Blockers (3 with a Pivot, 4 without); tap any assigned skater again to clear them.',
+        'Check flagged skaters after picking a lineup or using Copy prev jam. Clear a mistaken pick or tap Save lineup anyway if officials confirm the lineup.',
         'If a jam stops for an injured skater, tap Injury (Sit 3) and tap the skater to record the injury and start their sit-out counter.',
       ],
     },
@@ -176,6 +181,7 @@ export const ROLE_GUIDES = [
         'At 10 seconds remaining, the card cues STAND — tap Stand when the skater stands (opening their blocker seat for a 3rd queued blocker).',
         'At 0:00 (DONE), or on an early release / Jammer Swap, tap Release to close the box trip.',
         'Tap Pause / Resume for standing violations or official instructions, and tap Sub between jams to transfer remaining time to a substitute skater.',
+        'Check any Flagged substitute with officials. Choose another skater or tap Substitute anyway if confirmed. Skaters already seated are not listed.',
       ],
     },
   ),
@@ -448,7 +454,8 @@ export const REFERENCE_GUIDES = [
         <li><strong>Brief Wi-Fi Drops:</strong> Every NSO console buffers taps in an IndexedDB FIFO outbox with idempotency keys and displays a <code>N queued</code> badge until connectivity returns, then flushes automatically in order.</li>
         <li><strong>Master Clock Transfer:</strong> If the SBO's tablet dies, a spare device scans the join link and requests <em>Scoreboard Operator</em>. Approving it bumps the station lease epoch—immediately demoting the old device to read-only <em>Standby</em> so two clocks can never conflict.</li>
         <li><strong>Offline Local Binary (Zero-Internet Venues)</strong> — Run <code>jamline</code> on a venue laptop and connect over local Wi-Fi. Save a blank workbook beside the executable as <code>statsbook-blank.xlsx</code> to provide a fallback for accounts without an uploaded template.</li>
-        <li><strong>StatsBook Export &amp; Post-Bout Review</strong> — Download a <a href="https://resources.wftda.org/competition/statsbook/">blank WFTDA workbook</a> and upload it in <strong>Account &amp; Security</strong>. After regulation or overtime ends, click <strong>Finalize bout</strong> in the HNSO Hub to lock all stations. Click <strong>Export StatsBook</strong>, then click <strong>Download StatsBook</strong> when the export is ready. The workbook includes penalty-box trips, ruleset-specific foul-outs, and expulsions. Open finalized bouts from your Dashboard for read-only review.</li>
+        <li><strong>Score corrections</strong> — Filter changes by team and jam in the HNSO Hub. Add private notes for the Head NSO and Co-HNSOs. Review late or uncertain changes in <strong>Finalize bout</strong>. Cancel to make corrections or confirm to lock scores.</li>
+        <li><strong>StatsBook Export &amp; Post-Bout Review</strong> — Download a <a href="https://resources.wftda.org/competition/statsbook/">blank WFTDA workbook</a> and upload it in <strong>Account &amp; Security</strong>. After finalization, click <strong>Export StatsBook</strong>, then <strong>Download StatsBook</strong> when ready. The workbook includes penalty-box trips, ruleset-specific foul-outs, and expulsions. Reopen finalized bouts from your Dashboard to review locked scores or add correction notes.</li>
       </ul>
     `,
   },

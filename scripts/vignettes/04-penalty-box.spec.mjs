@@ -120,13 +120,21 @@ test('penalty box timing, +1 pen/stand/release, 3rd blocker queue, pause/resume,
   await substitute.selectOption({ label: '#45 Rocket 45' });
   await expect(subDialog.getByRole('alert')).toHaveCount(0);
   await substitute.selectOption({ label: '#33 Rocket 33 · Flagged' });
+  await wt.step(
+    'Check a flagged substitute before transferring box time',
+    { 'pbt-substitution-warning': pbt.page },
+    {
+      summary: 'Tap Sub between jams. Check the warning with officials. Choose another skater or tap Substitute anyway if officials confirm the substitution.',
+      roles: ['penalty-box'],
+    },
+  );
   await subDialog.getByRole('button', { name: 'Substitute anyway' }).click();
   await expect(homeBox.getByText('#7 (sub #33)')).toBeVisible();
   await wt.step(
     'Between-jams Penalty Box Substitution (#7 → sub #33)',
     { pbt: pbt.page },
     {
-      summary: 'Between jams, tap Sub to transfer remaining box time. Check eligibility flags and choose Substitute anyway only if officials confirm the substitution.',
+      summary: 'Verify that the original skater and substitute appear together on the box timer.',
       roles: ['penalty-box'],
     },
   );
