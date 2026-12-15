@@ -105,18 +105,28 @@ test('penalty box timing, +1 pen/stand/release, 3rd blocker queue, pause/resume,
   // 4. End jam -> Between-jams Penalty Box Substitution: #33 takes over #7's remaining time
   await sbo.page.getByRole('button', { name: 'End jam' }).click();
   await expect(arena.locator('.phase-line')).toContainText('Lineup');
+  await plt1.page.getByRole('button', { name: 'Injury (Sit 3)' }).click();
+  const injury = plt1.page.getByRole('dialog', { name: 'record skater injury' });
+  await injury.getByLabel('Injured skater').selectOption({ label: '#33 Rocket 33' });
+  await injury.getByRole('button', { name: 'Record injury' }).click();
   await expect(trip7.getByRole('button', { name: 'Sub' })).toBeEnabled();
   await trip7.getByRole('button', { name: 'Sub' }).click();
   const subDialog = pbt.page.getByRole('dialog', { name: 'substitute box skater' });
   await expect(subDialog).toBeVisible();
-  await subDialog.getByLabel('Substitute skater').selectOption({ label: '#33 Rocket 33' });
-  await subDialog.getByRole('button', { name: 'Substitute' }).click();
+  const substitute = subDialog.getByLabel('Substitute skater');
+  await expect(substitute.locator('option').filter({ hasText: /^#(7|12|21)\b/ })).toHaveCount(0);
+  await substitute.selectOption({ label: '#33 Rocket 33 · Flagged' });
+  await expect(subDialog.getByRole('alert')).toContainText('#33: Marked ineligible');
+  await substitute.selectOption({ label: '#45 Rocket 45' });
+  await expect(subDialog.getByRole('alert')).toHaveCount(0);
+  await substitute.selectOption({ label: '#33 Rocket 33 · Flagged' });
+  await subDialog.getByRole('button', { name: 'Substitute anyway' }).click();
   await expect(homeBox.getByText('#7 (sub #33)')).toBeVisible();
   await wt.step(
     'Between-jams Penalty Box Substitution (#7 → sub #33)',
     { pbt: pbt.page },
     {
-      summary: 'Between jams, tap Sub on any seated skater to transfer their remaining box time to a substitute skater cleanly while keeping the audit trail intact.',
+      summary: 'Between jams, tap Sub to transfer remaining box time. Check eligibility flags and choose Substitute anyway only if officials confirm the substitution.',
       roles: ['penalty-box'],
     },
   );
