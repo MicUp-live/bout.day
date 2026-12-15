@@ -386,7 +386,7 @@ ol.sources-list li {
     <div class="span-8 measure">
       <h2>Keep the roller derby domain engine pure Go so one codebase targets Lambda and track LAN</h2>
       <p>
-        Do not couple domain logic to AWS SDKs, HTTP handlers, or SQL drivers. Port CRG's <code>core/game/</code> (17 files, 6,044 LOC), <code>rules/Rule.java</code>, and <code>config/penalties/*.json</code> into a zero-dependency <code>internal/engine</code> package. Hide persistence behind <code>store.Repository</code> (Aurora DSQL in AWS, SQLite or PostgreSQL locally) and real-time broadcast behind <code>pubsub.Broadcaster</code> (AWS AppSync Events in AWS, an embedded WebSocket hub in local mode).
+        Do not couple domain logic to AWS SDKs, HTTP handlers, or SQL drivers. Port CRG's <code>core/game/</code> (17 files, 6,044 LOC), <code>rules/Rule.java</code>, and <code>config/penalties/*.json</code> into a zero-dependency <code>internal/engine</code> package. Hide persistence behind <code>store.Repository</code> (Aurora DSQL in AWS, SQLite or PostgreSQL locally) and real-time broadcast behind <code>pubsub.Broadcaster</code> (AWS AppSync Events in AWS, in-process Server-Sent Events (SSE) in offline mode).
       </p>
     </div>
 
@@ -413,8 +413,8 @@ ol.sources-list li {
           <text x="360" y="70" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#A8B8CC">excelize StatsBook .xlsx</text>
 
           <rect x="496" y="20" width="204" height="68" rx="8" fill="#171D24" stroke="#94A3B8" stroke-width="1.4"/>
-          <text x="598" y="48" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13.5" font-weight="600" fill="#94A3B8">cmd/local (Optional)</text>
-          <text x="598" y="70" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#A8B8CC">Post-v1 LAN parachute</text>
+          <text x="598" y="48" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13.5" font-weight="600" fill="#94A3B8">cmd/local (jamline)</text>
+          <text x="598" y="70" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#A8B8CC">Offline LAN scoreboard</text>
 
           <!-- Arrows down to Service + Engine -->
           <line x1="122" y1="88" x2="122" y2="128" stroke="#34D399" stroke-width="1.5" marker-end="url(#arr-em)"/>
@@ -439,7 +439,7 @@ ol.sources-list li {
           <rect x="372" y="256" width="328" height="80" rx="8" fill="#171D24" stroke="#2A3441" stroke-width="1.4"/>
           <text x="536" y="286" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13.5" font-weight="600" fill="#F1F5F9">pubsub.Broadcaster</text>
           <text x="536" y="308" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#A8B8CC">AWS: AppSync Events (1 IAM HTTP POST)</text>
-          <text x="536" y="325" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#A8B8CC">Local: Embedded Gorilla / coder WebSocket hub</text>
+          <text x="536" y="325" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="#A8B8CC">Local: In-process SSE</text>
         </svg>
         <figcaption>Recommended monorepo folders: <code>cmd/</code>, <code>internal/engine/</code>, <code>internal/service/</code>, <code>internal/store/</code>, <code>internal/pubsub/</code>, <code>internal/statsbook/</code>, <code>infra/</code> (OpenTofu), and <code>web/</code> (Vite + Preact).</figcaption>
       </figure>
@@ -451,7 +451,7 @@ ol.sources-list li {
     <div class="span-8 measure">
       <h2>Apply role-partitioned Aurora DSQL migrations one statement at a time</h2>
       <p>
-        Aurora DSQL requires single-statement DDL execution and asynchronous index creation (<code>CREATE INDEX ASYNC</code> / <code>CREATE UNIQUE INDEX ASYNC</code>). Keep canonical SQL in <code>internal/store/dsql/migrations/*.sql</code> and have <code>mise-tasks/db/migrate</code> strip <code>ASYNC</code> on local PG16; on DSQL, commit each DDL in its own transaction (never mix DDL + DML), wait via <code>sys.wait_for_job</code>, record <code>schema_migrations</code> in a separate DML transaction, and connect as PostgreSQL role <code>admin</code> using <code>dsql:DbConnectAdmin</code> + <code>GenerateDBConnectAdminAuthToken</code> dynamically in <code>pgxpool.Config.BeforeConnect</code> with <code>MaxConnLifetime &lt; 50m</code>. Partition every live table by <code>bout_id</code> and NSO write domain, restrict <code>bouts</code> header updates to SBO/HNSO only, prune <code>bout_clock_snapshots</code> to the last 5 rows in-transaction, and wrap all DSQL transactions in a bounded retry helper for <code>SQLSTATE 40001</code>.
+        Aurora DSQL requires single-statement DDL execution and asynchronous index creation (<code>CREATE INDEX ASYNC</code> / <code>CREATE UNIQUE INDEX ASYNC</code>). Keep canonical SQL in <code>internal/store/dsql/migrations/*.sql</code> and have <code>mise-tasks/db/migrate</code> strip <code>ASYNC</code> on local PG16; on DSQL, commit each DDL in its own transaction (never mix DDL + DML), wait via <code>sys.wait_for_job</code>, record <code>schema_migrations</code> in a separate DML transaction, and connect as PostgreSQL role <code>admin</code> using <code>dsql:DbConnectAdmin</code> + <code>GenerateDBConnectAdminAuthToken</code> dynamically in <code>pgxpool.Config.BeforeConnect</code> with <code>MaxConnLifetime &lt; 50m</code>. Key live bout data by <code>bout_id</code>, restrict <code>bouts</code> header updates to SBO/HNSO only, prune <code>bout_clock_snapshots</code> to the last 5 rows in-transaction, and wrap all DSQL transactions in a bounded retry helper for <code>SQLSTATE 40001</code>.
       </p>
     </div>
 
@@ -516,42 +516,6 @@ CREATE TABLE IF NOT EXISTS bout_teams (
   PRIMARY KEY (bout_id, team_id)
 );
 
-CREATE TABLE IF NOT EXISTS jams (
-  bout_id             TEXT NOT NULL,
-  period_no           INT  NOT NULL,
-  jam_no              INT  NOT NULL,
-  call_off            BOOLEAN NOT NULL DEFAULT FALSE,
-  injury_continuation BOOLEAN NOT NULL DEFAULT FALSE,
-  PRIMARY KEY (bout_id, period_no, jam_no)
-);
-
-CREATE TABLE IF NOT EXISTS jam_teams (
-  bout_id      TEXT NOT NULL,
-  period_no    INT  NOT NULL,
-  jam_no       INT  NOT NULL,
-  team_id      TEXT NOT NULL,
-  lead         BOOLEAN NOT NULL DEFAULT FALSE,
-  lost_lead    BOOLEAN NOT NULL DEFAULT FALSE,
-  star_pass    BOOLEAN NOT NULL DEFAULT FALSE,
-  call_off     BOOLEAN NOT NULL DEFAULT FALSE,
-  injury       BOOLEAN NOT NULL DEFAULT FALSE,
-  no_initial   BOOLEAN NOT NULL DEFAULT FALSE,
-  jam_points   INT  NOT NULL DEFAULT 0,
-  PRIMARY KEY (bout_id, period_no, jam_no, team_id)
-);
-
--- Timestamp-anchored clocks (SBO single-writer; clock_type: period|jam|lineup|timeout|intermission)
-CREATE TABLE IF NOT EXISTS bout_clocks (
-  bout_id              TEXT NOT NULL,
-  clock_type           TEXT NOT NULL,
-  running              BOOLEAN NOT NULL DEFAULT FALSE,
-  base_ms              BIGINT NOT NULL DEFAULT 0,
-  started_at_server_ms BIGINT NOT NULL DEFAULT 0,
-  max_ms               BIGINT NOT NULL DEFAULT 0,
-  count_down           BOOLEAN NOT NULL DEFAULT TRUE,
-  PRIMARY KEY (bout_id, clock_type)
-);
-
 -- Non-destructive clockUndo ring buffer (prune: DELETE WHERE snapshot_seq &lt;= $seq - 5).
 -- Every command appends seq+1 with engine_json; commands hydrate the engine from the newest row, never by replaying bout_events.
 CREATE TABLE IF NOT EXISTS bout_clock_snapshots (
@@ -587,69 +551,6 @@ CREATE TABLE IF NOT EXISTS bout_role_locks (
   PRIMARY KEY (bout_id, request_id)
 );
 CREATE INDEX ASYNC IF NOT EXISTS idx_role_locks_status ON bout_role_locks (bout_id, status);
-
--- Disjoint NSO write tables (SK1/SK2 isolated by team_id; PLT by position; PBT/penalties by UUID)
-CREATE TABLE IF NOT EXISTS scoring_trips (
-  bout_id      TEXT NOT NULL,
-  period_no    INT  NOT NULL,
-  jam_no       INT  NOT NULL,
-  team_id      TEXT NOT NULL,
-  trip_no      INT  NOT NULL,
-  points       INT  NOT NULL DEFAULT 0,
-  after_sp     BOOLEAN NOT NULL DEFAULT FALSE,
-  PRIMARY KEY (bout_id, period_no, jam_no, team_id, trip_no)
-);
-
-CREATE TABLE IF NOT EXISTS fieldings (
-  bout_id      TEXT NOT NULL,
-  period_no    INT  NOT NULL,
-  jam_no       INT  NOT NULL,
-  team_id      TEXT NOT NULL,
-  position     TEXT NOT NULL, -- jammer | pivot | blocker1 | blocker2 | blocker3
-  skater_id    TEXT NOT NULL,
-  not_on_track BOOLEAN NOT NULL DEFAULT FALSE,
-  PRIMARY KEY (bout_id, period_no, jam_no, team_id, position)
-);
-
-CREATE TABLE IF NOT EXISTS penalties (
-  bout_id      TEXT NOT NULL,
-  penalty_id   TEXT NOT NULL,
-  period_no    INT  NOT NULL,
-  jam_no       INT  NOT NULL,
-  team_id      TEXT NOT NULL,
-  skater_id    TEXT NOT NULL,
-  code         TEXT NOT NULL,
-  served       BOOLEAN NOT NULL DEFAULT FALSE,
-  fo_exp       BOOLEAN NOT NULL DEFAULT FALSE,
-  PRIMARY KEY (bout_id, penalty_id)
-);
-
-CREATE TABLE IF NOT EXISTS timeouts (
-  bout_id         TEXT NOT NULL,
-  timeout_id      TEXT NOT NULL,
-  period_no       INT  NOT NULL,
-  jam_no          INT  NOT NULL,
-  owner_type      TEXT NOT NULL, -- official | team_home | team_away
-  is_review       BOOLEAN NOT NULL DEFAULT FALSE,
-  review_retained BOOLEAN NOT NULL DEFAULT FALSE,
-  PRIMARY KEY (bout_id, timeout_id)
-);
-
-CREATE TABLE IF NOT EXISTS box_trips (
-  bout_id              TEXT NOT NULL,
-  box_trip_id          TEXT NOT NULL,
-  period_no            INT  NOT NULL,
-  start_jam_no         INT  NOT NULL,
-  end_jam_no           INT,
-  team_id              TEXT NOT NULL,
-  skater_id            TEXT NOT NULL,
-  is_current           BOOLEAN NOT NULL DEFAULT TRUE,
-  clock_running        BOOLEAN NOT NULL DEFAULT FALSE,
-  base_ms              BIGINT  NOT NULL DEFAULT 30000,
-  started_at_server_ms BIGINT  NOT NULL DEFAULT 0,
-  detail_json          TEXT NOT NULL DEFAULT '{}', -- CRG BoxTrip fields the StatsBook needs
-  PRIMARY KEY (bout_id, box_trip_id)
-);
 
 -- Command idempotency &amp; disjoint append-only event log (no contiguous seq counter contention)
 CREATE TABLE IF NOT EXISTS idempotency_keys (
@@ -722,7 +623,7 @@ CREATE TABLE IF NOT EXISTS user_keybindings (
         Every mutating command carries a signed scoped JWT (bound to <code>bout_id</code>, <code>role</code>, <code>device_id</code>, <code>official_name</code>, and <code>lease_epoch</code>) plus an <code>Idempotency-Key</code> header. Because Aurora DSQL Snapshot Isolation validates write-write conflicts only, every command transaction must execute <code>SELECT active_device_id, lease_epoch FROM bout_role_leases WHERE bout_id = $1 AND role = $2 FOR UPDATE</code> (and <code>FinalizeBout</code> must bump <code>lease_epoch</code> on all role leases for that bout) to prevent write-skew commits after revocation. Enforce <code>jwt.bout_id == :id</code>, <code>bouts.status != 'final'</code>, and strict role allowlists: <code>sbo</code> is the sole clock/jam writer (<code>jt</code> views read-only or shares the SBO station); <code>sk1</code>/<code>sk2</code> and <code>plt1</code>/<code>plt2</code> are pinned to home/away teams; <code>pt</code> owns <code>RecordPenalty</code>; <code>pbt</code> owns <code>ManageBoxTrip</code>; and the logged-in <code>hnso</code> in <code>AllRoles</code> mode must lock <code>SELECT status FROM bouts WHERE bout_id = $1 FOR UPDATE</code> plus <code>FOR UPDATE</code> on the target domain's <code>bout_role_leases</code> row (or revoke/claim that station first) so concurrent <code>FinalizeBout</code> or SBO writes always trigger <code>40001</code>. <code>bouts.status</code> transitions <code>scheduled -&gt; live</code> on the first <code>StartJam</code>.
       </p>
       <p>
-        On the client, the locked SBO laptop runs a dedicated Web Worker computing elapsed time from <code>performance.timeOrigin + performance.now()</code> and emits only state transitions stamped with <code>client_occurred_at_server_ms</code> (bounded to <code>max_past_drift_ms = 45000</code>, <code>max_future_drift_ms = 2000</code>). <code>CommitClockExpiry</code> requires <code>(expected_period, expected_jam)</code> preconditions; <code>ClockUndo</code> restores the popped snapshot's <code>started_at_server_ms</code> verbatim (recovering lost seconds on an accidental stop) and deletes an empty newly-created <code>jams</code> row if no trips/penalties exist. <code>idbOutbox.js</code> flushes single-flight FIFO per <code>bout_id</code>: demote to <strong>Standby SBO</strong> only on <code>LEASE_STALE</code>/<code>BOUT_FINAL</code>, drop the single command on <code>PRECONDITION_FAILED</code>, and resync <code>/api/time</code> + <code>/nso-snapshot</code> on <code>DRIFT_EXCEEDED</code>.
+        On the client, the locked SBO laptop runs a dedicated Web Worker computing elapsed time from <code>performance.timeOrigin + performance.now()</code> and emits only state transitions stamped with <code>client_occurred_at_server_ms</code> (bounded to <code>max_past_drift_ms = 45000</code>, <code>max_future_drift_ms = 2000</code>). <code>CommitClockExpiry</code> requires <code>(expected_period, expected_jam)</code> preconditions; <code>ClockUndo</code> restores the popped snapshot's <code>started_at_server_ms</code> verbatim (recovering lost seconds on an accidental stop). <code>idbOutbox.js</code> flushes single-flight FIFO per <code>bout_id</code>: demote to <strong>Standby SBO</strong> only on <code>LEASE_STALE</code>/<code>BOUT_FINAL</code>, drop the single command on <code>PRECONDITION_FAILED</code>, and resync <code>/api/time</code> + <code>/nso-snapshot</code> on <code>DRIFT_EXCEEDED</code>.
       </p>
       <p>
         <strong>Command vocabulary:</strong> Preserve <code>internal/engine</code>'s existing <code>snake_case</code> command names on <code>POST /api/bouts/:id/commands</code> rather than renaming working engine verbs—simply map each command to its allowed role domain (clock/jam transitions -&gt; <code>sbo</code>, scoring/jam flags -&gt; <code>sk1</code>/<code>sk2</code>, lineups -&gt; <code>plt1</code>/<code>plt2</code>, penalties -&gt; <code>pt</code>, box trips -&gt; <code>pbt</code>, all domains -&gt; <code>hnso</code>). Supported <code>ruleset_json</code> keys: <code>period_count</code>, <code>period_duration_ms</code>, <code>jam_duration_ms</code>, <code>lineup_duration_ms</code>, <code>overtime_lineup_ms</code>, <code>foul_out_limit</code>, <code>sudden_scoring</code>, and <code>injury_continuation</code>.
@@ -945,7 +846,7 @@ type Broadcaster interface {
           <tr>
             <td><code>infra/apigateway.tf</code></td>
             <td>API Gateway HTTP API v2</td>
-            <td><code>payload_format_version = "2.0"</code>; explicit <code>aws_apigatewayv2_route</code> resources for throttled paths (<code>5 req/s</code> on <code>POST .../role-requests</code> &amp; <code>/auth/*</code>; <code>30+ req/s</code> on <code>GET .../role-requests/:rid</code>; default <code>200 req/s</code>)</td>
+            <td>Use <code>payload_format_version = "2.0"</code>. Set the default throttle to 40 requests/s with an 80-request burst. Limit role requests, credential endpoints, and <code>POST /api/sponsors/upload-url</code> to 5 requests/s with a burst of 10. Limit bout event catch-up and <code>GET /api/time</code> to 20 requests/s with a burst of 40. Limit role-request polling and public snapshots to 30 requests/s with a burst of 60.</td>
           </tr>
           <tr>
             <td><code>infra/lambda.tf</code> &amp; <code>ssm.tf</code></td>
@@ -989,12 +890,12 @@ type Broadcaster interface {
     </div>
 
     <div class="col-7-12 measure">
-      <h2>Zero-install failover covers standard venues; keep cmd/local optional</h2>
+      <h2>Use browser failover online and run jamline at offline venues</h2>
       <p>
         Standard bouts run <strong>100% in the browser on AWS</strong> with zero local software. Primary failover relies on three zero-install layers: browser Service Worker (<code>sw.js</code>) + IndexedDB outbox (<code>idbOutbox.js</code>, namespaced by <code>bout_id</code>) keep clocks ticking and buffer NSO taps across 15–30s Wi-Fi blips; spare laptops/tablets take over dead hardware via HNSO <em>Transfer Master Clock</em> or QR rejoin; and switching the rink router or SBO laptop to a <strong>phone mobile hotspot</strong> survives full venue Wi-Fi outages (a 2-hour bout uses ~1–5 MB of JSON traffic).
       </p>
       <p>
-        Because the Go core already isolates <code>store.Repository</code> and <code>pubsub.Broadcaster</code> behind interfaces, <code>cmd/local</code> (<code>jamline local</code> with SQLite + an embedded WebSocket hub) can be deferred as an <strong>optional post-v1 parachute</strong> strictly for zero-cell-signal venues—seeded from an exported browser JSON snapshot if needed.
+        Run the <code>jamline</code> executable (<code>cmd/local</code>) on a venue laptop and connect devices over local Wi-Fi. Use the bundled SPA and Help Center, SQLite storage, in-process StatsBook export, and SSE live updates.
       </p>
       <h3>Standardized StatsBook Worker (.xlsx)</h3>
       <p>
@@ -1170,9 +1071,9 @@ type Broadcaster interface {
       <h3>Sponsor Advertising Placements &amp; Auto-Intermission Takeover</h3>
       <ul class="clean-list">
         <li><strong>Mobile &amp; Tablet Spectators (<code>/b/:code</code>):</strong> Render a non-intrusive rotating sponsor strip below the score card using CloudFront-cached raster WebP/PNG/JPEG assets (never user-uploaded SVG), with clickable <code>click_url</code> links (strictly validated to <code>https://</code>/<code>http://</code>) opening in a new tab.</li>
-        <li><strong>Arena Jumbotron (<code>?mode=arena</code>):</strong> Display a compact lower sponsor ticker during active jams, and automatically trigger a fullscreen sponsor slide rotation whenever <code>bout_clocks</code> enters Intermission or Timeout—clearing instantaneously on <code>StartJam</code>.</li>
+        <li><strong>Arena Jumbotron (<code>?mode=arena</code>):</strong> Display a compact lower sponsor ticker during active jams, and automatically trigger a fullscreen sponsor slide rotation during Intermission or Timeout—clearing instantaneously on <code>StartJam</code>.</li>
         <li><strong>OBS Overlay (<code>?mode=overlay&amp;sponsors=1</code>):</strong> Support an optional corner or lower-third sponsor bug in livestream overlays.</li>
-        <li><strong>Hard NSO Ad-Free Invariant:</strong> Never render sponsor banners, slides, or trackers on any <code>/b/:code/nso/*</code> console. If using the optional <code>cmd/local</code> offline binary, serve cached sponsor assets directly from local disk alongside the SPA.</li>
+        <li><strong>Hard NSO Ad-Free Invariant:</strong> Never render sponsor banners, slides, or trackers on any <code>/b/:code/nso/*</code> console. Serve sponsor assets from local disk alongside the SPA in <code>cmd/local</code>.</li>
       </ul>
     </div>
   </section>
@@ -1203,7 +1104,7 @@ Go 1.26 (ARM64 Lambda) | Vite+Preact+Signals | Aurora DSQL (PG16 local) | AppSyn
 ## Hard Rules
 - internal/engine: zero external deps. Anchor clocks only; never tick clocks server-side.
 - Engine/rules/StatsBook: implement against CRG ScoreBoard (https://github.com/rollerderby/scoreboard) source and tests. Port cases into tests/contracts/. Note any delta from CRG in the test or a why-comment; do not treat a test-only shortcut as CRG behavior. Confirm a suspected CRG bug in their code before considering an upstream issue. Where CRG diverges from the WFTDA rules, follow the rules and label the delta; never require CRG parity over the rules.
-- cmd/local (offline executable) is optional post-v1. If built, keep it portable across Linux, macOS, and Windows and smoke-test offline startup on each OS before shipping it.
+- Keep the cmd/local offline executable portable across Linux, macOS, and Windows. Smoke-test offline startup on each OS before shipping it.
 - Comments: ONLY non-obvious "why" (concurrency, fencing, browser quirks). Zero "what" comments.
 - Docs/Prompts: terse imperative bullets only. Zero fluff.
 - No governing-body hardcoding; use ruleset config + bouts.sanctioning_body.
@@ -1319,7 +1220,7 @@ mise-tasks/
         <li><strong>StatsBook template:</strong> Upload a blank workbook once in Account &amp; Security. For offline installations, optionally supply a fallback through <code>STATSBOOK_TEMPLATE</code> or place <code>statsbook-blank.xlsx</code> beside the executable.</li>
         <li><strong>Join and realtime:</strong> The join screen shows the join URL and PIN instead of a QR image (no QR dependency). NSO consoles subscribe to <code>/public/{bout_id}</code> state; the <code>/nso</code> and <code>/hnso</code> deltas are published but the SPA does not consume them yet. <code>GET /api/bouts/:id/events?after_ts=</code> returns the events and the current state.</li>
         <li><strong>Accounts:</strong> Sessions are stateless signed cookies. Registration is open unless <code>DISABLE_REGISTRATION=true</code>.</li>
-        <li><strong>Local adapters:</strong> <code>cmd/local</code> (SQLite + embedded WebSocket hub) is not built; local development uses PG16 and polling.</li>
+        <li><strong>Local adapters</strong> — Run <code>jamline</code> for offline bouts with SQLite and SSE. Use PostgreSQL 16 for local development with <code>mise run dev</code>.</li>
       </ul>
     </div>
   </section>
@@ -1362,8 +1263,8 @@ mise-tasks/
             <td>Pinned <code>legacy-scan</code> passes with 0 violations; <code>mise run web:vignettes</code> chained story-string suite passes across 375 px, 768 px, 1920 px, and OBS transparent viewports</td>
           </tr>
           <tr>
-            <td>4. StatsBook Worker (+ Optional Local CLI)</td>
-            <td><code>cmd/worker/main.go</code>, <code>internal/statsbook/exporter.go</code> (optional post-v1: <code>cmd/local/main.go</code>)</td>
+            <td>4. StatsBook Export (Cloud and Offline)</td>
+            <td><code>cmd/worker/main.go</code>, <code>internal/statsbook/exporter.go</code>, <code>cmd/local/main.go</code></td>
             <td>Validate IGRF official names, jam scores, lineups, and penalties with the contract test workbook. Verify offline reconnect and <code>lease_epoch</code> transfer in the Playwright failover story.</td>
           </tr>
         </tbody>

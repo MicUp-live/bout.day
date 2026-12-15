@@ -61,7 +61,8 @@ export const ROLE_GUIDES = [
         'Click Approve on each incoming crew request; click any station card to Peek read-only, or click Take control to operate it yourself.',
         'Running short-staffed? Click Master Control and toggle the station panels you want side-by-side.',
         'Use Edit rosters, All Penalties, or Remove skater anytime during or after regulation for live fixes or post-bout cleanup.',
-        'After the final whistle and score/penalty check, click Finalize bout, then click Export StatsBook to download the .xlsx file (finalized bouts stay open in read-only stats mode via your Dashboard, and bout owners can delete unneeded bouts anytime without affecting saved teams).',
+        'Upload a blank WFTDA workbook in Account & Security. After the final whistle and score and penalty check, click Finalize bout in the HNSO Hub, then Export StatsBook. When StatsBook ready appears, click Download StatsBook. The workbook includes penalty-box trips, ruleset-specific foul-outs, and expulsions.',
+        'Open finalized bouts from your Dashboard for read-only review. Delete unneeded bouts you own to remove them while keeping your saved teams.',
       ],
     },
   ),
@@ -106,6 +107,7 @@ export const ROLE_GUIDES = [
         'Initial Pass: when the Jammer completes their initial pass, tap Lead if the Jam Ref signals Lead (or Lost if ineligible), then tap Next trip to move the highlight to Trip 2 (T2).',
         'Scoring Passes (2-tap rhythm): when the Jam Ref holds up points (0–4), tap that number (0, 1, 2, 3, or 4) to fill the highlighted trip — then tap Next trip as the Jammer starts their next pass so the next score lands in T3, T4, etc. instead of overwriting T2.',
         'Fixing a point count: tap a different number (0–4) while still on that trip to update it; if you tapped Next trip by mistake, tap Remove trip to step back.',
+        'Tap a completed trip in the scoresheet to correct it. To fix an earlier jam, tap Correct trip, choose the jam, choose a team if you score both teams, then choose the trip. Enter the corrected points and tap Save correction.',
         'Star Pass: tap Star pass on the trip where the Pivot takes the star (the trip cell shows ★ and points entered afterward credit the Pivot-turned-Jammer). Tap Clear star pass to undo.',
         'Jam End: tap Call off or Injury to mark the scoresheet when signaled by the Jam Ref (Clocks ends the jam separately); you can also finish entering late points after the whistle.',
       ],
@@ -210,7 +212,7 @@ export const ROLE_GUIDES = [
       intro: [
         'Launch Arena TV (?mode=arena), bright-room Projector (?mode=projector), Low-res LED (?mode=led), or transparent OBS Browser Sources directly from the HNSO Hub.',
         'High-contrast jersey framing keeps even Black vs. White scrimmages legible across dark Arena TVs and white Projector walls.',
-        'Intermission and timeout sponsor slides run on Arena TV while OBS overlays, LED walls, and all NSO consoles stay strictly ad-free.',
+        'Show intermission and timeout sponsor slides on Arena TV. OBS overlays are ad-free by default. Add &sponsors=1 to the overlay URL to show the optional corner sponsor bug. LED walls and all NSO consoles stay ad-free.',
       ],
       playbook: [
         'In the HNSO Hub, click Arena TV, Projector, Low-res LED, or an OBS overlay chip to open the display URL (or copy it to your venue/streaming PC).',
@@ -251,7 +253,7 @@ export const REFERENCE_GUIDES = [
       <ul class="guide-list">
         <li><strong>Scoreboard Operator (<code>sbo</code>):</strong> Holds the Master Clock lease—runs Start/End Jam (<code>Space</code>, guarded while a timeout is active), Official &amp; Team Timeouts (<code>T</code>), Official Reviews, Undo (<code>Z</code>), Period Clock edits (<code>↑/↓</code> while stopped), <strong>Overtime</strong>, and <strong>Additional Jam</strong>.</li>
         <li><strong>Jam Timer (<code>jt</code> — Read-only or Active eJT):</strong> Defaults to a zero-login <strong>Read-only</strong> infield clock with synced 5-second lineup cues (visual + optional beep/vibrate). Crews that prefer CRG-style infield control can claim &amp; approve <strong>Jam Timer (eJT)</strong> to unlock thumb-friendly Start/End Jam, Official Timeout, and Undo buttons on their phone.</li>
-        <li><strong>Scorekeeper — Home (<code>sk1</code>), Away (<code>sk2</code>), or Both Teams (<code>sk</code>):</strong> Run two dedicated scorekeepers or a single solo scorekeeper with side-by-side/stacked <code>0–4</code> quick-score decks, Lead/Lost/Call-off/Injury toggles, Star Pass (and Clear Star Pass), and Remove Trip.</li>
+        <li><strong>Scorekeeper — Home (<code>sk1</code>), Away (<code>sk2</code>), or Both Teams (<code>sk</code>):</strong> Run two dedicated scorekeepers or a single solo scorekeeper with side-by-side/stacked <code>0–4</code> quick-score decks, Lead/Lost/Call-off/Injury toggles, Star Pass (and Clear Star Pass), and Remove Trip. Tap a completed trip in the scoresheet or use <strong>Correct trip</strong> to fix a trip from an earlier jam.</li>
       </ul>
       <h3>Penalties &amp; Lineup</h3>
       <ul class="guide-list">
@@ -445,8 +447,8 @@ export const REFERENCE_GUIDES = [
         <li><strong>Tab-Restart Persistence:</strong> Approved NSO and Bench Coach role tokens persist in <code>localStorage</code> per bout and station, so accidental tab closes or mobile browser tab eviction won’t drop an official mid-bout (while keeping separate stations on one device independent).</li>
         <li><strong>Brief Wi-Fi Drops:</strong> Every NSO console buffers taps in an IndexedDB FIFO outbox with idempotency keys and displays a <code>N queued</code> badge until connectivity returns, then flushes automatically in order.</li>
         <li><strong>Master Clock Transfer:</strong> If the SBO's tablet dies, a spare device scans the join link and requests <em>Scoreboard Operator</em>. Approving it bumps the station lease epoch—immediately demoting the old device to read-only <em>Standby</em> so two clocks can never conflict.</li>
-        <li><strong>Offline Local Binary (Zero-Internet Venues):</strong> Run <code>jamline</code> on a venue laptop and connect over local Wi-Fi. For export, <a href="https://resources.wftda.org/competition/statsbook/">download a blank StatsBook from WFTDA</a> before the bout and save it beside the executable as <code>statsbook-blank.xlsx</code>.</li>
-        <li><strong>StatsBook Export &amp; Post-Bout Review:</strong> Once Regulation (or Overtime) ends, tap <strong>Finalize bout</strong> in the HNSO Hub to lock all stations, then tap <strong>Export StatsBook</strong> to download the populated <code>.xlsx</code> workbook. Finalized bouts remain accessible from your Dashboard in read-only stats mode.</li>
+        <li><strong>Offline Local Binary (Zero-Internet Venues)</strong> — Run <code>jamline</code> on a venue laptop and connect over local Wi-Fi. Save a blank workbook beside the executable as <code>statsbook-blank.xlsx</code> to provide a fallback for accounts without an uploaded template.</li>
+        <li><strong>StatsBook Export &amp; Post-Bout Review</strong> — Download a <a href="https://resources.wftda.org/competition/statsbook/">blank WFTDA workbook</a> and upload it in <strong>Account &amp; Security</strong>. After regulation or overtime ends, click <strong>Finalize bout</strong> in the HNSO Hub to lock all stations. Click <strong>Export StatsBook</strong>, then click <strong>Download StatsBook</strong> when the export is ready. The workbook includes penalty-box trips, ruleset-specific foul-outs, and expulsions. Open finalized bouts from your Dashboard for read-only review.</li>
       </ul>
     `,
   },
