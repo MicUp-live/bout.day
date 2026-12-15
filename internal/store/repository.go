@@ -122,7 +122,6 @@ type RoleLock struct {
 const (
 	ScoreAuditEvent     = "score_audit"
 	ScoreAuditNoteEvent = "score_audit_note"
-	ScoreAuditTypesSQL  = "('" + ScoreAuditEvent + "', '" + ScoreAuditNoteEvent + "')"
 )
 
 type Event struct {

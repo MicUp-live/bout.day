@@ -170,6 +170,20 @@ func (s *Service) ScoreAudit(ctx context.Context, token, boutID string) (ScoreAu
 	return audit, err
 }
 
+func scoreAuditNoteTime(events []store.Event, eventID string, ms int64) (int64, error) {
+	found := false
+	for _, event := range events {
+		ms = max(ms, event.CreatedAtMs+1)
+		if event.EventType == store.ScoreAuditEvent && event.EventID == auditRowID(eventID) {
+			found = true
+		}
+	}
+	if !found {
+		return 0, ErrNotFound
+	}
+	return ms, nil
+}
+
 func (s *Service) AddScoreAuditNote(ctx context.Context, token, boutID, eventID, text, key string) (ScoreAuditNote, bool, error) {
 	if key == "" || len(key) > 200 {
 		return ScoreAuditNote{}, false, ErrIdempotencyKeyRequired
@@ -190,16 +204,9 @@ func (s *Service) AddScoreAuditNote(ctx context.Context, token, boutID, eventID,
 			return err
 		}
 		now := s.now()
-		ms := now.UnixMilli()
-		found := false
-		for _, event := range events {
-			ms = max(ms, event.CreatedAtMs+1)
-			if event.EventType == store.ScoreAuditEvent && event.EventID == auditRowID(eventID) {
-				found = true
-			}
-		}
-		if !found {
-			return ErrNotFound
+		ms, err := scoreAuditNoteTime(events, eventID, now.UnixMilli())
+		if err != nil {
+			return err
 		}
 		rec := store.IdempotencyRecord{Key: "score-note:" + claims.DeviceID + ":" + key, RequestHash: sha256Hex(eventID + "\x00" + text)}
 		replayed, err = checkIdempotency(ctx, tx, boutID, rec.Key, rec.RequestHash, now, &note)
@@ -207,15 +214,19 @@ func (s *Service) AddScoreAuditNote(ctx context.Context, token, boutID, eventID,
 			return err
 		}
 		note = ScoreAuditNote{AuditActor: auditActor(claims), EventID: newUUIDv7(ms), CorrectionID: eventID, CreatedAtMs: ms, Note: text}
-		if err := insertAuditEvent(ctx, tx, store.ScoreAuditNoteEvent, note.EventID, ms, claims, note); err != nil {
-			return err
-		}
-		response, err := json.Marshal(note)
-		if err != nil {
-			return err
-		}
-		rec.ResponseJSON = string(response)
-		return tx.InsertIdempotency(ctx, boutID, rec)
+		return insertScoreAuditNote(ctx, tx, claims, note, rec)
 	})
 	return note, replayed, err
+}
+
+func insertScoreAuditNote(ctx context.Context, tx store.Tx, claims Claims, note ScoreAuditNote, rec store.IdempotencyRecord) error {
+	if err := insertAuditEvent(ctx, tx, store.ScoreAuditNoteEvent, note.EventID, note.CreatedAtMs, claims, note); err != nil {
+		return err
+	}
+	response, err := json.Marshal(note)
+	if err != nil {
+		return err
+	}
+	rec.ResponseJSON = string(response)
+	return tx.InsertIdempotency(ctx, claims.BoutID, rec)
 }

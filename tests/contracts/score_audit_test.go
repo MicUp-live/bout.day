@@ -203,43 +203,14 @@ func assertScoreAuditReview(t *testing.T, b *backend, clock *testClock) {
 	result := b.command(t, sk, bout.ID, service.Command{Type: "correct_trip_score", Period: 1, Jam: 1, Trip: 2, Points: service.TripPoints{BeforeStarPass: 3}, EnteredAtMs: clock.Now().UnixMilli()})
 	notes := path + "/" + result.EventID + "/notes"
 	body := map[string]string{"note": "  private review note  "}
-	if o.get(path).status != 401 || o.do(http.MethodGet, path, bearer(sk), nil).status != 403 || o.do(http.MethodPost, notes, bearer(sk), body).status != 403 {
-		t.Fatal("public or station access to HNSO audit")
-	}
-	if o.do(http.MethodPost, path+"/missing/notes", bearer(other), body).status != 404 {
-		t.Fatal("cannot annotate an unknown correction")
-	}
-	for _, invalid := range []string{"  ", strings.Repeat("x", 501)} {
-		if o.do(http.MethodPost, notes, bearer(other), map[string]string{"note": invalid}).status != 400 {
-			t.Fatal("invalid note accepted")
-		}
-	}
-	unkeyed := bearer(other)
-	delete(unkeyed, "Idempotency-Key")
-	if r := co.do(http.MethodPost, notes, unkeyed, body); r.status != 400 || !bytes.Contains(r.raw, []byte("IDEMPOTENCY_KEY_REQUIRED")) {
-		t.Fatalf("unkeyed note: %d %s", r.status, r.raw)
-	}
+	assertAuditNoteRejections(t, o, path, notes, sk, other, body)
 	auth := bearer(other)
 	for _, replay := range []string{"", "true"} {
 		if r := co.do(http.MethodPost, notes, auth, body); r.status != 201 || r.header.Get("Idempotency-Replayed") != replay {
 			t.Fatalf("expected replay header %q: %d %v %s", replay, r.status, r.header, r.raw)
 		}
 	}
-	events := o.do(http.MethodGet, base+"/events?after_ts=0", bearer(sk), nil)
-	var page service.EventPage
-	o.into(events, &page)
-	if page.LastEventTs != result.CreatedAtMs || page.State.Score.Home != 3 {
-		t.Fatal("notes changed the command cursor or score")
-	}
-	published, err := json.Marshal(b.pub.on(service.PublicChannel(bout.ID)))
-	must(t, err)
-	for _, raw := range [][]byte{events.raw, published, o.get("/api/bouts/" + bout.ShortCode + "/public-snapshot").raw} {
-		for _, private := range []string{"private review note", "score_audit", "entered_at_ms", "before_total", "actor_user_id"} {
-			if bytes.Contains(raw, []byte(private)) {
-				t.Fatalf("private audit data leaked: %s", private)
-			}
-		}
-	}
+	assertAuditPrivacy(t, b, o, bout, sk, result.CreatedAtMs)
 	clock.advance(time.Minute)
 	b.command(t, hnso, bout.ID, service.Command{Type: "end_jam"})
 	if r := o.post(base+"/finalize", map[string]string{}); r.status != 200 {
@@ -264,5 +235,44 @@ func assertScoreAuditReview(t *testing.T, b *backend, clock *testClock) {
 	}
 	if co.do(http.MethodGet, path, bearer(other), nil).status != 401 || co.do(http.MethodPost, notes, auth, body).status != 401 {
 		t.Fatal("removed co-HNSO retained review access")
+	}
+}
+
+func assertAuditNoteRejections(t *testing.T, o *owner, path, notes, sk, other string, body map[string]string) {
+	t.Helper()
+	if o.get(path).status != 401 || o.do(http.MethodGet, path, bearer(sk), nil).status != 403 || o.do(http.MethodPost, notes, bearer(sk), body).status != 403 {
+		t.Fatal("public or station access to HNSO audit")
+	}
+	if o.do(http.MethodPost, path+"/missing/notes", bearer(other), body).status != 404 {
+		t.Fatal("cannot annotate an unknown correction")
+	}
+	for _, invalid := range []string{"  ", strings.Repeat("x", 501)} {
+		if o.do(http.MethodPost, notes, bearer(other), map[string]string{"note": invalid}).status != 400 {
+			t.Fatal("invalid note accepted")
+		}
+	}
+	unkeyed := bearer(other)
+	delete(unkeyed, "Idempotency-Key")
+	if r := o.do(http.MethodPost, notes, unkeyed, body); r.status != 400 || !bytes.Contains(r.raw, []byte("IDEMPOTENCY_KEY_REQUIRED")) {
+		t.Fatalf("unkeyed note: %d %s", r.status, r.raw)
+	}
+}
+
+func assertAuditPrivacy(t *testing.T, b *backend, o *owner, bout service.BoutView, sk string, cursor int64) {
+	t.Helper()
+	events := o.do(http.MethodGet, "/api/bouts/"+bout.ID+"/events?after_ts=0", bearer(sk), nil)
+	var page service.EventPage
+	o.into(events, &page)
+	if page.LastEventTs != cursor || page.State.Score.Home != 3 {
+		t.Fatal("notes changed the command cursor or score")
+	}
+	published, err := json.Marshal(b.pub.on(service.PublicChannel(bout.ID)))
+	must(t, err)
+	for _, raw := range [][]byte{events.raw, published, o.get("/api/bouts/" + bout.ShortCode + "/public-snapshot").raw} {
+		for _, private := range []string{"private review note", "score_audit", "entered_at_ms", "before_total", "actor_user_id"} {
+			if bytes.Contains(raw, []byte(private)) {
+				t.Fatalf("private audit data leaked: %s", private)
+			}
+		}
 	}
 }

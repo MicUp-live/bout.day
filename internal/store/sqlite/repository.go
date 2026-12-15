@@ -447,21 +447,23 @@ func (t txn) InsertEvent(ctx context.Context, e store.Event) error {
 }
 
 func (t txn) EventsSince(ctx context.Context, boutID string, sinceMs int64, limit int) ([]store.Event, error) {
-	rows, err := t.tx.QueryContext(ctx, `SELECT `+eventColumns+` FROM bout_events WHERE bout_id = ? AND created_at_ms >= ?
-		AND event_type NOT IN `+store.ScoreAuditTypesSQL+`
-		ORDER BY created_at_ms, event_id LIMIT ?`, boutID, sinceMs, limit)
+	const query = `SELECT ` + eventColumns + ` FROM bout_events WHERE bout_id = ? AND created_at_ms >= ?
+		AND event_type NOT IN (?, ?) ORDER BY created_at_ms, event_id LIMIT ?`
+	rows, err := t.tx.QueryContext(ctx, query, boutID, sinceMs, store.ScoreAuditEvent, store.ScoreAuditNoteEvent, limit)
 	return collect(rows, err, scanEvent)
 }
 
 func (t txn) ScoreAuditEvents(ctx context.Context, boutID string) ([]store.Event, error) {
-	rows, err := t.tx.QueryContext(ctx, `SELECT `+eventColumns+` FROM bout_events WHERE bout_id = ? AND event_type IN `+store.ScoreAuditTypesSQL+`
-		ORDER BY created_at_ms, event_id`, boutID)
+	const query = `SELECT ` + eventColumns + ` FROM bout_events WHERE bout_id = ? AND event_type IN (?, ?)
+		ORDER BY created_at_ms, event_id`
+	rows, err := t.tx.QueryContext(ctx, query, boutID, store.ScoreAuditEvent, store.ScoreAuditNoteEvent)
 	return collect(rows, err, scanEvent)
 }
 
 func (t txn) LatestEventMs(ctx context.Context, boutID string) (int64, error) {
 	var ms int64
-	err := t.tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(created_at_ms), 0) FROM bout_events WHERE bout_id = ? AND event_type NOT IN `+store.ScoreAuditTypesSQL, boutID).Scan(&ms)
+	const query = `SELECT COALESCE(MAX(created_at_ms), 0) FROM bout_events WHERE bout_id = ? AND event_type NOT IN (?, ?)`
+	err := t.tx.QueryRowContext(ctx, query, boutID, store.ScoreAuditEvent, store.ScoreAuditNoteEvent).Scan(&ms)
 	return ms, err
 }
 

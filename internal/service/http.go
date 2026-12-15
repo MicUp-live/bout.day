@@ -95,6 +95,7 @@ func NewHandler(s *Service, cfg HandlerConfig) http.Handler {
 	a.registerKeybindingRoutes(mux)
 	a.registerTeamRoutes(mux)
 	a.registerBoutRoutes(mux)
+	a.registerScoreAuditRoutes(mux)
 	a.registerLiveRoutes(mux)
 	a.registerRoleRoutes(mux)
 	a.registerSponsorRoutes(mux)
@@ -538,7 +539,7 @@ func bearerRoute(fn func(http.ResponseWriter, *http.Request, string)) http.Handl
 	}
 }
 
-func (a apiRouter) registerLiveRoutes(mux *http.ServeMux) {
+func (a apiRouter) registerScoreAuditRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/bouts/{id}/score-audit", bearerRoute(func(w http.ResponseWriter, r *http.Request, token string) {
 		w.Header().Set(headerCacheControl, cacheNoStore)
 		audit, err := a.s.ScoreAudit(r.Context(), token, r.PathValue("id"))
@@ -558,6 +559,9 @@ func (a apiRouter) registerLiveRoutes(mux *http.ServeMux) {
 		}
 		respond(w, r, http.StatusCreated, note, err)
 	}))
+}
+
+func (a apiRouter) registerLiveRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/bouts/{code}/public-snapshot", func(w http.ResponseWriter, r *http.Request) {
 		snap, err := a.s.PublicSnapshot(r.Context(), r.PathValue("code"))
 		if err == nil {
