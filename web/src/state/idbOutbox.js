@@ -80,7 +80,7 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
       await remove(next.seq);
       const rest = await pending(queueKey);
       setCount(rest.length);
-      onResult?.(data, rest.length > 0);
+      onResult?.(data, rest.length > 0, next.cmd);
       return true;
     } catch (err) {
       if (!(err instanceof ApiError) || err.status >= 500 || err.status === 429 || TRANSIENT_HTTP_CODES.has(err.code)) {

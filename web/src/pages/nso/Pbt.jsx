@@ -1,28 +1,12 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { useComputed, useSignal } from '@preact/signals';
+import { playAudioCue, unlockAudioCue } from '../../state/audioCue.js';
 import { now } from '../../state/clockSync.js';
 import { formatClock } from '../../state/optimisticReducer.js';
 import { bindDialogLightDismiss } from '../../components/dialogLightDismiss.js';
 import { usePenaltyCountSync } from './usePenaltyCountSync.js';
 import { copyReversed } from '../../state/compat.js';
 import { rulesOf } from '../../state/rules.js';
-
-let audio;
-// A short square-wave chirp carries over crowd noise better than a sine; the context is created on the first toggle tap.
-function beep() {
-  try {
-    audio ??= new AudioContext();
-    if (audio.state === 'suspended') void audio.resume?.();
-    const osc = audio.createOscillator();
-    osc.type = 'square';
-    osc.frequency.value = 880;
-    osc.connect(audio.destination);
-    osc.start();
-    osc.stop(audio.currentTime + 0.15);
-  } catch {
-    // Ignore autoplay or missing Web Audio restrictions.
-  }
-}
 
 function remainingCue(sec, standCueSec) {
   if (sec === 0) return 'done';
@@ -38,7 +22,7 @@ function Remaining({ trip, sound, standCueSec }) {
   const cue = useComputed(() => remainingCue(sec.value, standCueSec));
   const text = useComputed(() => formatClock(sec.value * 1000));
   useEffect(() => {
-    if (sound && cue.value) beep();
+    if (sound && cue.value) playAudioCue(880, 150);
   }, [cue.value, sound]);
   return (
     <span class="box-timer mono" data-cue={cue.value}>
@@ -112,7 +96,15 @@ export function Pbt({ ctx }) {
   return (
     <section class="stack" aria-label="penalty box">
       <label class="row pbt-beep-toggle">
-        <input type="checkbox" checked={sound.value} onChange={(e) => (sound.value = e.currentTarget.checked)} />
+        <input
+          type="checkbox"
+          checked={sound.value}
+          onChange={(e) => {
+            const on = e.currentTarget.checked;
+            if (on) unlockAudioCue();
+            sound.value = on;
+          }}
+        />
         <span>Beep at Stand and Done</span>
       </label>
       <div class="box-pair">

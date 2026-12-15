@@ -268,6 +268,33 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
     },
   );
 
+  // 7. PLT saved lineup hydration, Jam N-1 edit, 4-blocker cap, and 1-tap Copy prev jam excluding ineligible skaters
+  await expect(plt1.page.getByRole('heading', { name: 'Lineup · P1 J2' })).toBeVisible();
+  await plt1.page.getByRole('button', { name: 'P1 J1 (prev)' }).click();
+  await expect(plt1.page.getByRole('heading', { name: 'Lineup · P1 J1' })).toBeVisible();
+  await expect(plt1.page.getByRole('button', { name: /Saved lineup \(4\/5\)/ })).toBeVisible();
+  await expect(plt1.page.locator('.plt-skater-btn').filter({ hasText: /^7\b/ })).toHaveAttribute('aria-pressed', 'true');
+  // Add a 4th blocker (#33) to P1 J1, verify 5th blocker (#90) is capped/disabled, then save and reload to confirm hydration.
+  await plt1.page.getByRole('radio', { name: /Blocker/ }).click();
+  await tapSkater(plt1.page, '33');
+  await expect(plt1.page.locator('.plt-skater-btn').filter({ hasText: /^90\b/ })).toBeDisabled();
+  await plt1.page.getByRole('button', { name: /Save lineup \(5\/5\)/ }).click();
+  await expect(plt1.page.getByRole('button', { name: /Saved lineup \(5\/5\)/ })).toBeVisible();
+
+  await plt1.page.reload();
+  await plt1.page.getByRole('button', { name: 'P1 J1 (prev)' }).click();
+  await expect(plt1.page.getByRole('button', { name: /Saved lineup \(5\/5\)/ })).toBeVisible();
+  await expect(plt1.page.locator('.plt-skater-btn').filter({ hasText: /^33\b/ })).toHaveAttribute('aria-pressed', 'true');
+
+  // Switch back to P1 J2 and Copy prev jam: #7, #12, #21, #33 copy over while fouled-out #3 is excluded.
+  await plt1.page.getByRole('button', { name: 'P1 J2', exact: true }).click();
+  await plt1.page.getByRole('button', { name: 'Copy prev jam' }).click();
+  for (const num of ['7', '12', '21', '33']) {
+    await expect(plt1.page.locator('.plt-skater-btn').filter({ hasText: new RegExp(`^${num}\\b`) })).toHaveAttribute('aria-pressed', 'true');
+  }
+  await expect(plt1.page.locator('.plt-skater-btn').filter({ hasText: /^3\b/ })).toHaveAttribute('aria-pressed', 'false');
+  await expect(plt1.page.locator('.plt-skater-btn').filter({ hasText: /^3\b/ })).toBeDisabled();
+
   wt.write();
   assertNoQaFindings(wt);
 });

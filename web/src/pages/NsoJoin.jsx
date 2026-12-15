@@ -4,7 +4,7 @@ import '../styles/layout.css';
 
 // NsoJoin requests a station with the bout PIN, then polls with the claim secret until the Head NSO approves.
 export function NsoJoin({ code, query }) {
-  const { bout, waiting, error, submit } = useRoleJoin({
+  const { bout, waiting, reconnecting, error, submit } = useRoleJoin({
     code,
     pollMs: 2000,
     storageKey: 'jamline.official',
@@ -17,8 +17,9 @@ export function NsoJoin({ code, query }) {
       <h1>Join the NSO crew</h1>
       <p class="muted">{bout.value.teams.home.name} vs {bout.value.teams.away.name}</p>
       {waiting.value ? (
-        <output class="card">
+        <output class="card stack">
           <p>Waiting for the Head NSO to approve <strong>{roleNames[waiting.value.role]}</strong>…</p>
+          {reconnecting.value && <p class="muted">Connection interrupted — reconnecting to check approval…</p>}
           <button type="button" onClick={() => (waiting.value = null)}>Cancel</button>
         </output>
       ) : (

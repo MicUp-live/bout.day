@@ -1,21 +1,9 @@
 import { useEffect } from 'preact/hooks';
 import { useComputed, useSignal } from '@preact/signals';
+import { playAudioCue, unlockAudioCue } from '../../state/audioCue.js';
 import { now } from '../../state/clockSync.js';
 import { computeDisplayMs, formatClock } from '../../state/optimisticReducer.js';
 import { lineupMaxMs } from '../../state/rules.js';
-
-let audio;
-function chirp(freq = 880, ms = 140) {
-  try {
-    audio ??= new AudioContext();
-    const osc = audio.createOscillator();
-    osc.type = 'square';
-    osc.frequency.value = freq;
-    osc.connect(audio.destination);
-    osc.start();
-    osc.stop(audio.currentTime + ms / 1000);
-  } catch { /* ignore autoplay restrictions */ }
-}
 
 // JtCue provides synced 5-second lineup warning and whistle cues for both read-only and active eJT infield phones.
 export function JtCue({ state }) {
@@ -47,10 +35,10 @@ export function JtCue({ state }) {
   useEffect(() => {
     if (!cuesOn.value) return;
     if (kind.value === 'warn') {
-      chirp(740, 120);
+      playAudioCue(740, 120);
       navigator.vibrate?.(150);
     } else if (kind.value === 'go') {
-      chirp(980, 180);
+      playAudioCue(980, 180);
       navigator.vibrate?.([120, 60, 120]);
     }
   }, [kind.value, cuesOn.value]);
@@ -58,7 +46,15 @@ export function JtCue({ state }) {
   return (
     <div class="stack">
       <label class="row">
-        <input type="checkbox" checked={cuesOn.value} onChange={(e) => (cuesOn.value = e.currentTarget.checked)} />
+        <input
+          type="checkbox"
+          checked={cuesOn.value}
+          onChange={(e) => {
+            const on = e.currentTarget.checked;
+            if (on) unlockAudioCue();
+            cuesOn.value = on;
+          }}
+        />
         <span>Beep / vibrate at 5-second lineup cue</span>
       </label>
       {kind.value && (

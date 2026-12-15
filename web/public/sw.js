@@ -1,9 +1,11 @@
 // Offline shell: keeps the SPA and broadcast fonts working through venue Wi-Fi blips.
 // API calls are never cached here; IndexedDB outbox owns NSO taps and public snapshots use CDN caching.
-const CACHE = 'jamline-shell-v5';
+const CACHE = 'jamline-shell-v6';
 // The homepage is cached as / only (index.html is deliberately absent): CloudFront 301s it to '/', and browsers refuse to serve a redirected response to a navigation.
-const PRECACHE = ['/', '/app.html', '/manifest.webmanifest', '/icon.svg'];
+const PRECACHE_ASSETS = /*__PRECACHE_ASSETS__*/ [];
+const PRECACHE = ['/', '/app.html', '/manifest.webmanifest', '/icon.svg', ...PRECACHE_ASSETS];
 const FONT_ORIGINS = new Set(['https://fonts.googleapis.com', 'https://fonts.gstatic.com']);
+const SHELL_TIMEOUT_MS = 3000;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(PRECACHE)).then(() => self.skipWaiting()));
@@ -37,18 +39,34 @@ async function cacheFirstAsset(request, url) {
   return res;
 }
 
-async function refreshShell(request, url) {
-  const response = await fetch(request);
-  const contentType = response.headers.get('Content-Type') ?? '';
-  if (response.status === 200 && response.type === 'basic' && !response.redirected && /^text\/html\b/i.test(contentType)) {
-    // Help pages and gateway HTML must never replace the offline app shell.
-    if ((await response.clone().text()).includes('<div id="app"')) {
-      await caches.open(CACHE)
-        .then((cache) => cache.put(url.pathname === '/' ? '/' : '/app.html', response.clone()))
-        .catch(() => {});
-    }
+function shellSignal(ms) {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return { signal: AbortSignal.timeout(ms), clear: () => {} };
   }
-  return response;
+  // Safari 15.4 / Chromium 100 lack AbortSignal.timeout; fall back to AbortController.
+  const ac = new AbortController();
+  const id = setTimeout(ac.abort.bind(ac), ms);
+  return { signal: ac.signal, clear: () => clearTimeout(id) };
+}
+
+async function refreshShell(request, url) {
+  // Venue Wi-Fi often holds sockets open when upstream dies; abort quickly so navigations fall back to cache.
+  const { signal, clear } = shellSignal(SHELL_TIMEOUT_MS);
+  try {
+    const response = await fetch(request, { signal });
+    const contentType = response.headers.get('Content-Type') ?? '';
+    if (response.status === 200 && response.type === 'basic' && !response.redirected && /^text\/html\b/i.test(contentType)) {
+      // Help pages and gateway HTML must never replace the offline app shell.
+      if ((await response.clone().text()).includes('<div id="app"')) {
+        await caches.open(CACHE)
+          .then((cache) => cache.put(url.pathname === '/' ? '/' : '/app.html', response.clone()))
+          .catch(() => {});
+      }
+    }
+    return response;
+  } finally {
+    clear();
+  }
 }
 
 self.addEventListener('fetch', (event) => {

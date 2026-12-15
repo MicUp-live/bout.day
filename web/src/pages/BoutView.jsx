@@ -122,13 +122,26 @@ function IntermissionTakeover({ snap, state, phase, slides }) {
 export function BoutView({ code, mode, query }) {
   const store = boutStore(`public:${code}`);
   const error = useSignal('');
+  const retry = useSignal(0);
   const snap = store.snapshot.value;
 
   const venueDisplay = mode === 'arena' || mode === 'projector' || mode === 'overlay' || mode === 'led';
 
   useEffect(() => {
+    const onOnline = () => {
+      if (error.value) {
+        error.value = '';
+        retry.value = retry.value + 1;
+      }
+    };
+    addEventListener('online', onOnline);
+    return () => removeEventListener('online', onOnline);
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     let stop = () => {};
+    error.value = '';
     startTicker();
     if (venueDisplay) syncClock().catch(() => {});
     const t0 = performance.timeOrigin + performance.now();
@@ -149,7 +162,7 @@ export function BoutView({ code, mode, query }) {
       cancelled = true;
       stop();
     };
-  }, [code, venueDisplay]);
+  }, [code, venueDisplay, retry.value]);
 
   useEffect(() => {
     // OBS 28–30 ships CEF 103 (no CSS :has()), so mode lives on <html> for transparent overlay backgrounds.

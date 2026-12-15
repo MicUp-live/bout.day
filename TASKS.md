@@ -36,3 +36,11 @@ Keep `appsync-auth` `authorizer_result_ttl_in_seconds = 0`: the Lambda authorize
 - [x] Correct recorded trips and prior jams from the Scorekeeper console.
 - [x] Export Penalty Box trips, ruleset-specific foul-outs, and expulsions.
 - [x] Serve StatsBook downloads with the generated workbook filename.
+
+## Batch 3 — Offline & NSO Console Reliability [done]
+
+- [x] Offline reload resilience: 3s `AbortController` timeout on SW `refreshShell`, precache built `/assets/*` into `dist/sw.js` (`jamline-shell-v6`), `localStorage` NSO station snapshot cache for offline reload into `ready` + outbox, and `'online'` recovery in `Station.jsx` and `BoutView.jsx`.
+- [x] Lineup Tracker hydration & prior-jam editing: hydrate `Plt.jsx` from `nso.lineups`, keep picks on save, cap skaters/blockers at 5/4 in UI, add Jam `N-1` editing + 1-tap "Copy prev jam" (excluding ineligible skaters), and refresh `nso` on `set_jam_lineup` in `Station.jsx`.
+- [x] iOS Safari audio cue unlock: synchronously create and resume shared `AudioContext` inside `Jt.jsx` and `Pbt.jsx` sound toggle `onChange` handlers (`web/src/state/audioCue.js`).
+- [x] Join polling resilience: retain `waiting` (`claim_secret`) and keep polling with a reconnecting notice on transient network/`5xx` errors in `useRoleJoin.js`, clearing only on terminal `4xx` responses.
+
