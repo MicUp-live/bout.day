@@ -1586,3 +1586,24 @@ func TestPBTCanSeatJammersIndependentlyWithoutLineup(t *testing.T) {
 		t.Fatalf("second jammer should owe the 10s served by the first jammer, got %dms", rem)
 	}
 }
+
+// Story: penalty mutations (record, edit, remove) do not advance the engine's clock-ordering watermark, so a slightly
+// earlier SBO EndJam is accepted without ErrStaleTransition.
+func TestPenaltyMutationsDoNotAdvanceClockWatermark(t *testing.T) {
+	game := newGame(t, engine.StandardFlatTrackRules())
+	must(t, game.SetTeamRoster(engine.Home, standardRoster("h", 5)))
+	jam1 := engine.JamID{Period: 1, Number: 1}
+	must(t, game.StartJam(1_000))
+
+	pid, err := game.RecordPenalty(10_000, engine.Home, "h-1", "B", jam1, false)
+	must(t, err)
+	must(t, game.EditPenalty(10_100, pid, engine.Home, "h-1", "C", jam1))
+	must(t, game.RemovePenalty(10_200, pid))
+
+	if got := game.LastCommandMs(); got != 1_000 {
+		t.Fatalf("penalty mutations must not advance LastCommandMs, want 1000, got %d", got)
+	}
+	if err := game.EndJam(9_500); err != nil {
+		t.Fatalf("delayed EndJam before penalty timestamp must succeed, got %v", err)
+	}
+}

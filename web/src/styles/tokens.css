@@ -40,8 +40,8 @@
     line-height: 1.45;
   }
 
-  /* OBS overlays composite over video, so the canvas itself must be fully transparent. */
-  :root:has([data-mode='overlay']) {
+  /* OBS overlays composite over video, so the canvas itself must be fully transparent (CEF 103 lacks :has()). */
+  :root[data-mode='overlay'] {
     background: rgb(0 0 0 / 0);
   }
 
@@ -69,9 +69,9 @@
     }
   }
 
-  body:has([data-mode='overlay']),
-  body:has([data-mode='projector']),
-  body:has([data-mode='led']) {
+  :root[data-mode='overlay'] body,
+  :root[data-mode='projector'] body,
+  :root[data-mode='led'] body {
     background: transparent;
   }
 

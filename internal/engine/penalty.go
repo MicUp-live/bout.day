@@ -41,7 +41,7 @@ func (g *Game) RecordPenalty(serverNowMs int64, team TeamSide, skaterID, code st
 	g.linkPenaltyToBoxTrip(&rec)
 	g.penalties[team-Home] = append(g.penalties[team-Home], rec)
 	g.reconcileFoulOut(serverNowMs, team, skaterID)
-	g.lastCommandMs = serverNowMs
+	// Penalty mutations are independent of jam/period clock transitions and must not advance the clock watermark.
 	return rec.ID, nil
 }
 
@@ -78,7 +78,6 @@ func (g *Game) EditPenalty(serverNowMs int64, id PenaltyID, team TeamSide, skate
 		g.reconcileFoulOut(serverNowMs, oldTeam, oldSkaterID)
 		g.reconcileFoulOut(serverNowMs, team, skaterID)
 	}
-	g.lastCommandMs = serverNowMs
 	return nil
 }
 
@@ -96,7 +95,6 @@ func (g *Game) RemovePenalty(serverNowMs int64, id PenaltyID) error {
 	}
 	g.penalties[sideIdx] = append(g.penalties[sideIdx][:idx], g.penalties[sideIdx][idx+1:]...)
 	g.reconcileFoulOut(serverNowMs, rec.Team, rec.SkaterID)
-	g.lastCommandMs = serverNowMs
 	return nil
 }
 

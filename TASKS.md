@@ -21,3 +21,12 @@ Keep `appsync-auth` `authorizer_result_ttl_in_seconds = 0`: the Lambda authorize
 ## Batch 3 — Frontend Polling Cuts (`web/src/`) [in progress]
 - [x] `web/src/pages/HnsoConsole.jsx`: gate polling on `!document.hidden`, drop redundant `ctx.refresh()` (`GET /nso-snapshot`) on background ticks, back off `/role-locks` poll to 8s, and refresh immediately on `visibilitychange`.
 - [x] `web/src/pages/BoutView.jsx` & `web/src/state/clockSync.js`: seed spectator clock offset from `PublicSnapshot.server_now_ms` (0 `/api/time` calls on fan loads; keep `syncClock()` for venue/OBS displays).
+
+# Bout-Night Bugs
+
+## Batch 1 — Live Officiating & OBS Fixes (`web/src/`, `internal/engine/`, `internal/service/`, `tests/contracts/`, `scripts/vignettes/`) [done]
+- [x] OBS 28–30 CEF 103 overlay transparency: set `document.documentElement.dataset.mode` in `web/src/pages/BoutView.jsx` and replace `:has([data-mode=...])` root/body selectors in `web/src/styles/tokens.css`.
+- [x] SBO clock edit soft keyboard: switch `inputMode="numeric"` to `inputMode="text"` in `web/src/pages/nso/Sbo.jsx` so `:` is available on iPadOS/Android keypads.
+- [x] Penalty watermark clamping: stop advancing `g.lastCommandMs` on `RecordPenalty`, `EditPenalty`, and `RemovePenalty` in `internal/engine/penalty.go` so PT taps never clamp delayed SBO clock taps.
+- [x] Optimistic star pass: handle `record_star_pass` in `web/src/state/optimisticReducer.js` matching `engine.Game.RecordStarPass`.
+- [x] Co-HNSO sponsor ownership: validate and write bout sponsors against `bout.OwnerID` in `UpdateBout` and `SetBoutSponsors` (`internal/service/owner.go`).
