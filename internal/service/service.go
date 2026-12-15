@@ -94,6 +94,7 @@ type Service struct {
 	noRegister                bool
 	pinLimiter                pinTracker
 	recoverLimiter            pinTracker
+	sponsorUploadLimiter      pinTracker
 }
 
 func New(cfg Config) (*Service, error) {
@@ -108,6 +109,7 @@ func New(cfg Config) (*Service, error) {
 		repo: cfg.Repo, pub: cfg.Broadcaster, tokens: tokens, maxPast: cfg.MaxPastDrift, maxFuture: cfg.MaxFutureDrift, now: cfg.Now,
 		realtime: cfg.Realtime, objects: cfg.Objects, statsbooks: cfg.Statsbooks, noRegister: cfg.DisableRegistration,
 		statsbookTemplateFallback: cfg.StatsbookTemplateFallback,
+		sponsorUploadLimiter:      pinTracker{limit: maxSponsorUploadsPerWindow, window: sponsorUploadWindow},
 	}
 	// Session cookies get their own derived key so a role JWT can never be replayed as a cookie or the reverse.
 	for _, k := range append([][]byte{cfg.TokenKey}, cfg.PreviousTokenKeys...) {
