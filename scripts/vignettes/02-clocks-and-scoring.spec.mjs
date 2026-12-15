@@ -244,7 +244,7 @@ test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeou
     'Correct a recorded trip',
     { 'sk-correction': sk.page },
     {
-      summary: 'Tap an earlier trip in the scoresheet or open Correct trip. Choose the jam, team, and trip. Enter the corrected points and save.',
+      summary: 'Choose the jam, team, and trip. Save the points confirmed by officials. Late corrections still update the score and appear in the Head NSO review.',
       roles: ['scorekeeper'],
     },
   );
@@ -284,11 +284,27 @@ test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeou
   await correction.getByRole('button', { name: 'Add note' }).click();
   await expect(correction.getByText(note)).toBeVisible();
   await expect(correction.locator('small')).toHaveText(/^(?:.+ · Head NSO|Head NSO · #[a-f0-9]{6}) · .* UTC$/);
+  await wt.step(
+    'Review a score correction and add a private note',
+    { 'hnso-score-corrections': hnso },
+    {
+      summary: 'Open Score corrections. Filter by team and period / jam. Compare the trip and team totals before and after the change. Use Add note to record the officials’ decision for the Head NSO and Co-HNSOs.',
+      roles: ['hnso'],
+    },
+  );
   await timeline.getByRole('button', { name: 'Close' }).click();
   await hnso.getByRole('button', { name: 'Finalize bout' }).click();
   await expect(signoff.getByText(note)).toHaveCount(1);
   await expect(signoff.getByText('Timing uncertain').first()).toBeVisible();
   await expect(signoff.getByRole('button', { name: 'Finalize' })).toBeEnabled();
+  await wt.step(
+    'Check flagged corrections before locking scores',
+    { 'hnso-flagged-corrections': hnso },
+    {
+      summary: 'Review Late and Timing uncertain flags. Choose Cancel to investigate or correct a score. Choose Finalize to lock scores when officials are ready. Flags do not block sign-off.',
+      roles: ['hnso'],
+    },
+  );
   await signoff.getByRole('button', { name: 'Cancel' }).click();
 
   wt.write();

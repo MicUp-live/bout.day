@@ -295,6 +295,14 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
   }
   await expect(warning).toContainText('#3: Foul-out limit reached (7)');
   await expect(warning).not.toContainText('#45');
+  await wt.step(
+    'Check flagged skaters before saving a copied lineup',
+    { 'plt1-lineup-warning': plt1.page },
+    {
+      summary: 'Review the flagged numbers after Copy prev jam. Tap a skater to clear the assignment or choose Save lineup anyway if officials confirm the lineup.',
+      roles: ['lineup-tracker'],
+    },
+  );
   await plt1.page.getByRole('button', { name: 'Save lineup anyway (5/5)' }).click();
   await expect(plt1.page.getByRole('button', { name: 'Saved lineup (5/5)' })).toBeVisible();
 
