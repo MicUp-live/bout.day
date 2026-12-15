@@ -3,10 +3,12 @@ package contracts
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 
 	"jamline/internal/service"
+	"jamline/internal/store"
 )
 
 // fillBoutLog bulk-inserts event and idempotency rows so a delete has to drain more than one 500-row batch of each.
@@ -133,6 +135,45 @@ func TestDeleteAccountPurgesLargeAndHalfDeletedBouts(t *testing.T) {
 	}
 	assertBoutPurged(t, b, big.ID)
 	assertBoutPurged(t, b, stuck.ID)
+}
+
+// Story: deleting an account with many owned teams and skaters deletes teams in bounded chunks without hitting per-tx row caps.
+func TestDeleteAccountPurgesMultipleOwnedTeamsInChunks(t *testing.T) {
+	b := newBackend(t)
+	o := b.newOwner(t)
+	ctx := context.Background()
+	userID := o.session(t).UserID
+
+	skaters := make([]service.SkaterInput, 6)
+	for j := range skaters {
+		skaters[j] = service.SkaterInput{
+			Number: fmt.Sprintf("%d", 10+j),
+			Name:   fmt.Sprintf("Skater %d", j),
+		}
+	}
+	for i := range 12 {
+		r := o.post("/api/teams", service.TeamInput{
+			Name:     fmt.Sprintf("Chunk Team %d", i),
+			ColorHex: "#e94b5a",
+			Skaters:  skaters,
+		})
+		if r.status != http.StatusCreated {
+			t.Fatalf("create team %d: %d %s", i, r.status, r.raw)
+		}
+	}
+
+	if r := o.do(http.MethodDelete, "/api/auth/me", nil, map[string]string{"confirm_email": o.email}); r.status != http.StatusOK {
+		t.Fatalf("delete account: %d %s", r.status, r.raw)
+	}
+	var remaining []store.Team
+	must(t, b.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		remaining, err = tx.TeamsByOwner(ctx, userID)
+		return err
+	}))
+	if len(remaining) != 0 {
+		t.Fatalf("expected all owned teams deleted, found %d remaining", len(remaining))
+	}
 }
 
 func second[T any](_ T, err error) error { return err }

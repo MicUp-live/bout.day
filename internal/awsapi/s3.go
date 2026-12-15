@@ -65,6 +65,8 @@ func (c *Client) PutObject(ctx context.Context, bucket, key, contentType string,
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 		return fmt.Errorf("s3 put %s: status %d: %s", key, resp.StatusCode, raw)
 	}
+	// Drain before close so http.Transport can reuse the keep-alive connection.
+	_, _ = io.Copy(io.Discard, resp.Body)
 	return nil
 }
 
@@ -127,6 +129,7 @@ func (c *Client) DeleteObject(ctx context.Context, bucket, key string) error {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 		return fmt.Errorf("s3 delete %s: status %d: %s", key, resp.StatusCode, raw)
 	}
+	_, _ = io.Copy(io.Discard, resp.Body)
 	return nil
 }
 

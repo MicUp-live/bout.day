@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -75,7 +76,9 @@ func decodeHTTPAPIRequest(ctx context.Context, raw json.RawMessage) (*http.Reque
 	if len(ev.Cookies) > 0 {
 		req.Header.Set("Cookie", strings.Join(ev.Cookies, "; "))
 	}
-	req.RemoteAddr = ev.RequestContext.HTTP.SourceIP + ":0"
+	if ev.RequestContext.HTTP.SourceIP != "" {
+		req.RemoteAddr = net.JoinHostPort(ev.RequestContext.HTTP.SourceIP, "0")
+	}
 	return req, nil
 }
 

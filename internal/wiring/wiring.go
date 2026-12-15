@@ -139,6 +139,10 @@ func (e *Env) secret(ctx context.Context, localVar, paramVar string) (string, er
 
 // The public subscribe key rotates through SSM, so it is re-read every few minutes instead of once per cold start.
 func (e *Env) publicRealtime(httpDomain, realtimeDomain, keyParam string) func(context.Context) (*service.RealtimeInfo, error) {
+	return e.publicRealtimeAt(httpDomain, realtimeDomain, keyParam, time.Now)
+}
+
+func (e *Env) publicRealtimeAt(httpDomain, realtimeDomain, keyParam string, now func() time.Time) func(context.Context) (*service.RealtimeInfo, error) {
 	if keyParam == "" {
 		return func(context.Context) (*service.RealtimeInfo, error) { return nil, nil }
 	}
@@ -148,12 +152,18 @@ func (e *Env) publicRealtime(httpDomain, realtimeDomain, keyParam string) func(c
 	return func(ctx context.Context) (*service.RealtimeInfo, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		if time.Since(fetched) > 5*time.Minute {
+		if fetched.IsZero() || now().Sub(fetched) > 5*time.Minute {
 			key, err := e.AWS.Parameter(ctx, keyParam)
 			if err != nil {
+				// Keep serving the warm key during transient SSM throttles/errors; fail only on cold start.
+				if !fetched.IsZero() {
+					slog.WarnContext(ctx, "ssm public realtime key refresh failed; serving stale key", "param", keyParam, "error", err)
+					info := cached
+					return &info, nil
+				}
 				return nil, err
 			}
-			cached, fetched = service.RealtimeInfo{HTTPDomain: httpDomain, RealtimeDomain: realtimeDomain, APIKey: key}, time.Now()
+			cached, fetched = service.RealtimeInfo{HTTPDomain: httpDomain, RealtimeDomain: realtimeDomain, APIKey: key}, now()
 		}
 		info := cached
 		return &info, nil

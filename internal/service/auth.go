@@ -219,6 +219,9 @@ func (s *Service) DeleteAccount(ctx context.Context, sess Session, confirmEmail 
 	if err != nil {
 		return err
 	}
+	if err := s.deleteOwnedTeams(ctx, sess.UserID); err != nil {
+		return err
+	}
 	sponsorKeys, templateKey, err := s.deleteUserRecord(ctx, sess.UserID)
 	if err != nil {
 		return err
@@ -280,6 +283,43 @@ func (s *Service) deleteOwnedBout(ctx context.Context, userID, boutID string) (s
 		return "", nil
 	}
 	return key, err
+}
+
+const deleteTeamChunkSize = 5
+
+func (s *Service) deleteOwnedTeams(ctx context.Context, userID string) error {
+	// Delete teams in bounded batches so accounts near the 50-team cap stay under DSQL's 3,000-row tx limit.
+	for {
+		var teams []store.Team
+		err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+			var err error
+			teams, err = tx.TeamsByOwner(ctx, userID)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		if len(teams) == 0 {
+			return nil
+		}
+		for i := 0; i < len(teams); i += deleteTeamChunkSize {
+			end := min(i+deleteTeamChunkSize, len(teams))
+			if err := s.deleteTeamChunk(ctx, userID, teams[i:end]); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func (s *Service) deleteTeamChunk(ctx context.Context, userID string, chunk []store.Team) error {
+	return s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		for _, team := range chunk {
+			if err := tx.DeleteTeam(ctx, userID, team.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (s *Service) deleteUserRecord(ctx context.Context, userID string) ([]string, string, error) {

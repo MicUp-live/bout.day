@@ -1,10 +1,26 @@
 #!/usr/bin/env bash
-#MISE description="Build, plan, run the destructive-change guard, apply the saved plan, migrate Aurora DSQL, and publish the SPA"
+#MISE description="Build, plan, run the destructive-change guard, migrate Aurora DSQL, apply the saved plan, and publish the SPA"
 #MISE depends=["build:web"]
 set -euo pipefail
 
+run_migrate() {
+  local endpoint="$1"
+  # cmd/migrate reads only AWS_* variables, so export the active profile's credentials locally; CI OIDC sets them directly.
+  local region="${endpoint#*.dsql.}"
+  if [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
+    eval "$(aws configure export-credentials --format env)"
+  fi
+  DSQL_ENDPOINT="$endpoint" AWS_REGION="${region%.on.aws}" go run ./cmd/migrate
+}
+
 mise run infra:plan -- "$@"
 mise run deploy:guard
+
+# Apply additive schema migrations before tofu apply updates Lambda code whenever the cluster already exists.
+pre_endpoint="$(tofu -chdir=infra output -raw dsql_endpoint 2>/dev/null || true)"
+if [ -n "$pre_endpoint" ]; then
+  run_migrate "$pre_endpoint"
+fi
 
 cd infra
 # A saved plan applies exactly what the guard checked and fails if state changed since the plan.
@@ -15,12 +31,9 @@ bucket="$(tofu output -raw site_bucket)"
 distribution="$(tofu output -raw cloudfront_distribution_id)"
 cd ..
 
-# cmd/migrate reads only AWS_* variables, so export the active profile's credentials locally; CI OIDC sets them directly.
-region="${endpoint#*.dsql.}"
-if [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
-  eval "$(aws configure export-credentials --format env)"
+if [ -z "$pre_endpoint" ]; then
+  run_migrate "$endpoint"
 fi
-DSQL_ENDPOINT="$endpoint" AWS_REGION="${region%.on.aws}" go run ./cmd/migrate
 # Sponsor uploads, the separately published Help Center and the monthly cost.json share the site bucket, so the SPA sync must never delete them.
 # Open tabs can still request chunks from the previous shell after the new shell goes live.
 aws s3 sync web/dist/assets "s3://$bucket/assets"
