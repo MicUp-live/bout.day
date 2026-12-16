@@ -331,6 +331,7 @@ type CommandResult struct {
 // row, and publishes after commit.
 // Routine NSO commands never lock the bout row; the Head NSO locks it so a concurrent finalize always conflicts.
 type commandTxInput struct {
+	recoverAfter *int64
 	receivedAtMs int64
 	enteredAtMs  int64
 	claims       Claims
@@ -343,52 +344,101 @@ type commandTxInput struct {
 }
 
 func (s *Service) ApplyCommand(ctx context.Context, token, boutID, idempotencyKey string, cmd Command) (CommandResult, error) {
-	received := s.now()
+	in, err := s.prepareCommand(token, boutID, idempotencyKey, cmd, s.now())
+	if err != nil {
+		return CommandResult{}, err
+	}
+	return s.commitCommands(ctx, []commandTxInput{in})
+}
+
+func (s *Service) prepareCommand(token, boutID, idempotencyKey string, cmd Command, received time.Time) (commandTxInput, error) {
 	claims, err := s.tokens.verify(token, received, s.maxFuture)
 	if err != nil || claims.BoutID != boutID {
-		return CommandResult{}, ErrInvalidToken
+		return commandTxInput{}, ErrInvalidToken
 	}
 	if idempotencyKey == "" || len(idempotencyKey) > 200 {
-		return CommandResult{}, ErrIdempotencyKeyRequired
+		return commandTxInput{}, ErrIdempotencyKeyRequired
 	}
 	cmd.AtMs = 0
 	perm, lease, err := authorize(claims.Role, &cmd)
 	if err != nil {
-		return CommandResult{}, err
+		return commandTxInput{}, err
 	}
 	if !perm.clientTime {
 		cmd.ClientAtMs = 0
 	}
-	if cmd.ClientAtMs > 0 && s.outsideDrift(cmd.ClientAtMs, received.UnixMilli()) {
-		return CommandResult{}, ErrDriftExceeded
-	}
 	if cmd.EnteredAtMs < 0 || cmd.EnteredAtMs != 0 && !isScoreAuditCommand(cmd.Type) {
-		return CommandResult{}, ErrInvalidCommand
+		return commandTxInput{}, ErrInvalidCommand
 	}
 	// Entry time is private evidence, not part of command identity or catch-up.
 	enteredAtMs := cmd.EnteredAtMs
 	cmd.EnteredAtMs = 0
 	raw, err := json.Marshal(cmd)
 	if err != nil {
-		return CommandResult{}, err
+		return commandTxInput{}, err
 	}
-	in := commandTxInput{
+	return commandTxInput{
 		receivedAtMs: received.UnixMilli(), enteredAtMs: enteredAtMs,
 		claims: claims, boutID: boutID, perm: perm, lease: lease, cmd: cmd,
 		scopedKey:   claims.Role + ":" + idempotencyKey,
 		requestHash: sha256Hex(claims.Role + "\x00" + string(raw)),
+	}, nil
+}
+
+type clockRecovery struct {
+	After *int64 `json:"after_ts"`
+	Taps  []struct {
+		Key     string  `json:"key"`
+		Command Command `json:"command"`
+	} `json:"taps"`
+}
+
+func (s *Service) recoverClock(ctx context.Context, token, boutID string, recovery clockRecovery) (CommandResult, error) {
+	if recovery.After == nil || len(recovery.Taps) == 0 || len(recovery.Taps) > 16 {
+		return CommandResult{}, ErrInvalidCommand
 	}
+	now := s.now()
+	inputs := make([]commandTxInput, len(recovery.Taps))
+	keys := make(map[string]bool)
+	for i, tap := range recovery.Taps {
+		in, err := s.prepareCommand(token, boutID, tap.Key, tap.Command, now)
+		if err != nil {
+			return CommandResult{}, err
+		}
+		if keys[tap.Key] || in.perm.domain != domainClock || in.cmd.ClientAtMs == 0 {
+			return CommandResult{}, ErrInvalidCommand
+		}
+		keys[tap.Key] = true
+		in.recoverAfter = recovery.After
+		inputs[i] = in
+	}
+	return s.commitCommands(ctx, inputs)
+}
+
+func (s *Service) commitCommands(ctx context.Context, inputs []commandTxInput) (CommandResult, error) {
 	var result CommandResult
-	err = s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		var err error
-		result, err = s.applyCommandTx(ctx, tx, in)
-		return err
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		for i, in := range inputs {
+			if i > 0 {
+				cursor := result.CreatedAtMs
+				in.recoverAfter = &cursor
+			}
+			next, err := s.applyCommandTx(ctx, tx, in)
+			if err != nil {
+				return err
+			}
+			if i > 0 && next.Replayed != result.Replayed {
+				return ErrPreconditionFailed
+			}
+			result = next
+		}
+		return nil
 	})
 	if err != nil {
 		return CommandResult{}, err
 	}
 	if !result.Replayed {
-		s.publish(ctx, PublicChannel(boutID), result.public())
+		s.publish(ctx, PublicChannel(result.BoutID), result.public())
 	}
 	return result, nil
 }
@@ -408,9 +458,18 @@ func (s *Service) applyCommandTx(ctx context.Context, tx store.Tx, in commandTxI
 		replayed.Replayed = ok
 		return replayed, err
 	}
+	at := in.cmd.ClientAtMs
+	if in.recoverAfter == nil && at > 0 && s.outsideDrift(at, in.receivedAtMs) {
+		return CommandResult{}, ErrDriftExceeded
+	}
 	r, err := loadBout(ctx, tx, bout)
 	if err != nil {
 		return CommandResult{}, err
+	}
+	// Recovery must never clamp a delayed start and end to the same intervening command.
+	if in.recoverAfter != nil && (r.lastTs != *in.recoverAfter || at < r.game.LastCommandMs() ||
+		at < in.receivedAtMs-(5*time.Minute).Milliseconds() || at > in.receivedAtMs) {
+		return CommandResult{}, ErrPreconditionFailed
 	}
 	beforePhase := r.game.State().Phase
 	applied := resolveAppliedCommand(in.cmd, now, r.game.LastCommandMs())

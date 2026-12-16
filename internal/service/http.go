@@ -599,11 +599,20 @@ func (a apiRouter) registerLiveRoutes(mux *http.ServeMux) {
 		respond(w, r, http.StatusOK, page, err)
 	}))
 	mux.HandleFunc("POST /api/bouts/{id}/commands", bearerRoute(func(w http.ResponseWriter, r *http.Request, token string) {
-		var cmd Command
+		var cmd struct {
+			Command
+			Recovery *clockRecovery `json:"clock_recovery,omitempty"`
+		}
 		if !decode(w, r, &cmd) {
 			return
 		}
-		result, err := a.s.ApplyCommand(r.Context(), token, r.PathValue("id"), r.Header.Get("Idempotency-Key"), cmd)
+		var result CommandResult
+		var err error
+		if cmd.Recovery != nil {
+			result, err = a.s.recoverClock(r.Context(), token, r.PathValue("id"), *cmd.Recovery)
+		} else {
+			result, err = a.s.ApplyCommand(r.Context(), token, r.PathValue("id"), r.Header.Get("Idempotency-Key"), cmd.Command)
+		}
 		if err == nil && result.Replayed {
 			w.Header().Set("Idempotency-Replayed", "true")
 		}

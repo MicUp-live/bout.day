@@ -8,6 +8,33 @@ import { subscribe } from '../../web/src/realtime/appsyncClient.js';
 
 const htmlResponse = (status, body) => new Response(body, { status, headers: { 'Content-Type': 'text/html' } });
 
+test('a 55-second outage pauses both clock taps until the SBO confirms the original 35-second jam', async ({ browser }) => {
+  const { claim } = await setupBout(browser, { title: 'Clock Recovery' });
+  const { page } = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const start = page.getByRole('button', { name: 'Start jam' });
+  await expect(start).toBeVisible();
+  await page.context().setOffline(true);
+  await start.click();
+  await page.waitForTimeout(35_000);
+  await page.getByRole('button', { name: 'End jam', exact: true }).click();
+  await expect(page.getByText(/2 queued taps/)).toBeVisible();
+  await page.waitForTimeout(20_000);
+  await page.context().setOffline(false);
+  const replay = page.getByRole('button', { name: 'Replay original times' });
+  await expect(replay).toBeVisible();
+  await page.reload();
+  await expect(replay).toBeVisible();
+  const response = page.waitForResponse((r) => r.url().endsWith('/commands') && r.ok());
+  await replay.click();
+  const result = await response;
+  const { state } = await result.json();
+  const [first] = result.request().postDataJSON().clock_recovery.taps;
+  expect(state.jam).toBe(1);
+  expect(state.phase).toBe('lineup');
+  expect(state.lineup_clock.started_at_server_ms - first.command.client_occurred_at_server_ms).toBeCloseTo(35_000, -3);
+  await expect(start).toBeVisible();
+});
+
 async function apiError(res) {
   const realFetch = globalThis.fetch;
   globalThis.fetch = async () => res;

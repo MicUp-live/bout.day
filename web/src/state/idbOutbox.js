@@ -47,7 +47,7 @@ const clear = (boutId) =>
     };
   });
 
-export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDemote, onResync, onCountChange }) {
+export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDemote, onResync, onCountChange, onPause }) {
   // Partition the IDB index by boutId + role so two stations on one shared laptop never flush or drop each other's taps.
   const queueKey = role ? `${boutId}:${role}` : boutId;
   let flushing = false;
@@ -66,18 +66,42 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
     })
     .catch(() => {});
 
-  async function enqueue(cmd) {
-    await tx('readwrite', (s) => s.add({ boutId: queueKey, cmd, key: randomId(), queuedAt: Date.now() }));
+  async function enqueue(cmd, cursor) {
+    await tx('readwrite', (s) => s.add({ boutId: queueKey, cmd, cursor, key: randomId(), queuedAt: Date.now() }));
     setCount(count.value + 1);
     return flush();
   }
 
-  async function sendNext(next) {
+  async function resolvePause(items, replay) {
+    const [first] = items;
+    await tx('readwrite', (s) => {
+      if (replay) {
+        s.put({ ...first, paused: null, batchSize: items.length });
+      } else {
+        for (const item of items) s.delete(item.seq);
+      }
+    });
+    onPause(null);
+    await flush();
+  }
+
+  async function sendNext(items) {
+    const [next] = items;
+    if (next.paused) {
+      onPause({ items, reason: next.paused });
+      return false;
+    }
+    const group = items.slice(0, next.batchSize ?? 1);
+    const body = next.batchSize ? {
+      clock_recovery: { after_ts: next.cursor, taps: group.map(({ key, cmd }) => ({ key, command: cmd })) },
+    } : next.cmd;
     try {
       const { data } = await api(`/api/bouts/${boutId}/commands`, {
-        method: 'POST', body: next.cmd, token: token(), headers: { 'Idempotency-Key': next.key },
+        method: 'POST', body, token: token(), headers: { 'Idempotency-Key': next.key },
       });
-      await remove(next.seq);
+      await tx('readwrite', (s) => {
+        for (const item of group) s.delete(item.seq);
+      });
       const rest = await pending(queueKey);
       setCount(rest.length);
       onResult?.(data, rest.length > 0, next.cmd);
@@ -95,8 +119,13 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
         onDemote?.(err);
         return false;
       }
+      if (err.code === 'DRIFT_EXCEEDED' || next.batchSize) {
+        await tx('readwrite', (s) => s.put({ ...next, paused: err.code }));
+        onResync?.(err);
+        onPause({ items: await pending(queueKey), reason: err.code });
+        return false;
+      }
       await remove(next.seq);
-      if (err.code === 'DRIFT_EXCEEDED') onResync?.(err);
       onDrop?.(next.cmd, err);
       return true;
     }
@@ -118,8 +147,8 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
     clearTimeout(retryTimer);
     try {
       while (!disposed) {
-        const [next] = await pending(queueKey);
-        if (!next || !(await sendNext(next))) break;
+        const items = await pending(queueKey);
+        if (!items.length || !(await sendNext(items))) break;
       }
     } finally {
       await syncRemainingCount();
@@ -129,6 +158,7 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
   addEventListener('online', flush);
   return {
     enqueue,
+    resolvePause,
     flush,
     count,
     dispose: () => {
