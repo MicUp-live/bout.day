@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'preact/hooks';
+import { useSignal } from '@preact/signals';
 import { serverNow } from '../../state/clockSync.js';
 import { computeDisplayMs } from '../../state/optimisticReducer.js';
 import { activeBindings, ariaShortcuts, CLOCKS_GROUP, formatCombo, useKeymap } from '../../state/keybindings.js';
@@ -23,6 +24,9 @@ export function Sbo({ ctx, readOnly = false, embedded = false }) {
   const s = ctx.store.state.value;
   const nso = ctx.nso.value;
   const endPeriodDialog = useRef(null);
+  const cooling = useSignal(false);
+  const cooldown = useRef(null);
+  useEffect(() => () => clearTimeout(cooldown.current), []);
   const send = (type, extra = {}) => {
     if (readOnly) return;
     ctx.send({ type, ...extra });
@@ -52,16 +56,20 @@ export function Sbo({ ctx, readOnly = false, embedded = false }) {
   }, [ctx, readOnly]);
 
   const phase = () => ctx.store.state.value?.phase;
+  const toggleJam = () => {
+    if (readOnly || cooling.value || phase() === 'official_timeout') return;
+    cooling.value = true;
+    cooldown.current = setTimeout(() => (cooling.value = false), 350);
+    send(phase() === 'jam' ? 'end_jam' : 'start_jam');
+  };
   const nudgePeriod = (deltaMs) => {
     const st = ctx.store.state.value;
-    if (!st || st.period_clock.running) return false;
+    if (readOnly || !st || st.period_clock.running) return false;
     const ms = computeDisplayMs(st.period_clock, serverNow()) + deltaMs;
     ctx.send({ type: 'set_period_clock', remaining_ms: Math.max(0, ms) });
   };
   useKeymap({
-    'sbo.toggle_jam': () => {
-      if (phase() !== 'official_timeout') ctx.send({ type: phase() === 'jam' ? 'end_jam' : 'start_jam' });
-    },
+    'sbo.toggle_jam': toggleJam,
     'sbo.toggle_official_timeout': () => ctx.send({ type: phase() === 'official_timeout' ? 'end_timeout' : 'start_official_timeout' }),
     'sbo.undo': () => ctx.send({ type: 'clock_undo' }),
     'sbo.period_plus_1s': () => nudgePeriod(1000),
@@ -84,7 +92,7 @@ export function Sbo({ ctx, readOnly = false, embedded = false }) {
 
   return (
     <section class="stack" aria-label="clock controls">
-      <button class="primary tap-xl" type="button" disabled={inTimeout} onClick={() => send(inJam ? 'end_jam' : 'start_jam')}
+      <button class="primary tap-xl" type="button" disabled={inTimeout || cooling.value} onClick={toggleJam}
         aria-keyshortcuts={ariaShortcuts('sbo.toggle_jam', inJam ? 'sbo.end_jam' : 'sbo.start_jam')}>
         {inJam ? 'End jam' : 'Start jam'}
       </button>
@@ -118,6 +126,12 @@ export function Sbo({ ctx, readOnly = false, embedded = false }) {
           </>
         )}
       </div>
+      {!readOnly && !s.period_clock.running && s.period > 0 && (
+        <fieldset class="row" aria-label="Adjust period clock">
+          <button type="button" onClick={() => nudgePeriod(-1000)}>Period −1s</button>
+          <button type="button" onClick={() => nudgePeriod(1000)}>Period +1s</button>
+        </fieldset>
+      )}
       {inTimeout && (
         <form
           class="row"

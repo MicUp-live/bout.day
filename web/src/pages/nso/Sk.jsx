@@ -5,6 +5,7 @@ import { useResponsiveTablist } from './useResponsiveTablist.js';
 import { ariaShortcuts, SCORE_GROUP, useKeymap } from '../../state/keybindings.js';
 import { ShortcutsButton } from '../../components/KeybindingsDialog.jsx';
 import { bindDialogLightDismiss } from '../../components/dialogLightDismiss.js';
+import { ConfirmAction } from './ConfirmAction.jsx';
 import { copyReversed } from '../../state/compat.js';
 import { maxTripPoints, rulesOf } from '../../state/rules.js';
 
@@ -194,7 +195,9 @@ function TeamScorer({ ctx, s, team, info, compact, tabId, panelId }) {
       <div class="nso-grid scorer-actions">
         <button class="primary" type="button" aria-keyshortcuts={ariaShortcuts(`sk.${team}_next_trip`)}
           onClick={() => send('advance_trip', { trip })}>Next trip</button>
-        <button class="btn-remove-trip" type="button" onClick={() => send('remove_scoring_trip', { trip })}>Remove trip</button>
+        <ConfirmAction key={`${s.period}:${s.jam}:${trip}:${tripPts}`} className="btn-remove-trip" label="Remove trip"
+          question={`Remove ${info?.name ?? team} trip ${trip} (${tripPts} pts) from P${s.period} J${s.jam}?`}
+          onConfirm={() => send('remove_scoring_trip', { trip })} />
         {jam.star_pass_trip > 0
           ? <button type="button" aria-keyshortcuts={ariaShortcuts(`sk.${team}_star_pass`)} onClick={() => send('clear_star_pass')}>Clear star pass</button>
           : <button type="button" aria-keyshortcuts={ariaShortcuts(`sk.${team}_star_pass`)} onClick={() => send('record_star_pass', { trip })}>Star pass</button>}

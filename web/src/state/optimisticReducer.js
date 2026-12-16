@@ -97,6 +97,11 @@ export function applyOptimistic(state, cmd, at) {
       s.jam_clock = stop(s.jam_clock, at);
       s.lineup_clock = run({ base_ms: 0, max_ms: rulesOf(s).lineup_duration_ms, count_down: false }, at);
       return s;
+    case 'set_period_clock':
+      if (s.period_clock.running) return state;
+      s.period_clock.base_ms = cmd.remaining_ms;
+      s.period_clock.max_ms = Math.max(s.period_clock.max_ms ?? 0, cmd.remaining_ms);
+      return s;
     case 'start_official_timeout':
     case 'start_team_timeout':
     case 'start_official_review':

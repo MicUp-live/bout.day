@@ -74,6 +74,9 @@ test('penalty box timing, +1 pen/stand/release, 3rd blocker queue, pause/resume,
     },
   );
   await awayBox.getByRole('button', { name: 'Release' }).click();
+  await awayBox.getByRole('button', { name: 'Cancel' }).click();
+  await awayBox.getByRole('button', { name: 'Release' }).click();
+  await awayBox.getByRole('button', { name: 'Confirm release' }).click();
   await expect(awayBox.locator('.box-trip')).toHaveCount(0);
 
   // 2. 3rd Blocker In Queue (WFTDA 4.4.1) + Pause/Resume

@@ -85,8 +85,8 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
     }
   }
 
-  async function enqueue(cmd, cursor) {
-    await tx('readwrite', (s) => s.add({ boutId: queueKey, cmd, cursor, key: randomId(), queuedAt: Date.now() }));
+  async function enqueue(cmd, cursor, feedback) {
+    await tx('readwrite', (s) => s.add({ boutId: queueKey, cmd, cursor, feedback, key: randomId(), queuedAt: Date.now() }));
     await restore();
     if (!retryTimer) return flush();
   }
@@ -133,7 +133,7 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
       const rest = await pending(queueKey);
       if (!disposed) batch(() => {
         onPending(rest);
-        onResult?.(data, next.cmd);
+        onResult?.(data, next.cmd, next.feedback);
         if (next.batchSize) onPause(null);
       });
       return true;

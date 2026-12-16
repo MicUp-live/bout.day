@@ -8,6 +8,28 @@ import { subscribe } from '../../web/src/realtime/appsyncClient.js';
 
 const htmlResponse = (status, body) => new Response(body, { status, headers: { 'Content-Type': 'text/html' } });
 
+test('tablet clock controls ignore a double tap and accumulate stopped-clock nudges', async ({ browser }) => {
+  const { claim } = await setupBout(browser, { title: 'Tablet Clock' });
+  const { page } = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await button('Start jam').dblclick();
+  await expect(button('End jam')).toBeEnabled();
+  await expect(button('Period +1s')).toHaveCount(0);
+  await button('End jam').dblclick();
+  await expect(button('Start jam')).toBeEnabled();
+  await button('Official timeout').click();
+  await expect(button('End timeout')).toBeVisible();
+  const taps = [];
+  await page.route('**/api/bouts/*/commands', (route) => {
+    taps.push(route.request().postDataJSON().remaining_ms);
+    return route.continue();
+  });
+  await button('Period +1s').click();
+  await button('Period −1s').click();
+  await expect.poll(() => taps.length).toBe(2);
+  expect(taps[0] - taps[1]).toBe(1000);
+});
+
 test('a fast jam change preserves lineup drafts and the penalty call in progress', async ({ browser }) => {
   const { claim } = await setupBout(browser, { title: 'Fast Jam Change' });
   const { page: sbo } = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
@@ -47,6 +69,13 @@ test('a fast jam change preserves lineup drafts and the penalty call in progress
   const response = await edit;
   expect(response.ok()).toBe(true);
   expect(response.request().postDataJSON()).toMatchObject({ type: 'edit_penalty', period: 1, jam: 2 });
+  await expect(pt.getByText(/Updated: Rink Rockets #7 B · P1 J2/)).toBeVisible();
+  await pt.context().setOffline(true);
+  await pt.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(pt.getByText(/Removal pending: Rink Rockets #7 B/)).toBeVisible();
+  await expect(pt.getByText(/Undone:/)).toHaveCount(0);
+  await pt.context().setOffline(false);
+  await expect(pt.getByText(/Undone: Rink Rockets #7 B/)).toBeVisible();
 });
 
 test('a pending box seat survives reload and double taps without starting a false timer', async ({ browser }) => {
@@ -853,6 +882,8 @@ test('useRoleJoin survives transient 5xx and network poll errors without droppin
   await expect(joiner.page.getByRole('button', { name: 'Request station' })).toHaveCount(0);
 
   await joiner.page.unroute('**/api/bouts/*/role-requests/*');
+  await joiner.page.reload();
+  await expect(joiner.page.getByRole('status')).toContainText('Waiting for the Head NSO');
   await hnso.getByRole('listitem').filter({ hasText: 'Riley wants' }).getByRole('button', { name: 'Approve' }).click();
   await expect(joiner.page).toHaveURL(new RegExp(`/b/${code}/nso/jt$`), { timeout: 10_000 });
   await expect(joiner.page.getByRole('button', { name: 'Start jam' })).toBeVisible();

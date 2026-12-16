@@ -4,7 +4,7 @@ import '../styles/layout.css';
 
 // CoachJoin lets bench staff request Home or Away coach access with the bout PIN and polls until HNSO approves.
 export function CoachJoin({ code, query }) {
-  const { bout, waiting, reconnecting, error, submit } = useRoleJoin({
+  const { bout, waiting, reconnecting, error, submit, cancel } = useRoleJoin({
     code,
     pollMs: 1500,
     storageKey: 'jamline.coach',
@@ -27,7 +27,7 @@ export function CoachJoin({ code, query }) {
             {waiting.value.role === 'coach1' ? homeName : awayName})…
           </p>
           {reconnecting.value && <p class="muted">Connection interrupted — reconnecting to check approval…</p>}
-          <button type="button" onClick={() => (waiting.value = null)}>Cancel</button>
+          <button type="button" onClick={cancel}>Cancel</button>
         </output>
       ) : (
         <form class="card stack" onSubmit={submit}>

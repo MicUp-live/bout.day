@@ -152,17 +152,22 @@ export function Pt({ ctx, role }) {
   const { s, nso } = usePenaltyCountSync(ctx);
   const numberOf = (t, id) => (nso?.teams[t]?.roster ?? []).find((r) => r.id === id)?.number ?? '?';
   const waiting = ctx.queuedCommands.value.filter((cmd) =>
-    (cmd.type === 'record_penalty' || cmd.type === 'edit_penalty') && (!lockedTeam || cmd.team === lockedTeam));
+    ['record_penalty', 'edit_penalty', 'remove_penalty'].includes(cmd.type) && (!lockedTeam || (cmd.team ?? cmd.feedback?.team) === lockedTeam));
   const confirmed = ctx.lastPenalty.value;
   const available = confirmed && nso?.penalties?.some((p) => p.penalty_id === confirmed.penalty_id &&
     p.team === confirmed.team && p.skater_id === confirmed.skater_id && p.code === confirmed.code &&
     p.period === confirmed.period && p.jam === confirmed.jam);
   useEffect(() => {
+    if (confirmed?.type === 'remove_penalty') {
+      const { team, action, label } = confirmed.feedback ?? {};
+      if (!lockedTeam || team === lockedTeam) statusMsg.value = label ? `${action}: ${label}` : 'Penalty removed';
+      return;
+    }
     if (!available || (lockedTeam && confirmed.team !== lockedTeam)) return;
     const { team, skater_id: skaterId, code, period, jam, penalty_id: penaltyId } = confirmed;
     const number = numberOf(team, skaterId);
     lastLocal.value = { team, skaterId, number, code, period, jam, penaltyId, at: Date.now() };
-    const action = confirmed.type === 'edit_penalty' ? 'Resolved' : 'Recorded';
+    const action = confirmed.feedback?.action ?? (confirmed.type === 'edit_penalty' ? 'Updated' : 'Recorded');
     statusMsg.value = `${action}: ${nso.teams[team].name} #${number} ${code} · P${period} J${jam}`;
   }, [confirmed, available]);
 
@@ -231,7 +236,7 @@ export function Pt({ ctx, role }) {
         code,
         period: p.period,
         jam: p.jam,
-      })
+      }, { action: 'Resolved' })
       .then(() => ctx.refresh?.());
     resolving.value = null;
   };
@@ -240,8 +245,10 @@ export function Pt({ ctx, role }) {
     const p = resolving.value;
     if (!p) return;
     const num = numberOf(p.team, p.skater_id);
-    ctx.send({ type: 'remove_penalty', penalty_id: p.penalty_id }).then(() => ctx.refresh?.());
-    statusMsg.value = `Removed: ${nso.teams[p.team]?.name} #${num} ?`;
+    ctx.send({ type: 'remove_penalty', penalty_id: p.penalty_id },
+      { team: p.team, action: 'Removed', label: `${nso.teams[p.team].name} #${num} ?` });
+    statusMsg.value = '';
+    lastLocal.value = null;
     resolving.value = null;
   };
 
@@ -250,8 +257,9 @@ export function Pt({ ctx, role }) {
 
   const undoRecent = () => {
     if (!recentMatch) return;
-    ctx.send({ type: 'remove_penalty', penalty_id: recentMatch.penalty_id }).then(() => ctx.refresh?.());
-    statusMsg.value = `Undone: ${nso.teams[recent.team].name} #${recent.number} ${recent.code}`;
+    ctx.send({ type: 'remove_penalty', penalty_id: recentMatch.penalty_id },
+      { team: recent.team, action: 'Undone', label: `${nso.teams[recent.team].name} #${recent.number} ${recent.code}` });
+    statusMsg.value = '';
     lastLocal.value = null;
   };
 
@@ -438,7 +446,9 @@ export function Pt({ ctx, role }) {
 
       {waiting.map((cmd) => (
         <output key={cmd.queueKey} class="pt-resolving">
-          Pending: {nso.teams[cmd.team].name} #{numberOf(cmd.team, cmd.skater_id)} {cmd.code} · P{cmd.period} J{cmd.jam}
+          {cmd.type === 'remove_penalty'
+            ? `Removal pending: ${cmd.feedback?.label ?? 'penalty'}`
+            : `Pending: ${nso.teams[cmd.team].name} #${numberOf(cmd.team, cmd.skater_id)} ${cmd.code} · P${cmd.period} J${cmd.jam}`}
         </output>
       ))}
       {!waiting.length && statusMsg.value && (
