@@ -34,23 +34,9 @@ jobs:
     name: Verify main
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: jamline
-          POSTGRES_HOST_AUTH_METHOD: trust
-          POSTGRES_DB: jamline
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U jamline -d jamline"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
-    env:
-      JAMLINE_DATABASE_URL: postgres://jamline@127.0.0.1:5432/jamline?sslmode=disable
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/start-postgres
       - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
       - uses: ./.github/actions/cache-build
         with:
@@ -66,23 +52,9 @@ jobs:
     name: Vignettes and Help Center docs
     if: ${{ github.ref == 'refs/heads/main' && !inputs.plan_only }}
     runs-on: ubuntu-24.04
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: jamline
-          POSTGRES_HOST_AUTH_METHOD: trust
-          POSTGRES_DB: jamline
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U jamline -d jamline"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
-    env:
-      JAMLINE_DATABASE_URL: postgres://jamline@127.0.0.1:5432/jamline?sslmode=disable
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/start-postgres
       - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
       - uses: ./.github/actions/cache-build
       - run: mise run ci:prep

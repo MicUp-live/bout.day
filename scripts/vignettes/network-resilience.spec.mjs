@@ -8,6 +8,68 @@ import { subscribe } from '../../web/src/realtime/appsyncClient.js';
 
 const htmlResponse = (status, body) => new Response(body, { status, headers: { 'Content-Type': 'text/html' } });
 
+test('a fast jam change preserves lineup drafts and the penalty call in progress', async ({ browser }) => {
+  const { claim } = await setupBout(browser, { title: 'Fast Jam Change' });
+  const { page: sbo } = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const { page: plt } = await claim(VIEWPORTS.phone, 'plt1', 'Taylor');
+  const { page: pt } = await claim(VIEWPORTS.tablet, 'pt', 'Pat');
+  const start = sbo.getByRole('button', { name: 'Start jam' });
+  await start.click();
+  await expect(pt.locator('.phase-line')).toContainText('Jam 1 · Jam');
+  await pt.locator('.pt-team-card.home').getByRole('button', { name: /^7\b/ }).click();
+  const pick = (number) => plt.locator('.plt-skater-btn').filter({ hasText: new RegExp(`^${number}\\b`) });
+  await pick(3).click();
+  await pick(7).click();
+  await sbo.getByRole('button', { name: 'End jam', exact: true }).click();
+  await expect(plt.getByRole('heading', { name: 'Lineup · P1 J2' })).toBeVisible();
+  await pick(12).click();
+  await plt.getByRole('button', { name: 'Resume P1 J1' }).click();
+  await expect(pick(3)).toHaveAttribute('data-pos', 'jammer');
+  await expect(pick(7)).toHaveAttribute('data-pos', 'pivot');
+  await expect(pick(12)).toHaveAttribute('aria-pressed', 'false');
+  await plt.getByRole('button', { name: 'Save lineup (2/5)' }).click();
+  await expect(plt.getByRole('button', { name: 'Saved lineup (2/5)' })).toBeVisible();
+  await plt.getByRole('button', { name: 'Resume P1 J2' }).click();
+  await expect(pick(12)).toHaveAttribute('data-pos', 'jammer');
+  await start.click();
+  await expect(pt.locator('.phase-line')).toContainText('Jam 2 · Jam');
+  await pt.context().setOffline(true);
+  await pt.getByRole('button', { name: 'B Back block' }).click();
+  await expect(pt.getByText(/Pending: Rink Rockets #7 B · P1 J1/)).toBeVisible();
+  await pt.waitForTimeout(21_000);
+  await pt.context().setOffline(false);
+  await pt.getByRole('button', { name: 'Edit', exact: true }).click();
+  const dialog = pt.getByRole('dialog', { name: 'edit recent penalty' });
+  await expect(dialog.getByLabel('Jam')).toHaveValue('1');
+  await dialog.getByLabel('Jam').fill('2');
+  const edit = pt.waitForResponse('**/api/bouts/*/commands');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  const response = await edit;
+  expect(response.ok()).toBe(true);
+  expect(response.request().postDataJSON()).toMatchObject({ type: 'edit_penalty', period: 1, jam: 2 });
+});
+
+test('a pending box seat survives reload and double taps without starting a false timer', async ({ browser }) => {
+  const { claim } = await setupBout(browser, { title: 'Pending Seat' });
+  const { page } = await claim(VIEWPORTS.tablet, 'pbt', 'Bo');
+  const commands = '**/api/bouts/*/commands';
+  await page.route(commands, (route) => route.abort());
+  const box = page.locator('.box-card.away');
+  const seat = box.locator('.pbt-roster').getByRole('button', { name: /^7\b/ });
+  await seat.evaluate((button) => { button.click(); button.click(); });
+  await expect(page.getByText(/1 queued tap/)).toBeVisible();
+  await expect(seat).toBeDisabled();
+  await page.reload();
+  await expect(seat).toContainText('Pending');
+  await expect(seat).toBeDisabled();
+  await expect(box.locator('.box-trip')).toHaveCount(0);
+  await expect(page.getByText(/time manually/)).toBeVisible();
+  await page.unroute(commands);
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(box.locator('.box-trip')).toHaveCount(1);
+  await expect(page.getByText(/time manually/)).toHaveCount(0);
+});
+
 test('a station rebuilds pending taps across polling, truncated replay and reload', async ({ browser }) => {
   const { claim } = await setupBout(browser, { title: 'Partial Outage' });
   const { page } = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');

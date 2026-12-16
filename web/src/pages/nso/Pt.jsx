@@ -4,7 +4,6 @@ import { useSignal } from '@preact/signals';
 import { pinnedTeam } from './roles.js';
 import { bindDialogLightDismiss } from '../../components/dialogLightDismiss.js';
 import { usePenaltyCountSync } from './usePenaltyCountSync.js';
-import { copyReversed } from '../../state/compat.js';
 
 export const penaltyCodes = [
   ['B', 'Back block'], ['A', 'High block'], ['L', 'Low block'], ['E', 'Leg block'],
@@ -34,19 +33,6 @@ function stepPrompt(step) {
   if (step === 'team') return 'Select team';
   if (step === 'number') return 'Select skater number';
   return 'Select penalty';
-}
-
-function findRecentMatch(penalties, recent) {
-  if (!recent) return null;
-  return copyReversed(penalties ?? [])
-    .find(
-      (p) =>
-        p.team === recent.team &&
-        p.skater_id === recent.skaterId &&
-        p.code === recent.code &&
-        p.period === recent.period &&
-        p.jam === recent.jam,
-    );
 }
 
 function PtTeamStep({ nso, candidateTeams, lockedTeam, currentTab, allSkaters, onSelectTeam, onPickSkater }) {
@@ -157,30 +143,49 @@ export function Pt({ ctx, role }) {
   const pickedTeam = useSignal(lockedTeam);
   const pickedNumber = useSignal(null);
   const pickedCode = useSignal(null);
+  const pickedJam = useSignal(null);
   const lastLocal = useSignal(null);
   const resolving = useSignal(null);
   const statusMsg = useSignal('');
   const editDialog = useRef(null);
 
+  const { s, nso } = usePenaltyCountSync(ctx);
+  const numberOf = (t, id) => (nso?.teams[t]?.roster ?? []).find((r) => r.id === id)?.number ?? '?';
+  const waiting = ctx.queuedCommands.value.filter((cmd) =>
+    (cmd.type === 'record_penalty' || cmd.type === 'edit_penalty') && (!lockedTeam || cmd.team === lockedTeam));
+  const confirmed = ctx.lastPenalty.value;
+  const available = confirmed && nso?.penalties?.some((p) => p.penalty_id === confirmed.penalty_id &&
+    p.team === confirmed.team && p.skater_id === confirmed.skater_id && p.code === confirmed.code &&
+    p.period === confirmed.period && p.jam === confirmed.jam);
+  useEffect(() => {
+    if (!available || (lockedTeam && confirmed.team !== lockedTeam)) return;
+    const { team, skater_id: skaterId, code, period, jam, penalty_id: penaltyId } = confirmed;
+    const number = numberOf(team, skaterId);
+    lastLocal.value = { team, skaterId, number, code, period, jam, penaltyId, at: Date.now() };
+    const action = confirmed.type === 'edit_penalty' ? 'Resolved' : 'Recorded';
+    statusMsg.value = `${action}: ${nso.teams[team].name} #${number} ${code} · P${period} J${jam}`;
+  }, [confirmed, available]);
+
   useEffect(() => {
     const cur = lastLocal.value;
     if (!cur) return;
     const id = setTimeout(() => {
-      if (lastLocal.value?.at === cur.at) lastLocal.value = null;
+      if (lastLocal.value?.at === cur.at && !editDialog.current?.open) lastLocal.value = null;
     }, EDIT_WINDOW_MS);
     return () => clearTimeout(id);
   }, [lastLocal.value?.at]);
 
-  const { s, nso } = usePenaltyCountSync(ctx);
   if (!s || !nso) return null;
 
-  const jam = s.jam > 0 ? { period: s.period, jam: s.jam } : { period: 1, jam: 1 };
+  const inProgress = pickedNumber.value || pickedCode.value || (!lockedTeam && pickedTeam.value);
+  const jam = (inProgress && pickedJam.value) || (s.jam > 0 ? { period: s.period, jam: s.jam } : { period: 1, jam: 1 });
   const activeTeam = lockedTeam ?? pickedTeam.value;
 
   const reset = () => {
     pickedTeam.value = lockedTeam;
     pickedNumber.value = null;
     pickedCode.value = null;
+    pickedJam.value = null;
   };
 
   const switchTab = (next) => {
@@ -198,7 +203,6 @@ export function Pt({ ctx, role }) {
       count: s.teams?.[t]?.penalty_counts?.[sk.id] ?? 0,
     })),
   );
-  const numberOf = (t, id) => (nso.teams[t]?.roster ?? []).find((r) => r.id === id)?.number ?? '?';
 
   const scopedSkaters = activeTeam ? allSkaters.filter((sk) => sk.team === activeTeam) : allSkaters;
   const uniqueNumbers = [...new Set(scopedSkaters.map((sk) => sk.number))].sort((a, b) =>
@@ -210,16 +214,14 @@ export function Pt({ ctx, role }) {
 
   const commit = (team, skater, code) => {
     ctx.send({ type: 'record_penalty', team, skater_id: skater.id, code, ...jam });
-    const text = `${nso.teams[team].name} #${skater.number} ${code} · P${jam.period} J${jam.jam}`;
-    lastLocal.value = { team, skaterId: skater.id, number: skater.number, code, period: jam.period, jam: jam.jam, at: Date.now() };
-    statusMsg.value = `Recorded: ${text}`;
+    lastLocal.value = null;
+    statusMsg.value = '';
     reset();
   };
 
   const resolvePending = (code) => {
     const p = resolving.value;
     if (!p) return;
-    const num = numberOf(p.team, p.skater_id);
     ctx
       .send({
         type: 'edit_penalty',
@@ -231,7 +233,6 @@ export function Pt({ ctx, role }) {
         jam: p.jam,
       })
       .then(() => ctx.refresh?.());
-    statusMsg.value = `Resolved: ${nso.teams[p.team]?.name} #${num} ${code} · P${p.period} J${p.jam}`;
     resolving.value = null;
   };
 
@@ -244,9 +245,8 @@ export function Pt({ ctx, role }) {
     resolving.value = null;
   };
 
-  // Resolve the server-assigned penalty_id for the just-recorded penalty once nso-snapshot hydrates.
   const recent = lastLocal.value;
-  const recentMatch = findRecentMatch(nso.penalties, recent);
+  const recentMatch = recent && nso.penalties?.find((p) => p.penalty_id === recent.penaltyId);
 
   const undoRecent = () => {
     if (!recentMatch) return;
@@ -261,7 +261,8 @@ export function Pt({ ctx, role }) {
     const f = new FormData(e.currentTarget);
     const skaterId = formString(f, 'skater_id');
     const code = formString(f, 'code');
-    const sk = (nso.teams[recent.team].roster ?? []).find((r) => r.id === skaterId);
+    const period = Number(formString(f, 'period'));
+    const jamNumber = Number(formString(f, 'jam'));
     ctx
       .send({
         type: 'edit_penalty',
@@ -269,17 +270,15 @@ export function Pt({ ctx, role }) {
         team: recent.team,
         skater_id: skaterId,
         code,
-        period: recent.period,
-        jam: recent.jam,
+        period,
+        jam: jamNumber,
       })
       .then(() => ctx.refresh?.());
-    const num = sk?.number ?? recent.number;
-    lastLocal.value = { ...recent, skaterId, number: num, code, at: Date.now() };
-    statusMsg.value = `Recorded: ${nso.teams[recent.team].name} #${num} ${code} · P${recent.period} J${recent.jam}`;
     editDialog.current?.close();
   };
 
   const selectTeam = (t) => {
+    pickedJam.value = jam;
     pickedTeam.value = t;
     if (pickedNumber.value && pickedCode.value) {
       const sk = allSkaters.find((x) => x.team === t && x.number === pickedNumber.value);
@@ -288,6 +287,7 @@ export function Pt({ ctx, role }) {
   };
 
   const selectNumber = (num) => {
+    pickedJam.value = jam;
     const matches = (activeTeam ? allSkaters.filter((x) => x.team === activeTeam) : allSkaters).filter((x) => x.number === num);
     if (matches.length === 1) {
       const sk = matches[0];
@@ -311,6 +311,7 @@ export function Pt({ ctx, role }) {
         return;
       }
     }
+    pickedJam.value = jam;
     pickedCode.value = code;
   };
 
@@ -375,6 +376,7 @@ export function Pt({ ctx, role }) {
             </button>
           )}
           <span class="muted pt-prompt">{stepPrompt(step)}</span>
+          {inProgress && <button type="button" class="btn-compact" onClick={reset}>P{jam.period} J{jam.jam} · Reset</button>}
         </div>
       )}
 
@@ -388,6 +390,7 @@ export function Pt({ ctx, role }) {
             allSkaters={allSkaters}
             onSelectTeam={selectTeam}
             onPickSkater={(t, num) => {
+              pickedJam.value = jam;
               pickedTeam.value = t;
               pickedNumber.value = num;
             }}
@@ -433,7 +436,12 @@ export function Pt({ ctx, role }) {
         }}
       />
 
-      {statusMsg.value && (
+      {waiting.map((cmd) => (
+        <output key={cmd.queueKey} class="pt-resolving">
+          Pending: {nso.teams[cmd.team].name} #{numberOf(cmd.team, cmd.skater_id)} {cmd.code} · P{cmd.period} J{cmd.jam}
+        </output>
+      ))}
+      {!waiting.length && statusMsg.value && (
         <output class="pt-recorded row">
           <span>{statusMsg.value}</span>
           {recent && (
@@ -445,10 +453,15 @@ export function Pt({ ctx, role }) {
         </output>
       )}
 
-      <dialog ref={bindDialogLightDismiss(editDialog)} aria-label="edit recent penalty" closedby="any">
+      <dialog ref={bindDialogLightDismiss(editDialog)} aria-label="edit recent penalty" closedby="any"
+        onClose={() => {
+          if (recent && Date.now() - recent.at >= EDIT_WINDOW_MS) lastLocal.value = null;
+        }}>
         {recent && (
           <form key={recent.at} class="stack" onSubmit={saveEdit}>
             <h2>Edit Penalty</h2>
+            <label class="stack">Period<input name="period" type="number" min="1" required defaultValue={recent.period} /></label>
+            <label class="stack">Jam<input name="jam" type="number" min="1" required defaultValue={recent.jam} /></label>
             <label class="stack">
               <span>Skater</span>
               <select name="skater_id">

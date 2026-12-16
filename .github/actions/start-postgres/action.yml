@@ -1,0 +1,13 @@
+name: Start PostgreSQL
+description: Start a fresh loopback-only PostgreSQL 16 cluster on the Ubuntu runner
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        export PATH="/usr/lib/postgresql/16/bin:$PATH"
+        export PGDATA="$RUNNER_TEMP/jamline-pg"
+        initdb -U jamline -A trust --encoding=UTF8 --locale=C >/dev/null
+        pg_ctl -w -l "$RUNNER_TEMP/postgres.log" -o "-h 127.0.0.1 -k $RUNNER_TEMP" start
+        createdb -h 127.0.0.1 -U jamline jamline
+        echo 'JAMLINE_DATABASE_URL=postgres://jamline@127.0.0.1:5432/jamline?sslmode=disable' >> "$GITHUB_ENV"

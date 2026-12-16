@@ -181,6 +181,18 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
   await pt2.page.getByRole('button', { name: /^21/ }).click();
   await pt2.page.getByRole('button', { name: /^F Forearm$/ }).click();
   await expect(pt2.page.getByText(/Track Titans #21 F/)).toBeVisible();
+  await pt2.page.getByRole('button', { name: 'Edit', exact: true }).click();
+  const quickEdit = pt2.page.getByRole('dialog', { name: 'edit recent penalty' });
+  await expect(quickEdit.getByLabel('Jam')).toHaveValue('1');
+  await wt.step(
+    'Correct the period or jam on a late penalty',
+    { 'pt-quick-edit': pt2.page },
+    {
+      summary: 'Check the period and jam captured on the first tap. Use Edit within 20 seconds after confirmation to correct the latest call.',
+      roles: ['penalty-tracker'],
+    },
+  );
+  await quickEdit.getByRole('button', { name: 'Cancel' }).click();
   await pt2.page.getByRole('button', { name: 'Undo' }).click();
   await expect(pt2.page.getByText(/Undone: Track Titans #21 F/)).toBeVisible();
 

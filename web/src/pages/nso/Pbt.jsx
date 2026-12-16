@@ -50,13 +50,24 @@ export function Pbt({ ctx }) {
   const subTrip = useSignal(null);
   const subId = useSignal('');
   const subDialog = useRef(null);
+  const seating = useRef(new Set());
   const { s, nso } = usePenaltyCountSync(ctx);
   if (!s || !nso) return null;
 
   const roster = (t) => nso.teams[t].roster ?? [];
   const number = (t, id) => roster(t).find((r) => r.id === id)?.number ?? '?';
   const seated = new Set(['home', 'away'].flatMap((t) => (s.teams?.[t]?.box ?? []).flatMap((b) => [b.skater_id, b.substituted_by].filter(Boolean))));
+  const pendingSeats = new Set(ctx.queuedCommands.value.filter((cmd) => cmd.type === 'start_box_trip').map((cmd) => cmd.skater_id));
   const send = (type, extra) => ctx.send({ type, ...extra });
+  const seat = (team, id) => {
+    // A second touch can arrive before IndexedDB has committed the first one.
+    if (seating.current.has(id) || pendingSeats.has(id) || seated.has(id)) return;
+    seating.current.add(id);
+    const jammer = seatAsJammer.value === team;
+    if (jammer) seatAsJammer.value = '';
+    void send('start_box_trip', { team, skater_id: id, penalties: 1, ...(jammer ? { role: 'jammer' } : {}) })
+      .finally(() => seating.current.delete(id));
+  };
   const rules = rulesOf(s);
   const standCueSec = rules.penalty_standing_cue_ms / 1000;
   const canSub = s.phase !== 'jam' && s.phase !== 'scheduled' && s.phase !== 'regulation_ended';
@@ -80,7 +91,7 @@ export function Pbt({ ctx }) {
   };
 
   const subCandidates = subTrip.value
-    ? roster(subTrip.value.team).filter((sk) => !seated.has(sk.id) && sk.id !== subTrip.value.trip.skater_id)
+    ? roster(subTrip.value.team).filter((sk) => !seated.has(sk.id) && !pendingSeats.has(sk.id) && sk.id !== subTrip.value.trip.skater_id)
     : [];
   const warnings = subTrip.value && eligibilityWarnings(s, subTrip.value.team);
   const selected = subCandidates.find((sk) => sk.id === subId.value);
@@ -109,6 +120,7 @@ export function Pbt({ ctx }) {
         />
         <span>Beep at Stand and Done</span>
       </label>
+      {pendingSeats.size > 0 && <output class="eligibility-warning">Seat pending — time manually until the box timer appears.</output>}
       <div class="box-pair">
         {['home', 'away'].map((t) => {
           const trips = s.teams?.[t]?.box ?? [];
@@ -158,6 +170,7 @@ export function Pbt({ ctx }) {
                 <div class="nso-grid skaters pbt-roster">
                   {roster(t).map((sk) => {
                     const isSeated = seated.has(sk.id);
+                    const pending = pendingSeats.has(sk.id);
                     const total = counts[sk.id] ?? 0;
                     const jamCodes = jamCodesBySkater.get(`${t}:${sk.id}`) ?? [];
                     const calledUnseated = !isSeated && jamCodes.length > 0;
@@ -165,16 +178,13 @@ export function Pbt({ ctx }) {
                       <button
                         key={sk.id}
                         type="button"
-                        disabled={isSeated}
-                        data-called={calledUnseated ? 'true' : undefined}
-                        onClick={() => {
-                          const roleOverride = seatAsJammer.value === t ? 'jammer' : undefined;
-                          if (roleOverride) seatAsJammer.value = '';
-                          send('start_box_trip', { team: t, skater_id: sk.id, penalties: 1, ...(roleOverride ? { role: roleOverride } : {}) });
-                        }}
+                        disabled={isSeated || pending}
+                        data-called={calledUnseated && !pending ? 'true' : undefined}
+                        onClick={() => seat(t, sk.id)}
                       >
                         <strong>{sk.number}</strong>
-                        <RosterSkaterMeta calledUnseated={calledUnseated} jamCodes={jamCodes} total={total} foulOutLimit={rules.foul_out_limit} />
+                        {pending ? <small>Pending</small> :
+                          <RosterSkaterMeta calledUnseated={calledUnseated} jamCodes={jamCodes} total={total} foulOutLimit={rules.foul_out_limit} />}
                       </button>
                     );
                   })}

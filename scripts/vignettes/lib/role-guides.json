@@ -98,7 +98,8 @@
       "Pick the entry tab that matches your ref crew: By Team (Team → # → Code), By Number (# → Team → Code), or By Penalty (Code → # → Team).",
       "Tap Team, Skater #, and Penalty Code in order — the 3rd tap logs the penalty immediately.",
       "Missed the hand signal? Tap ? Unknown as the code to record Team + # right away, then tap that entry in the Needs code strip later to assign the code in 1 tap.",
-      "Wrong tap? Click Undo or Edit in the 20-second quick-fix bar right after logging.",
+      "Check the period and jam shown during entry. Tap Reset to start a new call if the jam changes.",
+      "Wait for Pending to clear. Use Undo or Edit within 20 seconds of confirmation to correct the latest call, including its period and jam.",
       "Watch for the automatic Foul-out badge at the ruleset’s foul-out limit (7 penalties by default) — it updates Lineup Trackers, PBT, and the HNSO Hub automatically."
     ]
   },
@@ -123,6 +124,7 @@
       "Tap the Jammer on the roster grid — the brush automatically advances to Pivot.",
       "Tap the Pivot (or tap Blocker in the brush first if the team is skating without a Pivot) — the brush advances to Blocker.",
       "Tap the remaining Blockers (3 with a Pivot, 4 without); tap any assigned skater again to clear them.",
+      "Tap Resume to finish an unsaved lineup after the jam changes. Check the period and jam before saving. Save drafts before leaving the page.",
       "Check flagged skaters after picking a lineup or using Copy prev jam. Clear a mistaken pick or tap Save lineup anyway if officials confirm the lineup.",
       "If a jam stops for an injured skater, tap Injury (Sit 3) and tap the skater to record the injury and start their sit-out counter."
     ]
@@ -142,7 +144,7 @@
       "Automatically queues a 3rd blocker (Queued badge), handles WFTDA Jammer Swap shortening/release, supports Pause/Resume, and transfers remaining time via Sub between jams."
     ],
     "playbook": [
-      "When a skater sits in the box, tap their skater button inside their team’s box card (or tap Seat for an unidentified skater) — the 30-second timer starts automatically while a jam is running.",
+      "Tap the seated skater once. If Pending appears, time manually and tell the Head NSO about the delay. The server timer does not include time spent waiting for the seat to sync.",
       "Use the read-only Called Penalties feed from PT as a cue for penalty codes, or tap +1 / -1 on the seat card to add or remove penalties.",
       "At 10 seconds remaining, the card cues STAND — tap Stand when the skater stands (opening their blocker seat for a 3rd queued blocker).",
       "At 0:00 (DONE), or on an early release / Jammer Swap, tap Release to close the box trip.",
