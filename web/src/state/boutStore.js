@@ -6,8 +6,13 @@ import { subscribe } from '../realtime/appsyncClient.js';
 const stores = new Map();
 
 const MAX_SEEN_EVENTS = 1000;
-const SPECTATOR_RECONCILE_MIN_MS = 13_000;
-const SPECTATOR_RECONCILE_JITTER_MS = 4_000;
+const RECONCILE_MIN_MS = 13_000;
+const RECONCILE_JITTER_MS = 4_000;
+
+function reconcileIntervalMs() {
+  const [sample] = crypto.getRandomValues(new Uint32Array(1));
+  return RECONCILE_MIN_MS + Math.floor(RECONCILE_JITTER_MS * sample / 2 ** 32);
+}
 
 function rememberEvent(seen, eventId) {
   if (!eventId || seen.has(eventId)) return false;
@@ -52,20 +57,28 @@ export function ingest(store, delta) {
   }
   if (!delta.state) return;
   const ts = delta.created_at_ms ?? delta.last_event_ts ?? 0;
-  if (ts && ts < store.lastEventTs.value) return;
-  store.state.value = delta.state;
-  if (ts) store.lastEventTs.value = ts;
-  if (delta.type) store.lastEvent.value = delta;
+  if (ts < store.lastEventTs.value) return;
+  batch(() => {
+    store.state.value = delta.state;
+    store.lastEventTs.value = ts;
+    if (delta.type) store.lastEvent.value = delta;
+  });
 }
 
-async function replayNsoEvents({ boutId, token, store, signal }) {
-  const page = await get(`/api/bouts/${boutId}/events?after_ts=${store.lastEventTs.value}`, { token, signal });
-  if (signal.aborted) return;
+async function replayNsoEvents({ boutId, token, store, hydrate, needsSnapshot }, cursor, signal) {
+  const page = await get(`/api/bouts/${boutId}/events?after_ts=${cursor}`, { token, signal });
+  if (signal.aborted) return cursor;
+  // A public echo may already be in seenEvents even though its private snapshot read failed.
+  if (page.truncated || page.events?.some(needsSnapshot)) {
+    await hydrate(signal);
+    return page.last_event_ts ?? cursor;
+  }
   for (const ev of page.events ?? []) {
     if (ev.event_id && !rememberEvent(store.seenEvents, ev.event_id)) continue;
     if (ev.type) store.lastEvent.value = ev;
   }
   ingest(store, { state: page.state, last_event_ts: page.last_event_ts });
+  return page.last_event_ts;
 }
 
 async function rereadPublicSnapshot({ code, store, signal }) {
@@ -76,43 +89,77 @@ async function rereadPublicSnapshot({ code, store, signal }) {
   if (snap.status === 'final') store.final.value = true;
 }
 
-function connectRealtime({ boutId, realtime, token, store, isBusy }, catchUp) {
+function connectRealtime({ boutId, realtime, token, store }, onState) {
   const channel = `/public/${boutId.replaceAll('_', '-')}`;
   if (realtime.sse_url) {
     let openedOnce = false;
-    store.connection.value = 'connecting';
+    onState('connecting');
     const es = new EventSource(`${realtime.sse_url}?channel=${encodeURIComponent(channel)}`);
     es.onopen = () => {
-      store.connection.value = 'live';
-      if (openedOnce && !isBusy?.()) void catchUp(true);
+      onState(openedOnce ? 'resync' : 'live');
       openedOnce = true;
     };
     es.onmessage = (m) => {
-      if (isBusy?.()) return;
       try { ingest(store, JSON.parse(m.data)); } catch { /* ignore malformed frame */ }
     };
-    es.onerror = () => { store.connection.value = 'offline'; };
+    es.onerror = () => onState('offline');
     return () => es.close();
   }
   return subscribe({
     realtime,
     channel,
     token,
-    onEvent: (delta) => { if (!isBusy?.()) ingest(store, delta); },
-    onState: (s) => {
-      store.connection.value = s === 'resync' ? 'live' : s;
-      if ((s === 'live' || s === 'resync') && !isBusy?.()) void catchUp(s === 'resync');
-    },
+    onEvent: (delta) => ingest(store, delta),
+    onState,
   });
 }
 
 export function connectBout(options) {
-  const { boutId, code, realtime, token, store, reconcilePublic = false } = options;
+  const { code, realtime, token, store, reconcilePublic = false } = options;
   if (reconcilePublic && store.final.value) return () => {};
   let stopped = false;
   let activeRead;
   let disconnect = null;
   let pollTimer = null;
+  // Public frames and local command replies can advance past missed private edits.
+  let privateCursor = options.privateCursor ?? store.lastEventTs.value;
+  let denied = false;
+  let retryingSubscription = false;
+  let pushLive = false;
+
+  const onState = (state) => {
+    if (stopped) return;
+    pushLive = state === 'live' || state === 'resync';
+    if (token && state === 'denied') {
+      denied = true;
+      // A valid HTTP lease doesn't guarantee AppSync will accept the next subscription.
+      // Verify immediately once, then let periodic reconciliation pace repeated denials.
+      store.connection.value = retryingSubscription ? 'delayed' : 'connecting';
+      if (!retryingSubscription) void catchUp(true);
+      return;
+    }
+    store.connection.value = pushLive ? 'live' : state;
+    if (!pushLive) return;
+    retryingSubscription = false;
+    if (state === 'resync' || !realtime.sse_url) void catchUp(state === 'resync');
+  };
+
+  const refreshStation = async (signal) => {
+    const cursor = await replayNsoEvents(options, privateCursor, signal);
+    if (signal.aborted) return;
+    privateCursor = cursor;
+    if (!denied) return;
+    denied = false;
+    retryingSubscription = true;
+    disconnect?.();
+    disconnect = connectRealtime(options, onState);
+  };
+
+  const updateConnection = () => {
+    if (!realtime) store.connection.value = 'polling';
+    else if (token) store.connection.value = pushLive ? 'live' : 'delayed';
+    else if (store.connection.value === 'offline') store.connection.value = 'polling';
+  };
 
   const catchUp = async (reconnected = false) => {
     if (stopped || (activeRead && !reconnected)) return;
@@ -122,11 +169,16 @@ export function connectBout(options) {
     activeRead = read;
     const { signal } = read;
     try {
-      if (token) await replayNsoEvents({ boutId, token, store, signal });
+      if (token) await refreshStation(signal);
       else await rereadPublicSnapshot({ code, store, signal });
-      if (!signal.aborted && !realtime) store.connection.value = 'polling';
-    } catch {
-      if (!signal.aborted && (!reconcilePublic || !realtime)) store.connection.value = 'offline';
+      if (!signal.aborted) updateConnection();
+    } catch (err) {
+      if (signal.aborted) return;
+      if (token && (err.status === 401 || err.code === 'LEASE_STALE' || err.code === 'BOUT_FINAL')) {
+        options.demote(err);
+        return;
+      }
+      if (!reconcilePublic || !realtime) store.connection.value = 'offline';
     } finally {
       if (activeRead === read) activeRead = undefined;
     }
@@ -145,14 +197,12 @@ export function connectBout(options) {
   const startTransport = (resuming = false) => {
     if (stopped || (reconcilePublic && store.final.value)) return;
     if (realtime && !disconnect) {
-      disconnect = connectRealtime(options, catchUp);
+      disconnect = connectRealtime(options, onState);
     }
     if (!realtime) store.connection.value = 'polling';
-    if ((!realtime || reconcilePublic) && pollTimer === null) {
-      // A failed publish leaves the socket healthy. Spread periodic reads across viewers and use the CDN cache.
-      const intervalMs = realtime
-        ? SPECTATOR_RECONCILE_MIN_MS + SPECTATOR_RECONCILE_JITTER_MS * Math.random()
-        : 2000;
+    if ((!realtime || reconcilePublic || token) && pollTimer === null) {
+      // A failed publish leaves the socket healthy. Spread periodic reads across devices.
+      const intervalMs = realtime ? reconcileIntervalMs() : 2000;
       pollTimer = setInterval(catchUp, intervalMs);
     }
     if (resuming && (!realtime || realtime.sse_url)) void catchUp(true);

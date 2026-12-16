@@ -1,4 +1,4 @@
-import { signal } from '@preact/signals';
+import { batch } from '@preact/signals';
 import { api, ApiError, randomId, reconnectDelay, TRANSIENT_HTTP_CODES } from './api.js';
 
 // The outbox keeps NSO taps through Wi-Fi blips: commands persist in IndexedDB (keyed by bout_id so tabs on different
@@ -66,7 +66,7 @@ const clear = (boutId) =>
     };
   });
 
-export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDemote, onResync, onCountChange, onPause }) {
+export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDemote, onResync, onPending, onPause }) {
   // Partition the IDB index by boutId + role so two stations on one shared laptop never flush or drop each other's taps.
   const queueKey = role ? `${boutId}:${role}` : boutId;
   let flushing = false;
@@ -74,24 +74,20 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
   let disposed = false;
   let retryTimer;
   let attempt = 0;
-  const count = signal(0);
 
-  const setCount = (n) => {
-    count.value = n;
-    onCountChange?.(n);
-  };
-
-  const ready = pending(queueKey)
-    .then((items) => {
-      if (disposed) return;
-      setCount(items.length);
-      const first = items[0];
-      if (first?.paused || first?.batchSize) onPause({ items, reason: first.paused ?? 'REPLAYING' }, Boolean(first.paused));
-    });
+  async function restore(initial = false) {
+    const items = await pending(queueKey);
+    if (disposed) return;
+    onPending(items);
+    const first = items[0];
+    if (initial && (first?.paused || first?.batchSize)) {
+      onPause({ items, reason: first.paused ?? 'REPLAYING' }, Boolean(first.paused));
+    }
+  }
 
   async function enqueue(cmd, cursor) {
     await tx('readwrite', (s) => s.add({ boutId: queueKey, cmd, cursor, key: randomId(), queuedAt: Date.now() }));
-    setCount(count.value + 1);
+    await restore();
     if (!retryTimer) return flush();
   }
 
@@ -108,7 +104,10 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
           for (const item of items) s.delete(item.seq);
         }
       });
-      if (!replay) onPause(null, true);
+      if (!replay) {
+        await restore();
+        onPause(null, true);
+      }
     } catch (err) {
       onPause({ items, reason: first.paused });
       throw err;
@@ -132,9 +131,11 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
       attempt = 0;
       await acknowledge(group, data.created_at_ms);
       const rest = await pending(queueKey);
-      setCount(rest.length);
-      onResult?.(data, rest.length > 0, next.cmd);
-      if (next.batchSize) onPause(null);
+      if (!disposed) batch(() => {
+        onPending(rest);
+        onResult?.(data, next.cmd);
+        if (next.batchSize) onPause(null);
+      });
       return true;
     } catch (err) {
       if (!(err instanceof ApiError) || err.status >= 500 || err.status === 429 || TRANSIENT_HTTP_CODES.has(err.code)) {
@@ -146,8 +147,7 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
       attempt = 0;
       if (err.code === 'LEASE_STALE' || err.code === 'BOUT_FINAL' || err.status === 401) {
         await clear(queueKey);
-        setCount(0);
-        onPause(null);
+        onPending([]);
         onDemote?.(err);
         return false;
       }
@@ -159,18 +159,9 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
         return false;
       }
       await remove(next.seq);
+      await restore();
       onDrop?.(next.cmd, err);
       return true;
-    }
-  }
-
-  async function syncRemainingCount() {
-    flushing = false;
-    try {
-      const rest = await pending(queueKey);
-      if (!disposed) setCount(rest.length);
-    } catch {
-      // Ignore IDB errors during teardown.
     }
   }
 
@@ -185,7 +176,7 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
         if (!items.length || !(await sendNext(items))) break;
       }
     } finally {
-      await syncRemainingCount();
+      flushing = false;
     }
   }
 
@@ -196,11 +187,10 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
 
   addEventListener('online', resume);
   return {
-    ready,
+    ready: restore(true),
     enqueue,
     resolvePause,
     flush,
-    count,
     dispose: () => {
       disposed = true;
       clearTimeout(retryTimer);

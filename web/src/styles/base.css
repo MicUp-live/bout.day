@@ -170,6 +170,11 @@
     box-shadow: 0 0 8px var(--ok);
   }
 
+  .conn-delayed .status-dot {
+    background: var(--warn);
+    box-shadow: none;
+  }
+
   .conn-offline .status-dot,
   .conn-denied .status-dot {
     background: var(--danger);

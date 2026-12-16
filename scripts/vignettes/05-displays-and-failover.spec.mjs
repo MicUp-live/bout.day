@@ -150,8 +150,8 @@ test('all venue/broadcast displays, intermission sponsors, offline outbox flush,
   );
 
   const spare = await claim(VIEWPORTS.tablet, 'sbo', 'Jordan');
-  await sbo.page.getByRole('button', { name: 'End jam' }).click();
-  await expect(sbo.page.getByRole('alert').filter({ hasText: 'Standby' })).toBeVisible();
+  await expect(sbo.page.getByRole('alert').filter({ hasText: 'Standby' })).toBeVisible({ timeout: 22_000 });
+  await expect(sbo.page.getByRole('button', { name: 'End jam' })).toHaveCount(0);
   await expect(fans.phone.getByText(/· Jam$/)).toBeVisible();
   await spare.page.getByRole('button', { name: 'End jam' }).click();
   await expect(fans.phone.getByText(/Period 1 · Jam 1 · Lineup/)).toBeVisible();
