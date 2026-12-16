@@ -89,21 +89,20 @@ async function rereadPublicSnapshot({ code, store, signal }) {
   if (snap.status === 'final') store.final.value = true;
 }
 
-function connectRealtime({ boutId, realtime, token, store }, catchUp) {
+function connectRealtime({ boutId, realtime, token, store }, onState) {
   const channel = `/public/${boutId.replaceAll('_', '-')}`;
   if (realtime.sse_url) {
     let openedOnce = false;
-    store.connection.value = 'connecting';
+    onState('connecting');
     const es = new EventSource(`${realtime.sse_url}?channel=${encodeURIComponent(channel)}`);
     es.onopen = () => {
-      store.connection.value = 'live';
-      if (openedOnce) void catchUp(true);
+      onState(openedOnce ? 'resync' : 'live');
       openedOnce = true;
     };
     es.onmessage = (m) => {
       try { ingest(store, JSON.parse(m.data)); } catch { /* ignore malformed frame */ }
     };
-    es.onerror = () => { store.connection.value = 'offline'; };
+    es.onerror = () => onState('offline');
     return () => es.close();
   }
   return subscribe({
@@ -111,10 +110,7 @@ function connectRealtime({ boutId, realtime, token, store }, catchUp) {
     channel,
     token,
     onEvent: (delta) => ingest(store, delta),
-    onState: (s) => {
-      store.connection.value = s === 'resync' ? 'live' : s;
-      if (s === 'live' || s === 'resync') void catchUp(s === 'resync');
-    },
+    onState,
   });
 }
 
@@ -128,6 +124,25 @@ export function connectBout(options) {
   // Public frames and local command replies can advance past missed private edits.
   let privateCursor = options.privateCursor ?? store.lastEventTs.value;
   let denied = false;
+  let retryingSubscription = false;
+  let pushLive = false;
+
+  const onState = (state) => {
+    if (stopped) return;
+    pushLive = state === 'live' || state === 'resync';
+    if (token && state === 'denied') {
+      denied = true;
+      // A valid HTTP lease doesn't guarantee AppSync will accept the next subscription.
+      // Verify immediately once, then let periodic reconciliation pace repeated denials.
+      store.connection.value = retryingSubscription ? 'delayed' : 'connecting';
+      if (!retryingSubscription) void catchUp(true);
+      return;
+    }
+    store.connection.value = pushLive ? 'live' : state;
+    if (!pushLive) return;
+    retryingSubscription = false;
+    if (state === 'resync' || !realtime.sse_url) void catchUp(state === 'resync');
+  };
 
   const refreshStation = async (signal) => {
     const cursor = await replayNsoEvents(options, privateCursor, signal);
@@ -135,8 +150,15 @@ export function connectBout(options) {
     privateCursor = cursor;
     if (!denied) return;
     denied = false;
+    retryingSubscription = true;
     disconnect?.();
-    disconnect = connectRealtime(options, catchUp);
+    disconnect = connectRealtime(options, onState);
+  };
+
+  const updateConnection = () => {
+    if (!realtime) store.connection.value = 'polling';
+    else if (token) store.connection.value = pushLive ? 'live' : 'delayed';
+    else if (store.connection.value === 'offline') store.connection.value = 'polling';
   };
 
   const catchUp = async (reconnected = false) => {
@@ -149,7 +171,7 @@ export function connectBout(options) {
     try {
       if (token) await refreshStation(signal);
       else await rereadPublicSnapshot({ code, store, signal });
-      if (!signal.aborted && (!realtime || store.connection.value === 'offline')) store.connection.value = 'polling';
+      if (!signal.aborted) updateConnection();
     } catch (err) {
       if (signal.aborted) return;
       if (token && (err.status === 401 || err.code === 'LEASE_STALE' || err.code === 'BOUT_FINAL')) {
@@ -175,16 +197,13 @@ export function connectBout(options) {
   const startTransport = (resuming = false) => {
     if (stopped || (reconcilePublic && store.final.value)) return;
     if (realtime && !disconnect) {
-      disconnect = connectRealtime(options, catchUp);
+      disconnect = connectRealtime(options, onState);
     }
     if (!realtime) store.connection.value = 'polling';
     if ((!realtime || reconcilePublic || token) && pollTimer === null) {
       // A failed publish leaves the socket healthy. Spread periodic reads across devices.
       const intervalMs = realtime ? reconcileIntervalMs() : 2000;
-      pollTimer = setInterval(() => {
-        if (token && realtime && store.connection.value === 'denied') denied = true;
-        void catchUp();
-      }, intervalMs);
+      pollTimer = setInterval(catchUp, intervalMs);
     }
     if (resuming && (!realtime || realtime.sse_url)) void catchUp(true);
   };

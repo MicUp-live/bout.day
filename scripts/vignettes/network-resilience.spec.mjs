@@ -367,7 +367,7 @@ test('realtime stops reconnecting once the subscription is denied', () => {
   });
 });
 
-async function mockAppSync(page) {
+async function mockAppSync(page, { denySubscription } = {}) {
   const sockets = [];
   const closed = [];
   await page.routeWebSocket('**/event/realtime', (ws) => {
@@ -376,7 +376,9 @@ async function mockAppSync(page) {
     ws.onMessage((raw) => {
       const { type } = JSON.parse(raw);
       if (type === 'connection_init') ws.send(JSON.stringify({ type: 'connection_ack' }));
-      if (type === 'subscribe') ws.send(JSON.stringify({ type: 'subscribe_success' }));
+      if (type === 'subscribe') {
+        ws.send(JSON.stringify({ type: sockets.length === denySubscription ? 'subscribe_error' : 'subscribe_success' }));
+      }
     });
   });
   return { sockets, closed };
@@ -387,35 +389,64 @@ function withAppSync(snapshot) {
   return { ...snapshot, realtime: { realtime_domain: 'realtime.test', http_domain: 'http.test', api_key: 'test' } };
 }
 
-test('NSO verifies a denied socket over HTTP before reconnecting or going on standby', async ({ browser }) => {
-  const { code, claim } = await setupBout(browser, { title: 'Subscription Recovery' });
-  const { page } = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
-  const { sockets } = await mockAppSync(page);
+async function mockStationRealtime(page, code, options) {
   await page.route(`**/api/bouts/${code}/public-snapshot`, async (route) => {
     const response = await route.fetch();
     await route.fulfill({ response, json: withAppSync(await response.json()) });
   });
+  return mockAppSync(page, options);
+}
+
+test('NSO verifies a denied socket over HTTP before reconnecting or going on standby', async ({ browser }) => {
+  const { code, claim } = await setupBout(browser, { title: 'Subscription Recovery' });
+  const { page } = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const { sockets } = await mockStationRealtime(page, code);
+  const held = Promise.withResolvers();
+  const events = '**/api/bouts/*/events?after_ts=*';
+  const firstRead = page.waitForRequest(events);
+  await page.route(events, async (route) => {
+    await held.promise;
+    await route.fulfill({ status: 503, json: { error: 'UNAVAILABLE' } });
+  }, { times: 1 });
   await page.reload();
-  await expect(page.locator('.status-pill')).toHaveText('Live');
+  await firstRead;
   const deny = () => sockets.at(-1).send(JSON.stringify({ type: 'subscribe_error' }));
-  deny();
-  await expect.poll(() => sockets.length, { timeout: 22_000 }).toBe(2);
+  try {
+    deny();
+    await expect.poll(() => sockets.length, { timeout: 5000 }).toBe(2);
+  } finally {
+    held.resolve();
+  }
   await expect(page.locator('.status-pill')).toHaveText('Live');
-  await page.route('**/api/bouts/*/events?after_ts=*', (route) => route.fulfill({ status: 409, json: { error: 'LEASE_STALE' } }));
+  await page.route(events, (route) => route.fulfill({ status: 409, json: { error: 'LEASE_STALE' } }));
   deny();
-  await expect(page.getByText(/Standby: this station/)).toBeVisible({ timeout: 22_000 });
+  await expect(page.getByText(/Standby: this station/)).toBeVisible({ timeout: 5000 });
   expect(sockets.length).toBe(2);
+});
+
+test('NSO keeps a denied subscription pending across a failed lease check and labels fallback updates', async ({ browser }) => {
+  const { code, claim } = await setupBout(browser, { title: 'Delayed Updates' });
+  const { page } = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const { sockets } = await mockStationRealtime(page, code, { denySubscription: 2 });
+  const events = '**/api/bouts/*/events?after_ts=*';
+  const initial = page.waitForResponse(events);
+  await page.reload();
+  await initial;
+  await page.route(events, (route) => route.fulfill({ status: 503, json: { error: 'UNAVAILABLE' } }), { times: 1 });
+  sockets[0].send(JSON.stringify({ type: 'subscribe_error' }));
+  const badge = page.locator('.status-pill');
+  await expect(badge).toHaveText('Reconnecting', { timeout: 5000 });
+  await expect(badge).toHaveText('Delayed', { timeout: 22_000 });
+  expect(sockets.length).toBe(2);
+  await expect(badge).toHaveText('Live', { timeout: 22_000 });
+  expect(sockets.length).toBe(3);
 });
 
 test('an NSO resync replaces a stalled replay after the socket reconnects', async ({ browser }) => {
   const { code, claim } = await setupBout(browser, { title: 'NSO Reconnect' });
   const sbo = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
   const { page } = await claim(VIEWPORTS.phone, 'sk1', 'Sam');
-  const { sockets } = await mockAppSync(page);
-  await page.route(`**/api/bouts/${code}/public-snapshot`, async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, json: withAppSync(await response.json()) });
-  });
+  const { sockets } = await mockStationRealtime(page, code);
 
   let replays = 0;
   const held = Promise.withResolvers();

@@ -156,7 +156,7 @@ export function useStation(code, role, tokenOverride) {
     return {
       store: { ...store, state }, nso, status, notice, paused,
       expiryState: computed(() => paused.value || queue.value.some(({ cmd }) => clockCommands.has(cmd.type)) ? null : store.state.value),
-      pending: computed(() => queue.value.length), send: () => {}, refresh: () => Promise.resolve(),
+      pending: computed(() => queue.value.length), send: () => Promise.resolve(), refresh: () => Promise.resolve(),
     };
   }, [store]);
 
@@ -241,7 +241,7 @@ export function useStation(code, role, tokenOverride) {
         notice.value = `Could not update queued taps: ${err.message}`;
       });
       ctx.send = (cmd) => {
-        if (paused.value || status.value !== 'ready' || store.final.value) return;
+        if (paused.value || status.value !== 'ready' || store.final.value) return Promise.resolve();
         const at = Math.round(serverNow());
         const full = prepareCommand(role, cmd, at);
         return outbox.enqueue(full, store.lastEventTs.value).catch((err) => {
@@ -289,6 +289,7 @@ export const panels = { sbo: Sbo, jt: Jt, sk: Sk, sk1: Sk, sk2: Sk, plt: Plt, pl
 function stationConnectionLabel(isOnline, conn) {
   if (!isOnline) return 'Offline';
   if (conn === 'denied') return 'Access denied';
+  if (conn === 'delayed') return 'Delayed';
   if (conn === 'offline') return 'Reconnecting';
   if (conn === 'connecting') return 'Connecting';
   return 'Live';
