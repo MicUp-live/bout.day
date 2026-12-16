@@ -29,6 +29,12 @@ Inspired by the upstream [CRG ScoreBoard (`rollerderby/scoreboard`)](https://git
 * **Ruleset-Driven, Not Hard-Locked:** Human officials enforce the rules; bout.day records what officials decided using configurable ruleset defaults and UI cues rather than rigid hard-coded rule walls, keeping the scoreboard adaptable to future rule updates, scrimmages, and alternate leagues.
 * **Bout-Night Resilience & StatsBook Export:** Client-side IndexedDB FIFO outbox for brief Wi-Fi drops, single-device lease fencing for zero-downtime SBO Master Clock handoffs, and asynchronous StatsBook `.xlsx` export.
 
+## Recovering queued clock taps
+
+* Check the listed taps against the track and the Head NSO's record before choosing **Replay original times**. Replay up to 16 clock taps within five minutes.
+* Wait for **Replaying…** to finish, even if the connection drops again. Do not re-enter the taps on another device.
+* Keep independent scoring and penalty entries. If another clock, box, lineup or other timing-sensitive change prevents replay, reconcile with the Head NSO before choosing **Discard queued taps** and **Confirm discard**.
+
 ## Architecture
 
 * **Frontend (`web/`):** Preact + Signals + Vite + Modern CSS (`@layer`, OKLCH, `color-mix()`, Container Queries), hosted on S3 behind CloudFront.

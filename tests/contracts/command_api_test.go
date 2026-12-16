@@ -109,6 +109,94 @@ func TestClientStampsAreBoundedByDriftWindow(t *testing.T) {
 	}
 }
 
+func TestDelayedClockRecovery(t *testing.T) {
+	clock := newTestClock()
+	b := newBackendWith(t, func(c *service.Config, _ *service.HandlerConfig) { c.Now = clock.Now })
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	sbo := o.claim(t, bout, "sbo", "laptop", "Alex")
+	path := "/api/bouts/" + bout.ID + "/commands"
+	snap, err := b.svc.NSOSnapshot(t.Context(), sbo, bout.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := clock.Now().UnixMilli()
+	start := service.Command{Type: "start_jam", ClientAtMs: at}
+	end := service.Command{Type: "end_jam", ClientAtMs: at + 35_000}
+	clock.advance(55 * time.Second)
+	recoverTaps := func(cursor int64, second service.Command) response {
+		return b.browser(t).do(http.MethodPost, path, bearer(sbo), map[string]any{
+			"clock_recovery": map[string]any{"after_ts": cursor, "taps": []map[string]any{
+				{"key": "start", "command": start}, {"key": "end", "command": second},
+			}},
+		})
+	}
+	if r := recoverTaps(99, end); r.code() != "PRECONDITION_FAILED" {
+		t.Fatalf("changed cursor: %d %s", r.status, r.raw)
+	}
+	if r := recoverTaps(snap.LastEventTs, service.Command{Type: "start_jam", ClientAtMs: at + 1}); r.status != 422 {
+		t.Fatalf("invalid second tap must roll back both: %d %s", r.status, r.raw)
+	}
+	for range 2 {
+		r := recoverTaps(snap.LastEventTs, end)
+		var result service.CommandResult
+		if r.status != 200 || json.Unmarshal(r.raw, &result) != nil || result.State.Jam != 1 || result.State.LineupClock.StartedAtServerMs != at+35_000 {
+			t.Fatalf("recover original jam: %d %s", r.status, r.raw)
+		}
+	}
+	retry := func() (service.CommandResult, error) {
+		return b.svc.ApplyCommand(context.Background(), sbo, bout.ID, "start", start)
+	}
+	if result, err := retry(); err != nil || !result.Replayed || result.AtMs != at {
+		t.Fatalf("lost response after drift: %+v %v", result, err)
+	}
+	if r := o.post("/api/bouts/"+bout.ID+"/role-locks/revoke", map[string]string{"role": "sbo"}); r.status != 200 {
+		t.Fatal(r.status)
+	}
+	if _, err := retry(); !errors.Is(err, service.ErrStaleLease) {
+		t.Fatalf("revoked retry: %v", err)
+	}
+}
+
+func TestClockRecoveryAcrossSiblingEdits(t *testing.T) {
+	clock := newTestClock()
+	b := newBackendWith(t, func(c *service.Config, _ *service.HandlerConfig) { c.Now = clock.Now })
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	c := o.fullCrew(t, bout)
+	jam := b.command(t, c.sbo, bout.ID, service.Command{Type: "start_jam"})
+	clock.advance(10 * time.Second)
+	at := clock.Now().UnixMilli()
+	clock.advance(55 * time.Second)
+	away := o.skater(o.away, "9")
+	b.command(t, c.sk1, bout.ID, service.Command{Type: "advance_trip", Period: 1, Jam: 1, Trip: 1})
+	b.command(t, c.pt, bout.ID, service.Command{Type: "record_penalty", Team: "away", Period: 1, Jam: 1, SkaterID: away, Code: "X"})
+	recoverJam := func(cursor, end, start int64, key string) response {
+		return b.browser(t).do(http.MethodPost, "/api/bouts/"+bout.ID+"/commands", bearer(c.sbo), map[string]any{
+			"clock_recovery": map[string]any{"after_ts": cursor, "taps": []map[string]any{
+				{"key": key + "-end", "command": service.Command{Type: "end_jam", ClientAtMs: end}},
+				{"key": key + "-start", "command": service.Command{Type: "start_jam", ClientAtMs: start}},
+			}},
+		})
+	}
+	now := clock.Now().UnixMilli()
+	if r := recoverJam(jam.CreatedAtMs, at, now+2500, "skew"); r.code() != "PRECONDITION_FAILED" {
+		t.Fatalf("excessive skew: %d %s", r.status, r.raw)
+	}
+	r := recoverJam(jam.CreatedAtMs, at, now+100, "skew")
+	var result service.CommandResult
+	if r.status != 200 || json.Unmarshal(r.raw, &result) != nil || result.State.Jam != 2 ||
+		result.State.JamClock.StartedAtServerMs != now+100 || result.State.Teams.Away.PenaltyCounts[away] != 1 {
+		t.Fatalf("sibling edits and small skew: %d %s", r.status, r.raw)
+	}
+	clock.advance(5 * time.Second)
+	b.command(t, c.pbt, bout.ID, service.Command{Type: "start_box_trip", Team: "away", SkaterID: away, Penalties: 1})
+	clock.advance(time.Minute)
+	if r := recoverJam(result.CreatedAtMs, now+1000, now+4000, "box"); r.code() != "PRECONDITION_FAILED" {
+		t.Fatalf("cannot rewind a running box timer: %d %s", r.status, r.raw)
+	}
+}
+
 // Story: the SBO worker sees the jam clock hit zero and commits the expiry with its (period, jam) precondition; a stale
 // replay from the outbox after the jam already ended is PRECONDITION_FAILED and dropped, not a rule error.
 func TestCommitClockExpiryNeedsMatchingPreconditions(t *testing.T) {

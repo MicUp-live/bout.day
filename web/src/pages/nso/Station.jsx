@@ -17,7 +17,6 @@ import { pinnedTeam, roleNames } from './roles.js';
 import '../../styles/layout.css';
 
 const errorText = {
-  DRIFT_EXCEEDED: 'Device clock drifted from the server — resyncing automatically.',
   INVALID_TRANSITION: 'That action is not available in the current phase.',
   STALE_TRANSITION: 'Another official updated the bout just before that tap.',
   LEASE_STALE: 'This station was handed to another device.',
@@ -145,8 +144,9 @@ export function useStation(code, role, tokenOverride) {
   const status = useSignal('loading');
   const notice = useSignal('');
   const pending = useSignal(0);
+  const paused = useSignal(null);
   const retry = useSignal(0);
-  const ctx = useMemo(() => ({ store, nso, status, notice, pending, send: () => {}, refresh: () => Promise.resolve() }), [store]);
+  const ctx = useMemo(() => ({ store, nso, status, notice, pending, paused, send: () => {}, refresh: () => Promise.resolve() }), [store]);
 
   useEffect(() => {
     const onOnline = () => {
@@ -196,7 +196,6 @@ export function useStation(code, role, tokenOverride) {
         notice.value = failure.message;
         return;
       }
-      status.value = 'ready';
       outbox = createOutbox(pub.bout_id, {
         role,
         token: () => token,
@@ -210,17 +209,28 @@ export function useStation(code, role, tokenOverride) {
           hydrate().catch(() => {});
         },
         onResync: () => syncClock().catch(() => {}),
+        onPause: (review, refresh) => {
+          paused.value = review;
+          if (refresh) ctx.refresh();
+        },
         onDemote: (err) => {
           roleToken.clear(pub.bout_id, role);
           clearStationCache(pub.bout_id, role);
           status.value = demoteStatus(err);
         },
       });
+      await outbox.ready;
+      if (cancelled) return;
+      ctx.resolvePause = (items, replay) => outbox.resolvePause(items, replay).catch((err) => {
+        notice.value = `Could not update queued taps: ${err.message}`;
+      });
+      status.value = 'ready';
       ctx.send = (cmd) => {
+        if (paused.value) return;
         const at = Math.round(serverNow());
         const full = prepareCommand(role, cmd, at);
         store.state.value = applyOptimistic(store.state.value, full, at);
-        return outbox.enqueue(full);
+        return outbox.enqueue(full, store.lastEventTs.value);
       };
       void outbox.flush();
       const stopConn = connectBout({ boutId: pub.bout_id, code, realtime: pub.realtime, token, store, isBusy: () => outbox.count.value > 0 });
@@ -264,6 +274,31 @@ function offlineBannerMessage(isOnline, pendingCount) {
   return 'Reconnecting to server…';
 }
 
+function ClockReview({ ctx }) {
+  const { items, reason } = ctx.paused.value;
+  const confirming = useSignal(false);
+  const busy = reason === 'REPLAYING' || reason === 'DISCARDING';
+  const replayable = reason === 'DRIFT_EXCEEDED' && items.length <= 16 && items[0].cursor != null &&
+    items.every(({ cmd }) => clockCommands.has(cmd.type));
+  const discard = () => {
+    if (confirming.value) void ctx.resolvePause(items, false);
+    else confirming.value = true;
+  };
+  return (
+    <div class="offline-banner" role="alert">
+      <p>Queue paused. {replayable ? 'Replay within five minutes. Clock, box or lineup changes may require Head NSO review.' :
+        !busy && 'Cannot replay safely. Reconcile with the Head NSO before discarding.'}</p>
+      <ol>{items.map(({ cmd, key, queuedAt }) => (
+        <li key={key}>{cmd.type.replaceAll('_', ' ')} · {new Date(cmd.client_occurred_at_server_ms ?? queuedAt).toLocaleTimeString()}</li>
+      ))}</ol>
+      {busy && <button disabled>{reason === 'REPLAYING' ? 'Replaying…' : 'Discarding…'}</button>}
+      {replayable && !confirming.value && <button onClick={() => ctx.resolvePause(items, true)}>Replay original times</button>}
+      {!busy && <button onClick={discard}>{confirming.value ? 'Confirm discard' : 'Discard queued taps'}</button>}
+      {!busy && confirming.value && <button onClick={() => (confirming.value = false)}>Cancel</button>}
+    </div>
+  );
+}
+
 export function StationFrame({ ctx, role, className = '', children }) {
   const { status, notice, store, nso, pending } = ctx;
   const online = useSignal(typeof navigator === 'undefined' ? true : navigator.onLine);
@@ -304,14 +339,14 @@ export function StationFrame({ ctx, role, className = '', children }) {
         </div>
       )}
       {(status.value === 'final' || store.final.value) && <output class="standby">This bout is final. Commands are closed.</output>}
-      {showOfflineBanner && (
+      {ctx.paused.value ? <ClockReview ctx={ctx} /> : showOfflineBanner && (
         <div class="offline-banner" role="alert">
           {offlineBannerMessage(online.value, pending.value)}
         </div>
       )}
       {notice.value && <p class="error" role="alert">{notice.value}</p>}
       {nso.value && <Scoreboard state={store.state} teams={nso.value.teams} />}
-      {status.value === 'ready' && children}
+      {status.value === 'ready' && !ctx.paused.value && children}
     </main>
   );
 }

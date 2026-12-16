@@ -8,6 +8,83 @@ import { subscribe } from '../../web/src/realtime/appsyncClient.js';
 
 const htmlResponse = (status, body) => new Response(body, { status, headers: { 'Content-Type': 'text/html' } });
 
+test('a 55-second outage pauses both clock taps until the SBO confirms the original 35-second jam', async ({ browser }) => {
+  const { claim } = await setupBout(browser, { title: 'Clock Recovery' });
+  const { page } = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const start = page.getByRole('button', { name: 'Start jam' });
+  await expect(start).toBeVisible();
+  await page.context().setOffline(true);
+  await start.click();
+  await page.waitForTimeout(35_000);
+  await page.getByRole('button', { name: 'End jam', exact: true }).click();
+  await expect(page.getByText(/2 queued taps/)).toBeVisible();
+  await page.waitForTimeout(20_000);
+  await page.context().setOffline(false);
+  const replay = page.getByRole('button', { name: 'Replay original times' });
+  await expect(replay).toBeVisible();
+  await page.reload();
+  await expect(replay).toBeVisible();
+  const response = page.waitForResponse((r) => r.url().endsWith('/commands') && r.ok());
+  await replay.click();
+  const result = await response;
+  const { state } = await result.json();
+  const [first] = result.request().postDataJSON().clock_recovery.taps;
+  expect(state.jam).toBe(1);
+  expect(state.phase).toBe('lineup');
+  expect(state.lineup_clock.started_at_server_ms - first.command.client_occurred_at_server_ms).toBeCloseTo(35_000, -3);
+  await expect(start).toBeVisible();
+});
+
+test('a lost start reply advances the delayed end cursor and locks controls through replay retries', async ({ browser }) => {
+  const { claim } = await setupBout(browser, { title: 'Lost Clock Reply' });
+  const { page, context } = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const committed = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const batches = [];
+  let first = true;
+  await page.route('**/api/bouts/*/commands', async (route) => {
+    const body = route.request().postDataJSON();
+    if (first) {
+      first = false;
+      const response = await route.fetch();
+      await context.setOffline(true);
+      committed.resolve(await response.json());
+      return route.abort();
+    }
+    if (!body.clock_recovery) return route.continue();
+    batches.push(body.clock_recovery);
+    if (batches.length === 1) return route.fulfill({ status: 503, json: { error: 'UNAVAILABLE' } });
+    await release.promise;
+    return route.continue();
+  });
+  await page.getByRole('button', { name: 'Start jam' }).click();
+  const { created_at_ms } = await committed.promise;
+  const end = page.getByRole('button', { name: 'End jam', exact: true });
+  await end.click();
+  await expect(page.getByText(/2 queued taps/)).toBeVisible();
+  await page.waitForTimeout(46_000);
+  await context.setOffline(false);
+  await page.getByRole('button', { name: 'Discard queued taps' }).click();
+  await expect(page.getByRole('button', { name: 'Confirm discard' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('button', { name: 'Replay original times' }).evaluate((button) => {
+    button.click();
+    button.click();
+  });
+  try {
+    await expect.poll(() => batches.length).toBe(2);
+    expect(batches[0].after_ts).toBe(created_at_ms);
+    expect(batches[0].taps.map(({ command }) => command.type)).toEqual(['end_jam']);
+    expect(batches[1]).toEqual(batches[0]);
+    await expect(page.getByRole('button', { name: 'Replaying…' })).toBeDisabled();
+    await expect(end).toHaveCount(0);
+  } finally {
+    release.resolve();
+  }
+  await expect(page.getByRole('button', { name: 'Start jam' })).toBeVisible();
+  expect(batches).toHaveLength(2);
+});
+
 async function apiError(res) {
   const realFetch = globalThis.fetch;
   globalThis.fetch = async () => res;
