@@ -7,7 +7,7 @@ export class ApiError extends Error {
 }
 
 // Cookie-authenticated calls rely on same-origin + JSON for CSRF, so every body goes out as application/json.
-export async function api(path, { method = 'GET', body, token, headers = {}, signal } = {}) {
+export async function api(path, { method = 'GET', body, token, headers = {}, signal, timeoutMs = method === 'GET' ? 8000 : 0 } = {}) {
   const init = { method, headers: { ...headers }, credentials: 'same-origin' };
   if (signal) init.signal = signal;
   if (body !== undefined) {
@@ -17,6 +17,21 @@ export async function api(path, { method = 'GET', body, token, headers = {}, sig
   if (token) {
     init.headers.Authorization = `Bearer ${token}`;
   }
+  if (!timeoutMs || signal?.aborted) return request(path, init);
+  // Older tablets lack AbortSignal.any. Keep the deadline through the response body, not just headers.
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(abort, timeoutMs);
+  try {
+    return await request(path, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+  }
+}
+
+async function request(path, init) {
   const res = await fetch(path, init);
   const text = await res.text();
   let data = null;
@@ -37,6 +52,9 @@ export async function api(path, { method = 'GET', body, token, headers = {}, sig
 // The API only ever answers in JSON, so anything else came from a gateway or a Wi-Fi login page. Callers that retry
 // (the NSO outbox) treat both codes as transient.
 export const TRANSIENT_HTTP_CODES = new Set(['HTTP_ERROR', 'NON_JSON_RESPONSE']);
+
+// Spread reconnects ±30% so a venue's tablets do not all retry in the same instant after a Wi-Fi outage.
+export const reconnectDelay = (attempt) => Math.round(Math.min(15000, 500 * 2 ** attempt) * (0.7 + Math.random() * 0.6));
 
 function nonJsonError(res) {
   if (!res.ok) return new ApiError(res.status, 'HTTP_ERROR', `HTTP ${res.status}`);

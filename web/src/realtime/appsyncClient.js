@@ -1,12 +1,10 @@
-import { randomId } from '../state/api.js';
+import { randomId, reconnectDelay } from '../state/api.js';
 // AppSync Events WebSocket client: one socket, one subscription, reconnect with backoff. Auth is either the public
 // API key (spectators) or a role token checked by the appsync-auth Lambda (NSO and Head NSO consoles).
 // AppSync sends a `ka` frame about every minute and states how long silence may last in connection_ack; this is the
 // fallback when the ack omits it.
 const DEFAULT_CONNECTION_TIMEOUT_MS = 300_000;
 const HANDSHAKE_TIMEOUT_MS = 15_000;
-// Spread reconnects ±30% so a venue's tablets do not all retry in the same instant after a Wi-Fi outage.
-const reconnectDelay = (attempt) => Math.round(Math.min(15000, 500 * 2 ** attempt) * (0.7 + Math.random() * 0.6));
 const b64url = (obj) => btoa(JSON.stringify(obj)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 
 export function subscribe({ realtime, channel, token, onEvent, onState }) {

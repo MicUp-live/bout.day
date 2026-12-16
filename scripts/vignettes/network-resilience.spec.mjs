@@ -116,6 +116,31 @@ test('api() turns HTML gateway errors and Wi-Fi sign-in pages into ApiErrors, ne
   expect([json.status, json.code, json.message]).toEqual([409, 'LEASE_STALE', 'stale']);
 });
 
+test('a stalled clock sample and lost command reply do not strand an SBO', async ({ browser }) => {
+  const { claim } = await setupBout(browser, { title: 'Stalled Requests' });
+  const { page } = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const held = Promise.withResolvers();
+  const keys = [];
+  await page.route('**/api/time', () => held.promise);
+  await page.route('**/api/bouts/*/commands', async (route) => {
+    keys.push(route.request().headers()['idempotency-key']);
+    if (keys.length > 1) return route.continue();
+    expect((await route.fetch()).ok()).toBe(true);
+    await held.promise;
+  });
+  try {
+    await page.reload();
+    await page.getByRole('button', { name: 'Start jam' }).click({ timeout: 6000 });
+    await expect(page.getByText(/1 queued tap/)).toBeVisible();
+    await expect(page.getByText(/queued tap/)).toHaveCount(0, { timeout: 15_000 });
+    expect(keys[0]).toBeTruthy();
+    expect(keys).toEqual([keys[0], keys[0]]);
+    await expect(page.getByRole('button', { name: 'End jam', exact: true })).toBeVisible();
+  } finally {
+    held.resolve();
+  }
+});
+
 // The realtime client reads setTimeout and WebSocket at call time, so each scenario swaps in recorders for one
 // synchronous stretch and restores the real ones before returning; nothing here awaits while they are installed.
 function withFakeRealtime(run) {
