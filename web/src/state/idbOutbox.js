@@ -36,6 +36,25 @@ async function tx(mode, fn) {
 
 const pending = (boutId) => tx('readonly', (s) => s.index('bout').getAll(boutId));
 const remove = (seq) => tx('readwrite', (s) => s.delete(seq));
+
+function acknowledge(group, createdAt) {
+  const [head] = group;
+  return tx('readwrite', (s) => {
+    for (const item of group) s.delete(item.seq);
+    // Include taps enqueued during the POST. A crash must not leave the next head
+    // pointing at a cursor from before its own predecessor committed.
+    const req = s.index('bout').openCursor(head.boutId);
+    req.onsuccess = () => {
+      const row = req.result;
+      if (!row) return;
+      if (row.value.cursor === head.cursor && createdAt > head.cursor) {
+        row.update({ ...row.value, cursor: createdAt });
+      }
+      row.continue();
+    };
+  });
+}
+
 const clear = (boutId) =>
   tx('readwrite', (s) => {
     const req = s.index('bout').openKeyCursor(boutId);
@@ -51,6 +70,7 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
   // Partition the IDB index by boutId + role so two stations on one shared laptop never flush or drop each other's taps.
   const queueKey = role ? `${boutId}:${role}` : boutId;
   let flushing = false;
+  let resolving = false;
   let disposed = false;
   let retryTimer;
   const count = signal(0);
@@ -60,11 +80,13 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
     onCountChange?.(n);
   };
 
-  void pending(queueKey)
+  const ready = pending(queueKey)
     .then((items) => {
-      if (!disposed) setCount(items.length);
-    })
-    .catch(() => {});
+      if (disposed) return;
+      setCount(items.length);
+      const first = items[0];
+      if (first?.paused || first?.batchSize) onPause({ items, reason: first.paused ?? 'REPLAYING' }, Boolean(first.paused));
+    });
 
   async function enqueue(cmd, cursor) {
     await tx('readwrite', (s) => s.add({ boutId: queueKey, cmd, cursor, key: randomId(), queuedAt: Date.now() }));
@@ -73,24 +95,31 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
   }
 
   async function resolvePause(items, replay) {
+    if (disposed || resolving) return;
+    resolving = true;
     const [first] = items;
-    await tx('readwrite', (s) => {
-      if (replay) {
-        s.put({ ...first, paused: null, batchSize: items.length });
-      } else {
-        for (const item of items) s.delete(item.seq);
-      }
-    });
-    onPause(null);
+    onPause({ items, reason: replay ? 'REPLAYING' : 'DISCARDING' });
+    try {
+      await tx('readwrite', (s) => {
+        if (replay) {
+          s.put({ ...first, paused: null, batchSize: items.length });
+        } else {
+          for (const item of items) s.delete(item.seq);
+        }
+      });
+      if (!replay) onPause(null, true);
+    } catch (err) {
+      onPause({ items, reason: first.paused });
+      throw err;
+    } finally {
+      resolving = false;
+    }
     await flush();
   }
 
   async function sendNext(items) {
     const [next] = items;
-    if (next.paused) {
-      onPause({ items, reason: next.paused });
-      return false;
-    }
+    if (next.paused) return false;
     const group = items.slice(0, next.batchSize ?? 1);
     const body = next.batchSize ? {
       clock_recovery: { after_ts: next.cursor, taps: group.map(({ key, cmd }) => ({ key, command: cmd })) },
@@ -99,12 +128,11 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
       const { data } = await api(`/api/bouts/${boutId}/commands`, {
         method: 'POST', body, token: token(), headers: { 'Idempotency-Key': next.key },
       });
-      await tx('readwrite', (s) => {
-        for (const item of group) s.delete(item.seq);
-      });
+      await acknowledge(group, data.created_at_ms);
       const rest = await pending(queueKey);
       setCount(rest.length);
       onResult?.(data, rest.length > 0, next.cmd);
+      if (next.batchSize) onPause(null);
       return true;
     } catch (err) {
       if (!(err instanceof ApiError) || err.status >= 500 || err.status === 429 || TRANSIENT_HTTP_CODES.has(err.code)) {
@@ -116,13 +144,15 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
       if (err.code === 'LEASE_STALE' || err.code === 'BOUT_FINAL' || err.status === 401) {
         await clear(queueKey);
         setCount(0);
+        onPause(null);
         onDemote?.(err);
         return false;
       }
       if (err.code === 'DRIFT_EXCEEDED' || next.batchSize) {
         await tx('readwrite', (s) => s.put({ ...next, paused: err.code }));
         onResync?.(err);
-        onPause({ items: await pending(queueKey), reason: err.code });
+        const paused = await pending(queueKey);
+        onPause({ items: paused, reason: err.code }, true);
         return false;
       }
       await remove(next.seq);
@@ -142,7 +172,7 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
   }
 
   async function flush() {
-    if (flushing || disposed) return;
+    if (flushing || resolving || disposed) return;
     flushing = true;
     clearTimeout(retryTimer);
     try {
@@ -157,6 +187,7 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
 
   addEventListener('online', flush);
   return {
+    ready,
     enqueue,
     resolvePause,
     flush,

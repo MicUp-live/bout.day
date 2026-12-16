@@ -447,6 +447,37 @@ func (s *Service) outsideDrift(clientAtMs, nowMs int64) bool {
 	return clientAtMs < nowMs-s.maxPast.Milliseconds() || clientAtMs > nowMs+s.maxFuture.Milliseconds()
 }
 
+func (s *Service) validateClockRecovery(ctx context.Context, tx store.Tx, in commandTxInput, r *liveBout) error {
+	at, cursor := in.cmd.ClientAtMs, *in.recoverAfter
+	// A box timer may already have accrued time under a different jam history.
+	// Never rewind the engine or clamp two delayed taps to that intervening action.
+	if cursor < 0 || cursor > r.lastTs || at < r.game.LastCommandMs() ||
+		at < in.receivedAtMs-(5*time.Minute).Milliseconds() || at > in.receivedAtMs+s.maxFuture.Milliseconds() {
+		return ErrPreconditionFailed
+	}
+	if cursor == r.lastTs {
+		return nil
+	}
+	events, err := tx.EventsSince(ctx, in.boutID, cursor, catchUpLimit)
+	if err != nil {
+		return err
+	}
+	if len(events) == 0 || events[len(events)-1].CreatedAtMs != r.lastTs || cursor != 0 && events[0].CreatedAtMs != cursor {
+		return ErrPreconditionFailed
+	}
+	for _, ev := range events {
+		if ev.CreatedAtMs == cursor {
+			continue
+		}
+		switch permissions[ev.EventType].domain {
+		case domainScore, domainPenalty:
+		default:
+			return ErrPreconditionFailed
+		}
+	}
+	return nil
+}
+
 func (s *Service) applyCommandTx(ctx context.Context, tx store.Tx, in commandTxInput) (CommandResult, error) {
 	bout, err := fenceBoutAndLease(ctx, tx, in.claims, in.boutID, in.lease)
 	if err != nil {
@@ -466,10 +497,10 @@ func (s *Service) applyCommandTx(ctx context.Context, tx store.Tx, in commandTxI
 	if err != nil {
 		return CommandResult{}, err
 	}
-	// Recovery must never clamp a delayed start and end to the same intervening command.
-	if in.recoverAfter != nil && (r.lastTs != *in.recoverAfter || at < r.game.LastCommandMs() ||
-		at < in.receivedAtMs-(5*time.Minute).Milliseconds() || at > in.receivedAtMs) {
-		return CommandResult{}, ErrPreconditionFailed
+	if in.recoverAfter != nil {
+		if err := s.validateClockRecovery(ctx, tx, in, r); err != nil {
+			return CommandResult{}, err
+		}
 	}
 	beforePhase := r.game.State().Phase
 	applied := resolveAppliedCommand(in.cmd, now, r.game.LastCommandMs())
