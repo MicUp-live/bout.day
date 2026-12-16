@@ -436,8 +436,8 @@ export function Pt({ ctx, role }) {
         }}
       />
 
-      {waiting.map((cmd, index) => (
-        <output key={index} class="pt-resolving">
+      {waiting.map((cmd) => (
+        <output key={cmd.queueKey} class="pt-resolving">
           Pending: {nso.teams[cmd.team].name} #{numberOf(cmd.team, cmd.skater_id)} {cmd.code} · P{cmd.period} J{cmd.jam}
         </output>
       ))}

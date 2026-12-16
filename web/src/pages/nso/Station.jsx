@@ -156,7 +156,7 @@ export function useStation(code, role, tokenOverride) {
     });
     return {
       store: { ...store, state }, nso, status, notice, paused, lastPenalty,
-      queuedCommands: computed(() => queue.value.map(({ cmd }) => cmd)),
+      queuedCommands: computed(() => queue.value.map(({ cmd, key }) => ({ ...cmd, queueKey: key }))),
       expiryState: computed(() => paused.value || queue.value.some(({ cmd }) => clockCommands.has(cmd.type)) ? null : store.state.value),
       pending: computed(() => queue.value.length), send: () => Promise.resolve(), refresh: () => Promise.resolve(),
     };
