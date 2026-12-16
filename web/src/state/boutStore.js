@@ -52,20 +52,28 @@ export function ingest(store, delta) {
   }
   if (!delta.state) return;
   const ts = delta.created_at_ms ?? delta.last_event_ts ?? 0;
-  if (ts && ts < store.lastEventTs.value) return;
-  store.state.value = delta.state;
-  if (ts) store.lastEventTs.value = ts;
-  if (delta.type) store.lastEvent.value = delta;
+  if (ts < store.lastEventTs.value) return;
+  batch(() => {
+    store.state.value = delta.state;
+    store.lastEventTs.value = ts;
+    if (delta.type) store.lastEvent.value = delta;
+  });
 }
 
-async function replayNsoEvents({ boutId, token, store, signal }) {
-  const page = await get(`/api/bouts/${boutId}/events?after_ts=${store.lastEventTs.value}`, { token, signal });
-  if (signal.aborted) return;
+async function replayNsoEvents({ boutId, token, store, hydrate, needsSnapshot }, cursor, signal) {
+  const page = await get(`/api/bouts/${boutId}/events?after_ts=${cursor}`, { token, signal });
+  if (signal.aborted) return cursor;
+  // A public echo may already be in seenEvents even though its private snapshot read failed.
+  if (page.truncated || page.events?.some(needsSnapshot)) {
+    await hydrate(signal);
+    return page.last_event_ts ?? cursor;
+  }
   for (const ev of page.events ?? []) {
     if (ev.event_id && !rememberEvent(store.seenEvents, ev.event_id)) continue;
     if (ev.type) store.lastEvent.value = ev;
   }
   ingest(store, { state: page.state, last_event_ts: page.last_event_ts });
+  return page.last_event_ts;
 }
 
 async function rereadPublicSnapshot({ code, store, signal }) {
@@ -76,7 +84,7 @@ async function rereadPublicSnapshot({ code, store, signal }) {
   if (snap.status === 'final') store.final.value = true;
 }
 
-function connectRealtime({ boutId, realtime, token, store, isBusy }, catchUp) {
+function connectRealtime({ boutId, realtime, token, store }, catchUp) {
   const channel = `/public/${boutId.replaceAll('_', '-')}`;
   if (realtime.sse_url) {
     let openedOnce = false;
@@ -84,11 +92,10 @@ function connectRealtime({ boutId, realtime, token, store, isBusy }, catchUp) {
     const es = new EventSource(`${realtime.sse_url}?channel=${encodeURIComponent(channel)}`);
     es.onopen = () => {
       store.connection.value = 'live';
-      if (openedOnce && !isBusy?.()) void catchUp(true);
+      if (openedOnce) void catchUp(true);
       openedOnce = true;
     };
     es.onmessage = (m) => {
-      if (isBusy?.()) return;
       try { ingest(store, JSON.parse(m.data)); } catch { /* ignore malformed frame */ }
     };
     es.onerror = () => { store.connection.value = 'offline'; };
@@ -98,21 +105,24 @@ function connectRealtime({ boutId, realtime, token, store, isBusy }, catchUp) {
     realtime,
     channel,
     token,
-    onEvent: (delta) => { if (!isBusy?.()) ingest(store, delta); },
+    onEvent: (delta) => ingest(store, delta),
     onState: (s) => {
       store.connection.value = s === 'resync' ? 'live' : s;
-      if ((s === 'live' || s === 'resync') && !isBusy?.()) void catchUp(s === 'resync');
+      if (s === 'live' || s === 'resync') void catchUp(s === 'resync');
     },
   });
 }
 
 export function connectBout(options) {
-  const { boutId, code, realtime, token, store, reconcilePublic = false } = options;
+  const { code, realtime, token, store, reconcilePublic = false } = options;
   if (reconcilePublic && store.final.value) return () => {};
   let stopped = false;
   let activeRead;
   let disconnect = null;
   let pollTimer = null;
+  // Public frames and local command replies can advance past missed private edits.
+  let privateCursor = options.privateCursor ?? store.lastEventTs.value;
+  let denied = false;
 
   const catchUp = async (reconnected = false) => {
     if (stopped || (activeRead && !reconnected)) return;
@@ -122,10 +132,22 @@ export function connectBout(options) {
     activeRead = read;
     const { signal } = read;
     try {
-      if (token) await replayNsoEvents({ boutId, token, store, signal });
-      else await rereadPublicSnapshot({ code, store, signal });
-      if (!signal.aborted && !realtime) store.connection.value = 'polling';
-    } catch {
+      if (token) {
+        const cursor = await replayNsoEvents(options, privateCursor, signal);
+        if (signal.aborted) return;
+        privateCursor = cursor;
+        if (denied) {
+          denied = false;
+          disconnect?.();
+          disconnect = connectRealtime(options, catchUp);
+        }
+      } else await rereadPublicSnapshot({ code, store, signal });
+      if (!signal.aborted && (!realtime || store.connection.value === 'offline')) store.connection.value = 'polling';
+    } catch (err) {
+      if (!signal.aborted && token && (err.status === 401 || err.code === 'LEASE_STALE' || err.code === 'BOUT_FINAL')) {
+        options.demote(err);
+        return;
+      }
       if (!signal.aborted && (!reconcilePublic || !realtime)) store.connection.value = 'offline';
     } finally {
       if (activeRead === read) activeRead = undefined;
@@ -148,12 +170,15 @@ export function connectBout(options) {
       disconnect = connectRealtime(options, catchUp);
     }
     if (!realtime) store.connection.value = 'polling';
-    if ((!realtime || reconcilePublic) && pollTimer === null) {
-      // A failed publish leaves the socket healthy. Spread periodic reads across viewers and use the CDN cache.
+    if ((!realtime || reconcilePublic || token) && pollTimer === null) {
+      // A failed publish leaves the socket healthy. Spread periodic reads across devices.
       const intervalMs = realtime
         ? SPECTATOR_RECONCILE_MIN_MS + SPECTATOR_RECONCILE_JITTER_MS * Math.random()
         : 2000;
-      pollTimer = setInterval(catchUp, intervalMs);
+      pollTimer = setInterval(() => {
+        if (token && realtime && store.connection.value === 'denied') denied = true;
+        void catchUp();
+      }, intervalMs);
     }
     if (resuming && (!realtime || realtime.sse_url)) void catchUp(true);
   };

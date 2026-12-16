@@ -63,6 +63,25 @@ function applyScoreOptimistic(state, cmd) {
   return state;
 }
 
+function previewStart(s, at) {
+  const rules = rulesOf(s);
+  if (s.phase === 'scheduled' || s.phase === 'between_periods') {
+    s.period++;
+    if (rules.reset_jam_number_each_period) s.jam = 0;
+    s.period_clock = run({ base_ms: rules.period_duration_ms, max_ms: rules.period_duration_ms, count_down: true }, at);
+    if (rules.sudden_scoring && Math.abs(s.score.home - s.score.away) >= rules.sudden_scoring_min_points_difference &&
+        Math.min(s.score.home, s.score.away) <= rules.sudden_scoring_max_trailing_points) s.in_sudden_scoring = true;
+  } else if (!s.in_overtime && !s.period_clock.running && s.period_clock.base_ms > 0) {
+    s.period_clock = run(s.period_clock, at);
+  }
+  const duration = s.in_sudden_scoring && !s.in_overtime ? rules.sudden_scoring_jam_duration_ms : rules.jam_duration_ms;
+  s.jam++;
+  s.phase = 'jam';
+  s.jam_clock = run({ base_ms: duration, max_ms: duration, count_down: true }, at);
+  s.lineup_clock = stop(s.lineup_clock, at);
+  return s;
+}
+
 // applyOptimistic previews the SBO's own clock transitions until the server echo replaces the snapshot. Only the
 // transitions whose outcome is certain are previewed; anything rules-dependent waits for the authoritative state.
 export function applyOptimistic(state, cmd, at) {
@@ -70,16 +89,13 @@ export function applyOptimistic(state, cmd, at) {
   const s = structuredClone(state);
   switch (cmd.type) {
     case 'start_jam':
-      if (s.phase !== 'lineup' && s.phase !== 'scheduled' && s.phase !== 'after_timeout') return state;
-      s.phase = 'jam';
-      s.jam_clock = run({ ...s.jam_clock, base_ms: s.jam_clock.max_ms || rulesOf(s).jam_duration_ms, count_down: true }, at);
-      s.period_clock = run(s.period_clock, at);
-      s.lineup_clock = stop(s.lineup_clock, at);
-      return s;
+      if (!['lineup', 'scheduled', 'between_periods', 'after_timeout'].includes(s.phase)) return state;
+      return previewStart(s, at);
     case 'end_jam':
       if (s.phase !== 'jam') return state;
       s.phase = 'lineup';
       s.jam_clock = stop(s.jam_clock, at);
+      s.lineup_clock = run({ base_ms: 0, max_ms: rulesOf(s).lineup_duration_ms, count_down: false }, at);
       return s;
     case 'start_official_timeout':
     case 'start_team_timeout':

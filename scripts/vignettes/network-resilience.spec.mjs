@@ -8,6 +8,79 @@ import { subscribe } from '../../web/src/realtime/appsyncClient.js';
 
 const htmlResponse = (status, body) => new Response(body, { status, headers: { 'Content-Type': 'text/html' } });
 
+test('a station rebuilds pending taps across polling, truncated replay and reload', async ({ browser }) => {
+  const { claim } = await setupBout(browser, { title: 'Partial Outage' });
+  const { page } = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const commands = '**/api/bouts/*/commands';
+  await page.route(commands, (route) => route.abort());
+  await page.getByRole('button', { name: 'Start jam' }).click();
+  const end = page.getByRole('button', { name: 'End jam', exact: true });
+  await expect(end).toBeVisible();
+  await page.waitForResponse('**/api/bouts/*/events?after_ts=*');
+  await expect(page.locator('.phase-line')).toContainText('Period 1 · Jam 1 · Jam');
+  await page.route('**/api/bouts/*/events?after_ts=*', (route) => route.fulfill({ json: { truncated: true } }), { times: 1 });
+  await page.waitForResponse('**/api/bouts/*/nso-snapshot');
+  await expect(end).toBeVisible();
+  await page.reload();
+  await expect(end).toBeVisible();
+  await expect(page.getByText(/1 queued tap/)).toBeVisible();
+  await page.unroute(commands);
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(page.getByText(/queued tap/)).toHaveCount(0);
+  await expect(page.locator('.phase-line')).toContainText('Period 1 · Jam 1 · Jam');
+});
+
+test('same-count penalty edits retry a failed private refresh without advancing past the edit', async ({ browser }) => {
+  const { claim } = await setupBout(browser, { title: 'Private Replay' });
+  const { page } = await claim(VIEWPORTS.tablet, 'pt', 'Taylor');
+  let reads = 0;
+  const cursors = [];
+  await page.route('**/api/bouts/*/nso-snapshot', (route) => {
+    if (++reads === 1) return route.fulfill({ status: 503, json: { error: 'UNAVAILABLE' } });
+    return route.continue();
+  });
+  await page.route('**/api/bouts/*/events?after_ts=*', async (route) => {
+    const cursor = Number(new URL(route.request().url()).searchParams.get('after_ts'));
+    cursors.push(cursor);
+    const ts = cursors[0] + 10_000;
+    await route.fulfill({ json: { last_event_ts: ts, events: [{ type: 'edit_penalty', event_id: 'edit', created_at_ms: ts }] } });
+  });
+  await expect.poll(() => reads).toBeGreaterThanOrEqual(2);
+  expect(cursors[1]).toBe(cursors[0]);
+});
+
+test('a jam expiring offline uses the confirmed jam identity and anchor after recovery', async ({ browser }) => {
+  test.setTimeout(210_000);
+  const { claim } = await setupBout(browser, { title: 'Offline Expiry' });
+  const { page, context } = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  await context.setOffline(true);
+  await page.getByRole('button', { name: 'Start jam' }).click();
+  await expect(page.locator('.phase-line')).toContainText('Period 1 · Jam 1 · Jam');
+  await page.waitForTimeout(121_000);
+  await expect(page.getByText(/1 queued tap/)).toBeVisible();
+  await context.setOffline(false);
+  const expiry = page.waitForResponse((r) => r.url().endsWith('/commands') && r.request().postDataJSON().type === 'commit_clock_expiry');
+  await page.getByRole('button', { name: 'Replay original times' }).click();
+  const response = await expiry;
+  expect(response.ok()).toBe(true);
+  const { state } = await response.json();
+  expect([state.period, state.jam, state.phase]).toEqual([1, 1, 'lineup']);
+  expect(state.jam_clock.base_ms).toBe(0);
+});
+
+test('offline starts follow period numbering rules and keep running period anchors', () => {
+  const start = { type: 'start_jam' };
+  for (const reset of [true, false]) {
+    const before = { phase: 'between_periods', period: 1, jam: 14, ruleset: { reset_jam_number_each_period: reset } };
+    const next = applyOptimistic(before, start, 1000);
+    expect([next.period, next.jam]).toEqual([2, reset ? 1 : 15]);
+    const lineup = applyOptimistic(next, { type: 'end_jam' }, 3000);
+    const again = applyOptimistic(lineup, start, 5000);
+    expect(again.period_clock.started_at_server_ms).toBe(1000);
+    expect(again.jam).toBe(next.jam + 1);
+  }
+});
+
 test('a 55-second outage pauses both clock taps until the SBO confirms the original 35-second jam', async ({ browser }) => {
   const { claim } = await setupBout(browser, { title: 'Clock Recovery' });
   const { page } = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
@@ -313,6 +386,26 @@ function withAppSync(snapshot) {
   if (snapshot.realtime?.realtime_domain) return snapshot;
   return { ...snapshot, realtime: { realtime_domain: 'realtime.test', http_domain: 'http.test', api_key: 'test' } };
 }
+
+test('NSO verifies a denied socket over HTTP before reconnecting or going on standby', async ({ browser }) => {
+  const { code, claim } = await setupBout(browser, { title: 'Subscription Recovery' });
+  const { page } = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const { sockets } = await mockAppSync(page);
+  await page.route(`**/api/bouts/${code}/public-snapshot`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: withAppSync(await response.json()) });
+  });
+  await page.reload();
+  await expect(page.locator('.status-pill')).toHaveText('Live');
+  const deny = () => sockets.at(-1).send(JSON.stringify({ type: 'subscribe_error' }));
+  deny();
+  await expect.poll(() => sockets.length, { timeout: 22_000 }).toBe(2);
+  await expect(page.locator('.status-pill')).toHaveText('Live');
+  await page.route('**/api/bouts/*/events?after_ts=*', (route) => route.fulfill({ status: 409, json: { error: 'LEASE_STALE' } }));
+  deny();
+  await expect(page.getByText(/Standby: this station/)).toBeVisible({ timeout: 22_000 });
+  expect(sockets.length).toBe(2);
+});
 
 test('an NSO resync replaces a stalled replay after the socket reconnects', async ({ browser }) => {
   const { code, claim } = await setupBout(browser, { title: 'NSO Reconnect' });

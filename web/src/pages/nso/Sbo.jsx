@@ -41,7 +41,9 @@ export function Sbo({ ctx, readOnly = false, embedded = false }) {
     const postOffset = () => worker.postMessage({ type: 'offset', offset: serverNow() - (performance.timeOrigin + performance.now()) });
     postOffset();
     const offsetTimer = setInterval(postOffset, 1000);
-    const unsub = ctx.store.state.subscribe((state) => worker.postMessage({ type: 'state', state }));
+    // A pending start may have a custom duration or continuation. On reconnect the worker
+    // sees the confirmed anchor and reports even an expiry that happened while offline.
+    const unsub = ctx.expiryState.subscribe((state) => worker.postMessage({ type: 'state', state }));
     return () => {
       clearInterval(offsetTimer);
       unsub();

@@ -1,4 +1,4 @@
-import { useSignal, useSignalEffect } from '@preact/signals';
+import { computed, useSignal, useSignalEffect } from '@preact/signals';
 import { useEffect, useMemo } from 'preact/hooks';
 import { get, roleToken } from '../../state/api.js';
 import { boutStore, connectBout, ingest } from '../../state/boutStore.js';
@@ -88,7 +88,7 @@ async function loadPublicWithCache(code, role, tokenOverride) {
 function applyNsoSnapshot(store, nso, pub, snap) {
   nso.value = snap;
   store.snapshot.value = pub;
-  ingest(store, { state: snap.state, last_event_ts: snap.last_event_ts });
+  ingest(store, { state: snap.state, last_event_ts: snap.confirmed_ts ?? snap.last_event_ts });
   if (snap.status === 'final') store.final.value = true;
 }
 
@@ -143,10 +143,22 @@ export function useStation(code, role, tokenOverride) {
   const nso = useSignal(null);
   const status = useSignal('loading');
   const notice = useSignal('');
-  const pending = useSignal(0);
+  const queue = useSignal([]);
   const paused = useSignal(null);
   const retry = useSignal(0);
-  const ctx = useMemo(() => ({ store, nso, status, notice, pending, paused, send: () => {}, refresh: () => Promise.resolve() }), [store]);
+  const ctx = useMemo(() => {
+    const state = computed(() => {
+      const confirmed = store.state.value;
+      if (paused.value || store.final.value) return confirmed;
+      return queue.value.reduce((s, { cmd, queuedAt }) =>
+        applyOptimistic(s, cmd, cmd.client_occurred_at_server_ms ?? queuedAt), confirmed);
+    });
+    return {
+      store: { ...store, state }, nso, status, notice, paused,
+      expiryState: computed(() => paused.value || queue.value.some(({ cmd }) => clockCommands.has(cmd.type)) ? null : store.state.value),
+      pending: computed(() => queue.value.length), send: () => {}, refresh: () => Promise.resolve(),
+    };
+  }, [store]);
 
   useEffect(() => {
     const onOnline = () => {
@@ -182,11 +194,11 @@ export function useStation(code, role, tokenOverride) {
         return;
       }
       const applySnapshot = (snap) => applyNsoSnapshot(store, nso, pub, snap);
-      const hydrate = async () => {
-        const snap = await get(`/api/bouts/${pub.bout_id}/nso-snapshot`, { token });
-        if (cancelled) return;
+      const hydrate = async (signal) => {
+        const snap = await get(`/api/bouts/${pub.bout_id}/nso-snapshot`, { token, signal });
+        if (cancelled || signal?.aborted || snap.last_event_ts < (nso.value?.last_event_ts ?? 0)) return;
         applySnapshot(snap);
-        saveStationCache(code, role, pub, snap);
+        saveStationCache(code, role, pub, { ...snap, state: store.state.value, confirmed_ts: store.lastEventTs.value });
       };
       ctx.refresh = () => hydrate().catch(() => {});
       const failure = await hydrateInitialSnapshot({ offlineNso, hydrate, applySnapshot, code, role, boutId: pub.bout_id });
@@ -196,12 +208,20 @@ export function useStation(code, role, tokenOverride) {
         notice.value = failure.message;
         return;
       }
+      const demote = (err) => {
+        paused.value = null;
+        roleToken.clear(pub.bout_id, role);
+        clearStationCache(pub.bout_id, role);
+        status.value = demoteStatus(err);
+        stop();
+        outbox?.dispose();
+      };
       outbox = createOutbox(pub.bout_id, {
         role,
         token: () => token,
-        onCountChange: (n) => (pending.value = n),
-        onResult: (res, hasMore, cmd) => {
-          if (!hasMore) ingest(store, res);
+        onPending: (items) => (queue.value = items),
+        onResult: (res, cmd) => {
+          ingest(store, res);
           if (shouldRefreshOnResult(role, res, cmd)) hydrate().catch(() => {});
         },
         onDrop: (cmd, err) => {
@@ -213,31 +233,38 @@ export function useStation(code, role, tokenOverride) {
           paused.value = review;
           if (refresh) ctx.refresh();
         },
-        onDemote: (err) => {
-          roleToken.clear(pub.bout_id, role);
-          clearStationCache(pub.bout_id, role);
-          status.value = demoteStatus(err);
-        },
+        onDemote: demote,
       });
       await outbox.ready;
       if (cancelled) return;
       ctx.resolvePause = (items, replay) => outbox.resolvePause(items, replay).catch((err) => {
         notice.value = `Could not update queued taps: ${err.message}`;
       });
-      status.value = 'ready';
       ctx.send = (cmd) => {
-        if (paused.value) return;
+        if (paused.value || status.value !== 'ready' || store.final.value) return;
         const at = Math.round(serverNow());
         const full = prepareCommand(role, cmd, at);
-        store.state.value = applyOptimistic(store.state.value, full, at);
-        return outbox.enqueue(full, store.lastEventTs.value);
+        return outbox.enqueue(full, store.lastEventTs.value).catch((err) => {
+          notice.value = `Could not queue tap: ${err.message}`;
+        });
       };
+      status.value = 'ready';
+      const stopCache = store.state.subscribe((state) => {
+        if (state && nso.value && !cancelled && status.value === 'ready') {
+          saveStationCache(code, role, pub, { ...nso.value, state, confirmed_ts: store.lastEventTs.value });
+        }
+      });
       void outbox.flush();
-      const stopConn = connectBout({ boutId: pub.bout_id, code, realtime: pub.realtime, token, store, isBusy: () => outbox.count.value > 0 });
+      const stopConn = connectBout({
+        boutId: pub.bout_id, code, realtime: pub.realtime, token, store, hydrate, demote,
+        privateCursor: nso.value.last_event_ts,
+        needsSnapshot: (ev) => ev.created_at_ms > nso.value.last_event_ts && shouldRefreshOnEvent(role, ev),
+      });
       const stopEvents = store.lastEvent.subscribe((ev) => {
         if (shouldRefreshOnEvent(role, ev)) hydrate().catch(() => {});
       });
       stop = () => {
+        stopCache();
         stopEvents();
         stopConn();
       };
