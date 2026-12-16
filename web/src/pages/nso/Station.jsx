@@ -156,7 +156,7 @@ export function useStation(code, role, tokenOverride) {
     });
     return {
       store: { ...store, state }, nso, status, notice, paused, lastPenalty,
-      queuedCommands: computed(() => queue.value.map(({ cmd, key }) => ({ ...cmd, queueKey: key }))),
+      queuedCommands: computed(() => queue.value.map(({ cmd, key, feedback }) => ({ ...cmd, queueKey: key, feedback }))),
       expiryState: computed(() => paused.value || queue.value.some(({ cmd }) => clockCommands.has(cmd.type)) ? null : store.state.value),
       pending: computed(() => queue.value.length), send: () => Promise.resolve(), refresh: () => Promise.resolve(),
     };
@@ -222,12 +222,14 @@ export function useStation(code, role, tokenOverride) {
         role,
         token: () => token,
         onPending: (items) => (queue.value = items),
-        onResult: (res, cmd) => {
+        onResult: (res, cmd, feedback) => {
           ingest(store, res);
           if (res.penalty_id && (cmd.type === 'record_penalty' || cmd.type === 'edit_penalty')) {
-            lastPenalty.value = { ...cmd, penalty_id: res.penalty_id };
+            lastPenalty.value = { ...cmd, penalty_id: res.penalty_id, feedback };
+          } else if (cmd.type === 'remove_penalty') {
+            lastPenalty.value = { ...cmd, feedback };
           }
-          if (shouldRefreshOnResult(role, res, cmd)) hydrate().catch(() => {});
+          if (cmd.type === 'remove_penalty' || shouldRefreshOnResult(role, res, cmd)) hydrate().catch(() => {});
         },
         onDrop: (cmd, err) => {
           notice.value = friendlyError(cmd, err);
@@ -245,11 +247,11 @@ export function useStation(code, role, tokenOverride) {
       ctx.resolvePause = (items, replay) => outbox.resolvePause(items, replay).catch((err) => {
         notice.value = `Could not update queued taps: ${err.message}`;
       });
-      ctx.send = (cmd) => {
+      ctx.send = (cmd, feedback) => {
         if (paused.value || status.value !== 'ready' || store.final.value) return Promise.resolve();
         const at = Math.round(serverNow());
         const full = prepareCommand(role, cmd, at);
-        return outbox.enqueue(full, store.lastEventTs.value).catch((err) => {
+        return outbox.enqueue(full, store.lastEventTs.value, feedback).catch((err) => {
           notice.value = `Could not queue tap: ${err.message}`;
         });
       };

@@ -23,12 +23,20 @@ export function useRoleJoin({ code, pollMs, storageKey, targetUrl }) {
   const waiting = useSignal(null);
   const reconnecting = useSignal(false);
   const error = useSignal('');
+  const requestKey = (boutId) => `${storageKey}.pending.${boutId}`;
+  const cancel = () => {
+    if (waiting.value) sessionStorage.removeItem(requestKey(waiting.value.boutId));
+    waiting.value = null;
+  };
 
   useSignalEffect(() => {
     let cancelled = false;
     get(`/api/bouts/${code}/public-snapshot`)
       .then((b) => {
-        if (!cancelled) bout.value = b;
+        if (cancelled) return;
+        bout.value = b;
+        const saved = sessionStorage.getItem(requestKey(b.bout_id));
+        if (saved) waiting.value = JSON.parse(saved);
       })
       .catch((err) => {
         if (!cancelled) error.value = err.message;
@@ -45,7 +53,8 @@ export function useRoleJoin({ code, pollMs, storageKey, targetUrl }) {
       return;
     }
     let cancelled = false;
-    const id = setInterval(async () => {
+    let id;
+    const poll = async () => {
       try {
         const { status, data } = await api(`/api/bouts/${w.boutId}/role-requests/${w.request_id}`, {
           headers: { 'X-Claim-Secret': w.claim_secret },
@@ -53,15 +62,15 @@ export function useRoleJoin({ code, pollMs, storageKey, targetUrl }) {
         if (cancelled) return;
         reconnecting.value = false;
         if (status === 200 && data.token) {
-          clearInterval(id);
           roleToken.set(w.boutId, w.role, data.token);
+          sessionStorage.removeItem(requestKey(w.boutId));
           navigate(targetUrl(w.role));
+          return;
         }
       } catch (err) {
         if (cancelled) return;
         if (isTerminalPollError(err)) {
-          clearInterval(id);
-          waiting.value = null;
+          cancel();
           reconnecting.value = false;
           error.value = terminalPollMessage(err);
           return;
@@ -69,10 +78,12 @@ export function useRoleJoin({ code, pollMs, storageKey, targetUrl }) {
         // Keep waiting (and claim_secret) across venue Wi-Fi drops, 5xx, or captive portals.
         reconnecting.value = true;
       }
-    }, pollMs);
+      id = setTimeout(poll, pollMs);
+    };
+    id = setTimeout(poll, pollMs);
     return () => {
       cancelled = true;
-      clearInterval(id);
+      clearTimeout(id);
     };
   });
 
@@ -93,10 +104,11 @@ export function useRoleJoin({ code, pollMs, storageKey, targetUrl }) {
       });
       localStorage.setItem(storageKey, name);
       waiting.value = { ...created, role, boutId: bout.value.bout_id };
+      sessionStorage.setItem(requestKey(bout.value.bout_id), JSON.stringify(waiting.value));
     } catch (err) {
       error.value = err.code === 'INVALID_JOIN_PIN' ? 'That PIN is not right. Ask the Head NSO.' : `${err.code ?? 'ERROR'}: ${err.message}`;
     }
   };
 
-  return { bout, waiting, reconnecting, error, submit };
+  return { bout, waiting, reconnecting, error, submit, cancel };
 }

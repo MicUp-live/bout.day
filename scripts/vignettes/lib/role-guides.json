@@ -46,6 +46,7 @@
       "Join via the bout QR/PIN and pick Scoreboard Operator (or Jam Timer / eJT on an infield phone).",
       "On the jam-starting whistle, click Start jam (or press Space) — Period and Jam clocks start together.",
       "When the jam ends, click End jam (or press Space) — the 30-second Lineup clock starts automatically.",
+      "Use Period −1s or Period +1s to adjust a stopped period clock.",
       "For a stoppage, click Official timeout, Team timeout, or Official review (or press T). Click End timeout when ready, then Start jam on the whistle.",
       "Hit the wrong clock button? Click Undo (or press Z) to revert the last clock transition atomically.",
       "Use Period clock / Next jam clock controls to adjust times during stoppages, End period to close a period early, and Start overtime or Additional jam when signaled by the Head Ref."
@@ -71,7 +72,7 @@
       "Watch the Jam scoring trips table under the scoreboard: each jam starts both teams on Trip 1 (Init), highlighted in team color.",
       "Initial Pass: when the Jammer completes their initial pass, tap Lead if the Jam Ref signals Lead (or Lost if ineligible), then tap Next trip to move the highlight to Trip 2 (T2).",
       "Scoring Passes (2-tap rhythm): when the Jam Ref holds up points (0–4), tap that number (0, 1, 2, 3, or 4) to fill the highlighted trip — then tap Next trip as the Jammer starts their next pass so the next score lands in T3, T4, etc. instead of overwriting T2.",
-      "Fixing a point count: tap a different number (0–4) while still on that trip to update it; if you tapped Next trip by mistake, tap Remove trip to step back.",
+      "Tap a different number (0–4) to correct the current trip. To reverse Next trip, tap Remove trip and confirm the team and trip.",
       "Tap a completed trip in the scoresheet to correct it. To fix an earlier jam, tap Correct trip, choose the jam, choose a team if you score both teams, then choose the trip. Enter the corrected points and tap Save correction.",
       "Record the points officials confirm, even after the correction window. Late changes still update the score and are flagged for Head NSO review.",
       "Star Pass: tap Star pass on the trip where the Pivot takes the star (the trip cell shows ★ and points entered afterward credit the Pivot-turned-Jammer). Tap Clear star pass to undo.",
@@ -147,7 +148,7 @@
       "Tap the seated skater once. If Pending appears, time manually and tell the Head NSO about the delay. The server timer does not include time spent waiting for the seat to sync.",
       "Use the read-only Called Penalties feed from PT as a cue for penalty codes, or tap +1 / -1 on the seat card to add or remove penalties.",
       "At 10 seconds remaining, the card cues STAND — tap Stand when the skater stands (opening their blocker seat for a 3rd queued blocker).",
-      "At 0:00 (DONE), or on an early release / Jammer Swap, tap Release to close the box trip.",
+      "Tap Release at 0:00 (DONE). For an early release, confirm the team and skater.",
       "Tap Pause / Resume for standing violations or official instructions, and tap Sub between jams to transfer remaining time to a substitute skater.",
       "Check any Flagged substitute with officials. Choose another skater or tap Substitute anyway if confirmed. Skaters already seated are not listed."
     ]

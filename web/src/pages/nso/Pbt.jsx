@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'preact/hooks';
-import { useComputed, useSignal } from '@preact/signals';
+import { useEffect, useMemo, useRef } from 'preact/hooks';
+import { computed, useSignal } from '@preact/signals';
 import { playAudioCue, unlockAudioCue } from '../../state/audioCue.js';
 import { now } from '../../state/clockSync.js';
 import { formatClock } from '../../state/optimisticReducer.js';
@@ -8,6 +8,7 @@ import { usePenaltyCountSync } from './usePenaltyCountSync.js';
 import { copyReversed } from '../../state/compat.js';
 import { rulesOf } from '../../state/rules.js';
 import { eligibilityWarnings } from './Plt.jsx';
+import { ConfirmAction } from './ConfirmAction.jsx';
 
 function remainingCue(sec, standCueSec) {
   if (sec === 0) return 'done';
@@ -15,22 +16,32 @@ function remainingCue(sec, standCueSec) {
   return '';
 }
 
+function secondsLeft(trip) {
+  const raw = trip.running ? Math.max(0, trip.remaining_ms - (now.value - trip.as_of_server_ms)) : trip.remaining_ms;
+  return Math.ceil(raw / 1000);
+}
+
+function Release({ trip, skater, onRelease }) {
+  const done = useMemo(() => computed(() => !trip.in_queue && secondsLeft(trip) === 0), [trip]);
+  return done.value
+    ? <button type="button" onClick={onRelease}>Release</button>
+    : <ConfirmAction className="danger" label="Release" question={`Release ${skater} early?`} onConfirm={onRelease} />;
+}
+
 function Remaining({ trip, sound, standCueSec }) {
-  const sec = useComputed(() => {
-    const raw = trip.running ? Math.max(0, trip.remaining_ms - (now.value - trip.as_of_server_ms)) : trip.remaining_ms;
-    return Math.ceil(raw / 1000);
-  });
-  const cue = useComputed(() => remainingCue(sec.value, standCueSec));
-  const text = useComputed(() => formatClock(sec.value * 1000));
+  const sec = useMemo(() => computed(() => secondsLeft(trip)), [trip]);
+  const cue = remainingCue(sec.value, standCueSec);
   useEffect(() => {
-    if (sound && cue.value) playAudioCue(880, 150);
-  }, [cue.value, sound]);
+    if (!sound) return;
+    if (cue === 'stand') playAudioCue(660, 150);
+    if (cue === 'done') playAudioCue(1100, 350);
+  }, [cue, sound]);
   return (
-    <span class="box-timer mono" data-cue={cue.value}>
-      {text}
+    <span class="box-timer mono" data-cue={cue}>
+      {formatClock(sec.value * 1000)}
       <span aria-live="polite">
-        {cue.value === 'stand' && <strong> STAND</strong>}
-        {cue.value === 'done' && <strong> DONE</strong>}
+        {cue === 'stand' && <strong> STAND</strong>}
+        {cue === 'done' && <strong> DONE</strong>}
       </span>
     </span>
   );
@@ -150,7 +161,8 @@ export function Pbt({ ctx }) {
                       )}
                       <button class="btn-compact" type="button" disabled={!canSub} onClick={() => openSub(t, b)}>Sub</button>
                       <button class="btn-compact" type="button" aria-pressed={!!b.standing} onClick={() => send('set_box_trip_standing', { box_trip_id: b.box_trip_id, value: !b.standing })}>Stand</button>
-                      <button class="btn-compact" type="button" onClick={() => send('end_box_trip', { box_trip_id: b.box_trip_id })}>Release</button>
+                      <Release trip={b} skater={`${nso.teams[t].name} #${number(t, b.substituted_by || b.skater_id)}`}
+                        onRelease={() => send('end_box_trip', { box_trip_id: b.box_trip_id })} />
                     </div>
                   </div>
                 );

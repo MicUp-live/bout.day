@@ -139,6 +139,9 @@ test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeou
   // 5. Clear illegal Star Pass, Remove Trip, Scorekeeper records Call-Off, and SBO ends the jam
   await homeCard.getByRole('button', { name: 'Clear star pass' }).click();
   await homeCard.getByRole('button', { name: 'Remove trip' }).click();
+  await homeCard.getByRole('button', { name: 'Cancel' }).click();
+  await homeCard.getByRole('button', { name: 'Remove trip' }).click();
+  await homeCard.getByRole('button', { name: 'Confirm remove trip' }).click();
   await expect(arena.getByTestId('score-home')).toHaveText('4');
   await homeCard.getByRole('button', { name: 'Call off' }).click();
   await expect(homeCard.getByRole('button', { name: 'Call off' })).toHaveAttribute('aria-pressed', 'true');
