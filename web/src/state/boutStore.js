@@ -6,8 +6,13 @@ import { subscribe } from '../realtime/appsyncClient.js';
 const stores = new Map();
 
 const MAX_SEEN_EVENTS = 1000;
-const SPECTATOR_RECONCILE_MIN_MS = 13_000;
-const SPECTATOR_RECONCILE_JITTER_MS = 4_000;
+const RECONCILE_MIN_MS = 13_000;
+const RECONCILE_JITTER_MS = 4_000;
+
+function reconcileIntervalMs() {
+  const [sample] = crypto.getRandomValues(new Uint32Array(1));
+  return RECONCILE_MIN_MS + Math.floor(RECONCILE_JITTER_MS * sample / 2 ** 32);
+}
 
 function rememberEvent(seen, eventId) {
   if (!eventId || seen.has(eventId)) return false;
@@ -124,6 +129,16 @@ export function connectBout(options) {
   let privateCursor = options.privateCursor ?? store.lastEventTs.value;
   let denied = false;
 
+  const refreshStation = async (signal) => {
+    const cursor = await replayNsoEvents(options, privateCursor, signal);
+    if (signal.aborted) return;
+    privateCursor = cursor;
+    if (!denied) return;
+    denied = false;
+    disconnect?.();
+    disconnect = connectRealtime(options, catchUp);
+  };
+
   const catchUp = async (reconnected = false) => {
     if (stopped || (activeRead && !reconnected)) return;
     // The previous HTTP connection may still be stalled after the realtime transport reconnects.
@@ -132,23 +147,16 @@ export function connectBout(options) {
     activeRead = read;
     const { signal } = read;
     try {
-      if (token) {
-        const cursor = await replayNsoEvents(options, privateCursor, signal);
-        if (signal.aborted) return;
-        privateCursor = cursor;
-        if (denied) {
-          denied = false;
-          disconnect?.();
-          disconnect = connectRealtime(options, catchUp);
-        }
-      } else await rereadPublicSnapshot({ code, store, signal });
+      if (token) await refreshStation(signal);
+      else await rereadPublicSnapshot({ code, store, signal });
       if (!signal.aborted && (!realtime || store.connection.value === 'offline')) store.connection.value = 'polling';
     } catch (err) {
-      if (!signal.aborted && token && (err.status === 401 || err.code === 'LEASE_STALE' || err.code === 'BOUT_FINAL')) {
+      if (signal.aborted) return;
+      if (token && (err.status === 401 || err.code === 'LEASE_STALE' || err.code === 'BOUT_FINAL')) {
         options.demote(err);
         return;
       }
-      if (!signal.aborted && (!reconcilePublic || !realtime)) store.connection.value = 'offline';
+      if (!reconcilePublic || !realtime) store.connection.value = 'offline';
     } finally {
       if (activeRead === read) activeRead = undefined;
     }
@@ -172,9 +180,7 @@ export function connectBout(options) {
     if (!realtime) store.connection.value = 'polling';
     if ((!realtime || reconcilePublic || token) && pollTimer === null) {
       // A failed publish leaves the socket healthy. Spread periodic reads across devices.
-      const intervalMs = realtime
-        ? SPECTATOR_RECONCILE_MIN_MS + SPECTATOR_RECONCILE_JITTER_MS * Math.random()
-        : 2000;
+      const intervalMs = realtime ? reconcileIntervalMs() : 2000;
       pollTimer = setInterval(() => {
         if (token && realtime && store.connection.value === 'denied') denied = true;
         void catchUp();
