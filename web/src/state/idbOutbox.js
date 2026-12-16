@@ -1,5 +1,5 @@
 import { signal } from '@preact/signals';
-import { api, ApiError, randomId, TRANSIENT_HTTP_CODES } from './api.js';
+import { api, ApiError, randomId, reconnectDelay, TRANSIENT_HTTP_CODES } from './api.js';
 
 // The outbox keeps NSO taps through Wi-Fi blips: commands persist in IndexedDB (keyed by bout_id so tabs on different
 // bouts never share a queue) and flush single-flight in FIFO order, each with the Idempotency-Key it was created with
@@ -73,6 +73,7 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
   let resolving = false;
   let disposed = false;
   let retryTimer;
+  let attempt = 0;
   const count = signal(0);
 
   const setCount = (n) => {
@@ -91,7 +92,7 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
   async function enqueue(cmd, cursor) {
     await tx('readwrite', (s) => s.add({ boutId: queueKey, cmd, cursor, key: randomId(), queuedAt: Date.now() }));
     setCount(count.value + 1);
-    return flush();
+    if (!retryTimer) return flush();
   }
 
   async function resolvePause(items, replay) {
@@ -114,7 +115,7 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
     } finally {
       resolving = false;
     }
-    await flush();
+    await resume();
   }
 
   async function sendNext(items) {
@@ -126,8 +127,9 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
     } : next.cmd;
     try {
       const { data } = await api(`/api/bouts/${boutId}/commands`, {
-        method: 'POST', body, token: token(), headers: { 'Idempotency-Key': next.key },
+        method: 'POST', body, token: token(), headers: { 'Idempotency-Key': next.key }, timeoutMs: 8000,
       });
+      attempt = 0;
       await acknowledge(group, data.created_at_ms);
       const rest = await pending(queueKey);
       setCount(rest.length);
@@ -138,9 +140,10 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
       if (!(err instanceof ApiError) || err.status >= 500 || err.status === 429 || TRANSIENT_HTTP_CODES.has(err.code)) {
         // Network failure, transient server/rate-limit error, or a non-JSON reply from a gateway or Wi-Fi sign-in page:
         // keep the queue and retry with the same Idempotency-Key.
-        if (!disposed) retryTimer = setTimeout(flush, 1500);
+        if (!disposed) retryTimer = setTimeout(flush, reconnectDelay(++attempt));
         return false;
       }
+      attempt = 0;
       if (err.code === 'LEASE_STALE' || err.code === 'BOUT_FINAL' || err.status === 401) {
         await clear(queueKey);
         setCount(0);
@@ -175,6 +178,7 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
     if (flushing || resolving || disposed) return;
     flushing = true;
     clearTimeout(retryTimer);
+    retryTimer = undefined;
     try {
       while (!disposed) {
         const items = await pending(queueKey);
@@ -185,7 +189,12 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
     }
   }
 
-  addEventListener('online', flush);
+  function resume() {
+    attempt = 0;
+    return flush();
+  }
+
+  addEventListener('online', resume);
   return {
     ready,
     enqueue,
@@ -195,7 +204,7 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
     dispose: () => {
       disposed = true;
       clearTimeout(retryTimer);
-      removeEventListener('online', flush);
+      removeEventListener('online', resume);
     },
   };
 }

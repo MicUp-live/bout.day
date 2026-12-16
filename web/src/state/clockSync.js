@@ -20,9 +20,17 @@ export function seedClockFromServer(serverNowMs, rttMs = 0) {
 // Three samples, keep the one with the shortest round trip: its midpoint estimate has the least queueing error.
 export async function syncClock(samples = 3) {
   let best;
+  const deadline = localNow() + 2500;
   for (let i = 0; i < samples; i++) {
     const t0 = localNow();
-    const { server_now_ms: server } = await get('/api/time');
+    if (best && t0 >= deadline) break;
+    let server;
+    try {
+      ({ server_now_ms: server } = await get('/api/time', { timeoutMs: Math.max(1, deadline - t0) }));
+    } catch (err) {
+      if (!best) throw err;
+      break;
+    }
     const t1 = localNow();
     const rtt = t1 - t0;
     if (!best || rtt < best.rtt) {

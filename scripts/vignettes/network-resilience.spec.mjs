@@ -116,6 +116,70 @@ test('api() turns HTML gateway errors and Wi-Fi sign-in pages into ApiErrors, ne
   expect([json.status, json.code, json.message]).toEqual([409, 'LEASE_STALE', 'stale']);
 });
 
+test('a stalled response body reports a timeout but caller cancellation stays an abort', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async (_, { signal }) => ({
+    text: () => new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')), { once: true });
+    }),
+  });
+  try {
+    await expect(api('/api/time', { timeoutMs: 20 })).rejects.toThrow('Request timed out.');
+    const caller = new AbortController();
+    const request = api('/api/time', { signal: caller.signal });
+    await Promise.resolve();
+    caller.abort();
+    await expect(request).rejects.toMatchObject({ name: 'AbortError' });
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('cached SBO controls return when time and snapshot requests hang', async ({ browser }) => {
+  const { claim } = await setupBout(browser, { title: 'Stalled Snapshots' });
+  const { page } = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const held = Promise.withResolvers();
+  await page.route('**/api/time', () => held.promise);
+  const start = page.getByRole('button', { name: 'Start jam' });
+  try {
+    for (const kind of ['public', 'nso']) {
+      const path = `**/api/bouts/*/${kind}-snapshot`;
+      const stalled = page.waitForRequest(path);
+      await page.route(path, () => held.promise, { times: 1 });
+      await page.reload();
+      await stalled;
+      await expect(start).toBeVisible({ timeout: 10_000 });
+    }
+  } finally {
+    held.resolve();
+  }
+});
+
+test('a stalled clock sample and lost command reply do not strand an SBO', async ({ browser }) => {
+  const { claim } = await setupBout(browser, { title: 'Stalled Requests' });
+  const { page } = await claim(VIEWPORTS.tablet, 'sbo', 'Alex');
+  const held = Promise.withResolvers();
+  const keys = [];
+  await page.route('**/api/time', () => held.promise);
+  await page.route('**/api/bouts/*/commands', async (route) => {
+    keys.push(route.request().headers()['idempotency-key']);
+    if (keys.length > 1) return route.continue();
+    expect((await route.fetch()).ok()).toBe(true);
+    await held.promise;
+  });
+  try {
+    await page.reload();
+    await page.getByRole('button', { name: 'Start jam' }).click({ timeout: 6000 });
+    await expect(page.getByText(/1 queued tap/)).toBeVisible();
+    await expect(page.getByText(/queued tap/)).toHaveCount(0, { timeout: 15_000 });
+    expect(keys[0]).toBeTruthy();
+    expect(keys).toEqual([keys[0], keys[0]]);
+    await expect(page.getByRole('button', { name: 'End jam', exact: true })).toBeVisible();
+  } finally {
+    held.resolve();
+  }
+});
+
 // The realtime client reads setTimeout and WebSocket at call time, so each scenario swaps in recorders for one
 // synchronous stretch and restores the real ones before returning; nothing here awaits while they are installed.
 function withFakeRealtime(run) {
@@ -465,8 +529,13 @@ test('NSO taps stay queued through HTML 502s and a captive portal, then flush', 
   await expect(sbo.page.getByText(/Syncing 1 queued tap/)).toBeVisible();
   await expect(fan.getByText(/Period 1 · Jam 1 · Jam/)).toHaveCount(0);
 
+  // Wi-Fi can report online before the gateway is ready. One more 502 should
+  // restart at the shortest retry interval, not inherit the outage's backoff.
+  const gateway = sbo.page.waitForResponse('**/api/bouts/*/commands', { timeout: 4000 });
+  await sbo.page.evaluate(() => dispatchEvent(new Event('online')));
+  expect((await gateway).status()).toBe(502);
   await sbo.page.unroute('**/api/bouts/*/commands');
-  await expect(sbo.page.getByText(/queued tap/)).toHaveCount(0, { timeout: 15_000 });
+  await expect(sbo.page.getByText(/queued tap/)).toHaveCount(0, { timeout: 5000 });
   await expect(fan.getByText(/Period 1 · Jam 1 · Jam/)).toBeVisible();
 });
 
