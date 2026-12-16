@@ -25,6 +25,9 @@ export async function api(path, { method = 'GET', body, token, headers = {}, sig
   const timer = setTimeout(abort, timeoutMs);
   try {
     return await request(path, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (controller.signal.aborted && !signal?.aborted) throw new Error('Request timed out.', { cause: err });
+    throw err;
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', abort);

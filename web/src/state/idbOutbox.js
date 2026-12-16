@@ -115,7 +115,7 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
     } finally {
       resolving = false;
     }
-    await flush();
+    await resume();
   }
 
   async function sendNext(items) {
@@ -189,7 +189,12 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
     }
   }
 
-  addEventListener('online', flush);
+  function resume() {
+    attempt = 0;
+    return flush();
+  }
+
+  addEventListener('online', resume);
   return {
     ready,
     enqueue,
@@ -199,7 +204,7 @@ export function createOutbox(boutId, { role = '', token, onResult, onDrop, onDem
     dispose: () => {
       disposed = true;
       clearTimeout(retryTimer);
-      removeEventListener('online', flush);
+      removeEventListener('online', resume);
     },
   };
 }
