@@ -127,10 +127,10 @@ export function Sbo({ ctx, readOnly = false, embedded = false }) {
         )}
       </div>
       {!readOnly && !s.period_clock.running && s.period > 0 && (
-        <div class="row" role="group" aria-label="Adjust period clock">
+        <fieldset class="row" aria-label="Adjust period clock">
           <button type="button" onClick={() => nudgePeriod(-1000)}>Period −1s</button>
           <button type="button" onClick={() => nudgePeriod(1000)}>Period +1s</button>
-        </div>
+        </fieldset>
       )}
       {inTimeout && (
         <form
