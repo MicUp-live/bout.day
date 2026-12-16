@@ -144,6 +144,7 @@ export function useStation(code, role, tokenOverride) {
   const status = useSignal('loading');
   const notice = useSignal('');
   const queue = useSignal([]);
+  const lastPenalty = useSignal(null);
   const paused = useSignal(null);
   const retry = useSignal(0);
   const ctx = useMemo(() => {
@@ -154,7 +155,8 @@ export function useStation(code, role, tokenOverride) {
         applyOptimistic(s, cmd, cmd.client_occurred_at_server_ms ?? queuedAt), confirmed);
     });
     return {
-      store: { ...store, state }, nso, status, notice, paused,
+      store: { ...store, state }, nso, status, notice, paused, lastPenalty,
+      queuedCommands: computed(() => queue.value.map(({ cmd }) => cmd)),
       expiryState: computed(() => paused.value || queue.value.some(({ cmd }) => clockCommands.has(cmd.type)) ? null : store.state.value),
       pending: computed(() => queue.value.length), send: () => Promise.resolve(), refresh: () => Promise.resolve(),
     };
@@ -222,6 +224,9 @@ export function useStation(code, role, tokenOverride) {
         onPending: (items) => (queue.value = items),
         onResult: (res, cmd) => {
           ingest(store, res);
+          if (res.penalty_id && (cmd.type === 'record_penalty' || cmd.type === 'edit_penalty')) {
+            lastPenalty.value = { ...cmd, penalty_id: res.penalty_id };
+          }
           if (shouldRefreshOnResult(role, res, cmd)) hydrate().catch(() => {});
         },
         onDrop: (cmd, err) => {

@@ -49,7 +49,19 @@ test('penalty box timing, +1 pen/stand/release, 3rd blocker queue, pause/resume,
   await expect(pbt.page.getByRole('region', { name: 'called penalties' })).toContainText('#7');
   await expect(awayBox.locator('.nso-grid.skaters button[data-called="true"]')).toContainText('B+X');
 
-  await awayBox.locator('.nso-grid.skaters').getByRole('button', { name: /^7\b/ }).click();
+  await pbt.context.setOffline(true);
+  const seat = awayBox.locator('.nso-grid.skaters').getByRole('button', { name: /^7\b/ });
+  await seat.click();
+  await expect(seat).toContainText('Pending');
+  await wt.step(
+    'Time a pending seat manually during a connection loss',
+    { 'pbt-pending-seat': pbt.page },
+    {
+      summary: 'Tap once. Track elapsed time manually and alert the Head NSO. The timer starts on server confirmation during a jam, not at the offline tap.',
+      roles: ['penalty-box'],
+    },
+  );
+  await pbt.context.setOffline(false);
   await expect(awayBox.locator('.box-trip')).toHaveCount(1);
   await awayBox.getByRole('button', { name: '+1 pen' }).click();
   await awayBox.getByRole('button', { name: 'Stand', exact: true }).click();
