@@ -113,8 +113,8 @@ test('tied Period 2 overtime tiebreaker, HNSO finalize lock, and StatsBook .xlsx
   await hnso.getByRole('dialog').getByRole('button', { name: 'Finalize' }).click();
   await expect(hnso.getByRole('button', { name: 'Export StatsBook' })).toBeVisible();
 
-  await homeCard.getByRole('button', { name: 'Next trip' }).click();
-  await expect(sk.page.getByText(/This bout is final/)).toBeVisible();
+  await expect(sk.page.locator('output.standby')).toHaveText('This bout is final. Commands are closed.', { timeout: 25_000 });
+  await expect(sk.page.getByRole('button', { name: 'Next trip' })).toHaveCount(0);
 
   const uploadPath = process.env.JAMLINE_TEST_STATSBOOK_TEMPLATE;
   const templateLink = hnso.getByRole('link', { name: 'Manage StatsBook template' });

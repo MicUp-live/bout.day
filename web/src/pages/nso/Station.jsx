@@ -418,7 +418,7 @@ export function Station({ code, role }) {
   }
   return (
     <StationFrame ctx={ctx} role={role}>
-      <Panel ctx={ctx} role={role} />
+      {!ctx.store.final.value && <Panel ctx={ctx} role={role} />}
     </StationFrame>
   );
 }
