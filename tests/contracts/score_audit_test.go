@@ -2,6 +2,7 @@ package contracts
 
 import (
 	"bytes"
+	"encoding/csv"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -214,6 +215,11 @@ func assertScoreAuditReview(t *testing.T, b *backend, clock *testClock) {
 		}
 	}
 	assertAuditPrivacy(t, b, o, bout, sk, result.CreatedAtMs)
+	export := base + "/audit/export?format="
+	if o.get(export+"json").status != 401 || o.do(http.MethodGet, export+"csv", bearer(sk), nil).status != 403 {
+		t.Fatal("audit download exposed")
+	}
+	assertTrail(t, o, export, hnso, 1, false)
 	clock.advance(time.Minute)
 	b.command(t, hnso, bout.ID, service.Command{Type: "end_jam"})
 	if r := o.post(base+"/finalize", map[string]string{}); r.status != 200 {
@@ -234,11 +240,36 @@ func assertScoreAuditReview(t *testing.T, b *backend, clock *testClock) {
 		entry.Notes[0].Note != "private review note" || entry.Notes[1].Note != "Reviewed" {
 		t.Fatalf("review history changed: %+v", entry)
 	}
+	assertTrail(t, co, export, other, 2, true)
 	if r := o.do(http.MethodDelete, base+"/co-hnsos/"+added.UserID, nil, nil); r.status != 200 {
 		t.Fatalf("remove co-HNSO: %s", r.raw)
 	}
-	if co.do(http.MethodGet, path, bearer(other), nil).status != 401 || co.do(http.MethodPost, notes, auth, body).status != 401 {
+	if co.do(http.MethodGet, export+"json", bearer(other), nil).status != 401 || co.do(http.MethodGet, path, bearer(other), nil).status != 401 || co.do(http.MethodPost, notes, auth, body).status != 401 {
 		t.Fatal("removed co-HNSO retained review access")
+	}
+}
+
+func assertTrail(t *testing.T, o *owner, path, token string, notes int, final bool) {
+	t.Helper()
+	var trail service.AuditTrail
+	o.into(o.do(http.MethodGet, path+"json", bearer(token), nil), &trail)
+	r := o.do(http.MethodGet, path+"csv", bearer(token), nil)
+	rows, err := csv.NewReader(bytes.NewReader(r.raw)).ReadAll()
+	must(t, err)
+	if len(rows) != len(trail.Events)+1 || !strings.Contains(r.header.Get("Content-Disposition"), "attachment") {
+		t.Fatal("incomplete CSV")
+	}
+	counts := map[string]int{}
+	var last int64
+	for i, e := range trail.Events {
+		counts[e.Type]++
+		if e.CreatedAtMs < last || rows[i+1][1] != e.EventID || rows[i+1][3] != e.Type || !json.Valid([]byte(rows[i+1][7])) {
+			t.Fatalf("event %d diverged", i)
+		}
+		last = e.CreatedAtMs
+	}
+	if counts["start_jam"] != 2 || counts["score_audit"] != 1 || counts["score_audit_note"] != notes || (counts["finalize_bout"] == 1) != final || !bytes.Contains(r.raw, []byte("private review note")) {
+		t.Fatalf("missing trail rows: %v", counts)
 	}
 }
 

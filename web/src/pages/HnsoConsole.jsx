@@ -528,6 +528,8 @@ function CrewHub({ ctx, boutId, code, token, search, onMasterChange }) {
   const locks = useSignal(null);
   const statsbook = useSignal(null);
   const exportingStatsbook = useSignal(false);
+  const auditFormat = useSignal('json');
+  const exportingAudit = useSignal(false);
   const statsbookPath = `/api/bouts/${boutId}/statsbook`;
   const error = useSignal('');
   const view = useSignal(readInitialView(search));
@@ -644,6 +646,24 @@ function CrewHub({ ctx, boutId, code, token, search, onMasterChange }) {
       await load({ refreshSnapshot: true });
     } catch (err) {
       error.value = `${err.code ?? 'ERROR'}: ${err.message}`;
+    }
+  };
+  const exportAudit = async () => {
+    const format = auditFormat.value;
+    exportingAudit.value = true;
+    error.value = '';
+    try {
+      const res = await fetch(`/api/bouts/${boutId}/audit/export?format=${format}`, { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await res.blob());
+      link.download = `bout-${boutId}-audit.${format}`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } catch (err) {
+      error.value = `Could not export audit trail: ${err.message}`;
+    } finally {
+      exportingAudit.value = false;
     }
   };
   const exportStatsbook = act(async () => {
@@ -869,6 +889,13 @@ function CrewHub({ ctx, boutId, code, token, search, onMasterChange }) {
             {statsbook.value?.status === 'failed' ? 'Retry StatsBook export' : 'Export StatsBook'}
           </button>
         )}
+        <div class="row">
+          <select aria-label="Audit format" value={auditFormat.value} onChange={(e) => { auditFormat.value = e.currentTarget.value; }}>
+            <option value="json">JSON</option>
+            <option value="csv">CSV</option>
+          </select>
+          <button class="btn-compact" type="button" disabled={exportingAudit.value} onClick={exportAudit}>Export Audit Trail</button>
+        </div>
         {l.status === 'final' && <a class="chip-link" href="/profile#statsbook-template">Manage StatsBook template</a>}
         {statsbook.value && statsbook.value.status !== 'none' && (
           <span class="badge">{statsbook.value.status === 'expired' ? 'StatsBook link expired, export again' : `StatsBook ${statsbook.value.status}`}</span>

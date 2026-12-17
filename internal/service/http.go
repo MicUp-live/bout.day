@@ -545,7 +545,36 @@ func bearerRoute(fn func(http.ResponseWriter, *http.Request, string)) http.Handl
 	}
 }
 
+func (a apiRouter) downloadAudit(w http.ResponseWriter, r *http.Request, token string) {
+	w.Header().Set(headerCacheControl, cacheNoStore)
+	format := r.URL.Query().Get("format")
+	if format != "csv" && format != "json" {
+		writeError(w, r, ErrInvalidInput)
+		return
+	}
+	trail, err := a.s.exportAudit(r.Context(), token, r.PathValue("id"))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Disposition", `attachment; filename="bout-audit.`+format+`"`)
+	if format == "json" {
+		writeJSON(w, r, http.StatusOK, trail)
+		return
+	}
+	data, err := trail.csvBytes()
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	if _, err = w.Write(data); err != nil {
+		slog.Error("write audit download", "error", err)
+	}
+}
+
 func (a apiRouter) registerScoreAuditRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/bouts/{id}/audit/export", bearerRoute(a.downloadAudit))
 	mux.HandleFunc("GET /api/bouts/{id}/audit", bearerRoute(func(w http.ResponseWriter, r *http.Request, token string) {
 		w.Header().Set(headerCacheControl, cacheNoStore)
 		page, err := a.s.boutActivity(r.Context(), token, r.PathValue("id"), r.URL.Query())

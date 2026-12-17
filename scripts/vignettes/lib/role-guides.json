@@ -21,6 +21,9 @@
       "Running short-staffed? Click Master Control and toggle the station panels you want side-by-side.",
       "Use Edit rosters, All Penalties, or Remove skater anytime during or after regulation for live fixes or post-bout cleanup.",
       "Open Score corrections. Filter by Team and Period / jam. Compare the trip points and team totals. Select Add note to record the decision or Refresh to see new changes.",
+      "Open Activity / Audit Log. Choose a domain, enter an actor name or role, period or jam, then apply filters. Select Exceptions only to isolate overrides. Compare created, edited and deleted calls under All Penalties.",
+      "Open Remove skater and select Restore to play to clear accidental expulsion and safety flags. Check remaining foul-out or injury flags separately.",
+      "Choose Finalize early only for a confirmed early end or forfeit. Choose JSON or CSV and Export Audit Trail during play or after sign-off. Keep crew identities and review notes private.",
       "Open Finalize bout after the final whistle. Check Late (outside the correction window) and Timing uncertain (missing or unreliable entry time). Treat both as cues for review, not reasons to reject points.",
       "Choose Cancel to investigate or fix a score. Choose Finalize to lock scores and close stations. Neither flags nor an unavailable review block sign-off.",
       "Upload a blank WFTDA workbook in Account & Security. After finalization, click Export StatsBook, then Download StatsBook when ready.",
@@ -49,7 +52,9 @@
       "Use Period −1s or Period +1s to adjust a stopped period clock.",
       "For a stoppage, click Official timeout, Team timeout, or Official review (or press T). Click End timeout when ready, then Start jam on the whistle.",
       "Hit the wrong clock button? Click Undo (or press Z) to revert the last clock transition atomically.",
-      "Use Period clock / Next jam clock controls to adjust times during stoppages, End period to close a period early, and Start overtime or Additional jam when signaled by the Head Ref."
+      "Set the period clock while stopped. Toggle Review retained during or after a review. Set sudden scoring before the next jam.",
+      "Use End period to close a period early. Start Overtime after regulation, confirming an untied score. Use Additional jam during lineup, during or after a timeout, between periods or after regulation.",
+      "Check PLT injury and PBT solo-jammer reports with officials. End the jam on the whistle; neither report stops the clock."
     ]
   },
   {
@@ -72,7 +77,7 @@
       "Watch the Jam scoring trips table under the scoreboard: each jam starts both teams on Trip 1 (Init), highlighted in team color.",
       "Initial Pass: when the Jammer completes their initial pass, tap Lead if the Jam Ref signals Lead (or Lost if ineligible), then tap Next trip to move the highlight to Trip 2 (T2).",
       "Scoring Passes (2-tap rhythm): when the Jam Ref holds up points (0–4), tap that number (0, 1, 2, 3, or 4) to fill the highlighted trip — then tap Next trip as the Jammer starts their next pass so the next score lands in T3, T4, etc. instead of overwriting T2.",
-      "Tap a different number (0–4) to correct the current trip. To reverse Next trip, tap Remove trip and confirm the team and trip.",
+      "Use Enter points or +1 point above the quick buttons, live or in Correct trip. Check warnings with officials. To reverse Next trip, tap Remove trip and confirm the team and trip.",
       "Tap a completed trip in the scoresheet to correct it. To fix an earlier jam, tap Correct trip, choose the jam, choose a team if you score both teams, then choose the trip. Enter the corrected points and tap Save correction.",
       "Record the points officials confirm, even after the correction window. Late changes still update the score and are flagged for Head NSO review.",
       "Star Pass: tap Star pass on the trip where the Pivot takes the star (the trip cell shows ★ and points entered afterward credit the Pivot-turned-Jammer). Tap Clear star pass to undo.",
@@ -118,7 +123,8 @@
     "intro": [
       "Assign a full 5-skater lineup in 5 taps: the position bar starts on Jammer, auto-advances to Pivot after your first tap, and then stays on Blocker for the remaining skaters.",
       "Fouled-out, injured (the Injury (Sit 3) button label follows the bout’s ruleset), and expelled skaters are clearly flagged on the roster grid.",
-      "Recording an Injury (Sit 3) stops the jam and tracks the sit-out automatically (3 jams by default, set by the bout’s ruleset)."
+      "Record Injury to flag the ruleset sit-out and notify SBO/JT without stopping the jam.",
+      "Confirm a missing jammer, extra skaters or flagged skaters with officials. Tap Save lineup anyway to record the decision."
     ],
     "playbook": [
       "Select your team (if running solo plt) and verify the position brush at the top starts on Jammer.",
@@ -142,14 +148,15 @@
     "intro": [
       "Seat skaters directly inside each team’s box card in one tap with live 30-second timers and high-contrast STAND / DONE cues.",
       "Shows a live read-only Called Penalties feed from PT (plus amber seat cues like B+X for stacked penalties) without ever blocking PBT if PT is behind or unstaffed.",
-      "Automatically queues a 3rd blocker (Queued badge), handles WFTDA Jammer Swap shortening/release, supports Pause/Resume, and transfers remaining time via Sub between jams."
+      "Check automatic blocker queue and jammer exchange decisions. Report a missing opposing jammer to SBO/JT; seating never ends a jam."
     ],
     "playbook": [
       "Tap the seated skater once. If Pending appears, time manually and tell the Head NSO about the delay. The server timer does not include time spent waiting for the seat to sync.",
       "Use the read-only Called Penalties feed from PT as a cue for penalty codes, or tap +1 / -1 on the seat card to add or remove penalties.",
       "At 10 seconds remaining, the card cues STAND — tap Stand when the skater stands (opening their blocker seat for a 3rd queued blocker).",
       "Tap Release at 0:00 (DONE). For an early release, confirm the team and skater.",
-      "Tap Pause / Resume for standing violations or official instructions, and tap Sub between jams to transfer remaining time to a substitute skater.",
+      "Tap Resume to override a standing pause, Force seat for a queued blocker or Switch to jammer/blocker to correct a role without resetting service.",
+      "Open Expired trips and choose Reopen +1 pen to extend service after Done. Tap Sub to transfer remaining time, including mid-jam when directed.",
       "Check any Flagged substitute with officials. Choose another skater or tap Substitute anyway if confirmed. Skaters already seated are not listed."
     ]
   },
