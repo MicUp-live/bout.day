@@ -1547,6 +1547,23 @@ func verifyRemovePenaltySyncsBoxAndFoulOut(t *testing.T) {
 
 // Story: when PLT is unstaffed (no lineup recorded), PBT can seat both jammers with an explicit Jammer role override
 // and trigger a standard opposing-jammer box exchange.
+func TestRestoreSkaterClearsOnlyManualRemoval(t *testing.T) {
+	g := newGame(t, engine.StandardFlatTrackRules())
+	must(t, g.SetTeamRoster(engine.Home, standardRoster("h", 6)))
+	must(t, g.StartJam(1000))
+	must(t, g.RemoveSkaterFromPlay(2000, engine.Home, "h-1", "expulsion"))
+	must(t, g.RemoveSkaterFromPlay(3000, engine.Home, "h-1", "safety"))
+	must(t, g.RestoreSkaterToPlay(4000, engine.Home, "h-1"))
+	if s := g.TeamRoster(engine.Home)[0]; !s.Eligible(1) || s.ExpelledJam != (engine.JamID{}) {
+		t.Fatalf("not restored: %+v", s)
+	}
+	must(t, g.RemoveSkaterFromPlay(5000, engine.Home, "h-1", "foul_out"))
+	must(t, g.RestoreSkaterToPlay(6000, engine.Home, "h-1"))
+	if g.TeamRoster(engine.Home)[0].Eligible(1) {
+		t.Fatal("restore erased foul out")
+	}
+}
+
 func TestPBTCanSeatJammersIndependentlyWithoutLineup(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())
 	must(t, game.SetTeamRoster(engine.Home, []engine.Skater{{ID: "h1", Number: "1"}}))

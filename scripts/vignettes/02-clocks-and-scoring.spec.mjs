@@ -35,6 +35,7 @@ test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeou
   await hnso.getByRole('button', { name: 'Finalize bout' }).click();
   await expect(signoff.getByText('No late or uncertain corrections.')).toBeVisible();
   await expect(signoff.locator('ol')).toHaveCount(0);
+  await expect(signoff.getByRole('button', { name: 'Finalize early' })).toBeVisible();
   await signoff.getByRole('button', { name: 'Cancel' }).click();
 
   // 1. Active eJT starts Jam 1 from infield -> Undo -> restarts cleanly (CRG #913/#988 guard)

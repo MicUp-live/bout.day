@@ -232,6 +232,7 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
   );
   await editDlg.getByRole('button', { name: 'Save' }).click();
   await expect(hnso.locator('.penalty-audit-row').filter({ hasText: '#12' })).toBeVisible();
+  await expect(hnso.getByRole('region', { name: 'Penalty history' }).getByText(/away #7 B .* → away #12 X/)).toBeVisible();
 
   await fan.getByRole('button', { name: /Penalties/ }).click();
   await expect(fan.getByRole('dialog')).toContainText('#12×1');
@@ -244,6 +245,16 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
     },
   );
   await fan.getByRole('button', { name: 'Close' }).click();
+  await hnso.getByRole('button', { name: '← Crew' }).click();
+  await hnso.getByRole('button', { name: 'Activity / Audit Log' }).click();
+  await hnso.getByLabel('Domain').selectOption('penalty');
+  await hnso.getByLabel('Exceptions only').check();
+  await hnso.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(hnso.getByRole('listitem').filter({ hasText: /away #7 B .* → away #12 X/ })).toContainText('edit penalty');
+  await wt.step('Review penalty exceptions by actor and jam', { hnso }, {
+    summary: 'Open Activity / Audit Log. Filter by domain, actor, period or jam. Select Exceptions only to review overrides and corrections.',
+    roles: ['hnso'],
+  });
   await hnso.getByRole('button', { name: '← Crew' }).click();
 
   await plt1.page.getByRole('button', { name: 'Injury (Sit 3)' }).click();
@@ -282,11 +293,15 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
     'HNSO Expulsion removes #58 from play and flags them on PLT',
     { hnso, plt1: plt1.page },
     {
-      summary: 'Check the eligibility flag on Lineup Trackers after recording an expulsion or medical removal in the HNSO Hub.',
+      summary: 'Check the PLT eligibility flag. To correct a mistaken expulsion or safety removal, reopen Remove skater, select the skater and choose Restore to play.',
       roles: ['hnso', 'lineup-tracker'],
     },
   );
 
+  await hnso.getByRole('button', { name: 'Remove skater' }).click();
+  await remDialog.getByLabel('Skater').selectOption({ label: '#58 Rocket 58' });
+  await remDialog.getByRole('button', { name: /Restore to play/ }).click();
+  await expect(plt1.page.getByRole('button', { name: /^58\b.*Flagged/ })).toHaveCount(0);
   await expect(plt1.page.getByRole('heading', { name: 'Lineup · P1 J2' })).toBeVisible();
   await plt1.page.getByRole('button', { name: 'P1 J1 (prev)' }).click();
   await expect(plt1.page.getByRole('heading', { name: 'Lineup · P1 J1' })).toBeVisible();

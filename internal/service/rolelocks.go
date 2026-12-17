@@ -626,6 +626,10 @@ type BoutFinalDelta struct {
 // FinalizeBout is the Head NSO sign-off: it sets status final and bumps every station's lease_epoch in one transaction,
 // so no NSO command that read the old epoch can commit after it.
 func (s *Service) FinalizeBout(ctx context.Context, sess Session, boutID string) (BoutFinalDelta, error) {
+	return s.finalizeBout(ctx, sess, boutID, false)
+}
+
+func (s *Service) finalizeBout(ctx context.Context, sess Session, boutID string, force bool) (BoutFinalDelta, error) {
 	var delta BoutFinalDelta
 	job := StatsbookJob{BoutID: boutID, UserID: sess.UserID, RequestID: rand.Text()}
 	queued := false
@@ -643,10 +647,31 @@ func (s *Service) FinalizeBout(ctx context.Context, sess Session, boutID string)
 			return err
 		}
 		st := r.game.State()
-		if st.Phase != engine.PhaseRegulationEnded {
-			return ErrBoutNotOver
+		early := st.Phase != engine.PhaseRegulationEnded
+		if early {
+			if !force {
+				return ErrBoutNotOver
+			}
+			r.atMs = max(s.now().UnixMilli(), r.game.LastCommandMs())
+			if err := r.game.FinishEarly(r.atMs); err != nil {
+				return err
+			}
+			if err := r.persist(ctx, tx, boutID); err != nil {
+				return err
+			}
+			st = r.game.State()
 		}
 		score := r.game.Score()
+		ms := max(s.now().UnixMilli(), r.lastTs+1)
+		claims := Claims{BoutID: boutID, Role: RoleHNSO, OfficialName: "Head NSO", DeviceID: "hnso:" + sess.UserID}
+		cmd := Command{Type: "finalize_bout", AtMs: ms}
+		activity := activityBefore(r.game, cmd, claims)
+		if early {
+			activity.flag("early_finalization")
+		}
+		if err := insertAuditEvent(ctx, tx, cmd.Type, newUUIDv7(ms), ms, claims, recordedCommand{cmd, activity}); err != nil {
+			return err
+		}
 		delta = BoutFinalDelta{Type: "bout_final", BoutID: boutID, Score: Score{Home: score.Home, Away: score.Away}}
 		if err := tx.BumpAllRoleLeases(ctx, boutID); err != nil {
 			return err

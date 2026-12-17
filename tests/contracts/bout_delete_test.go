@@ -101,7 +101,11 @@ func TestBoutBeingDeletedIsGoneForEveryCallerAndDeleteResumes(t *testing.T) {
 		{http.MethodGet, "/api/bouts/" + bout.ID + "/role-locks"},
 	}
 	for _, c := range owner {
-		if r := o.do(c.method, c.path, nil, map[string]any{"title": "Renamed"}); r.status != http.StatusNotFound {
+		body := map[string]any{}
+		if c.method == http.MethodPut {
+			body["title"] = "Renamed"
+		}
+		if r := o.do(c.method, c.path, nil, body); r.status != http.StatusNotFound {
 			t.Fatalf("%s %s on a deleting bout must 404, got %d %s", c.method, c.path, r.status, r.raw)
 		}
 	}

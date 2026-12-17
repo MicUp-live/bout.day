@@ -165,6 +165,7 @@ var permissions = map[string]permission{
 
 	"set_team_roster":         {domain: domainNone, args: argTeam},
 	"remove_skater_from_play": {domain: domainNone, args: argTeam | argSkater},
+	"restore_skater_to_play":  {domain: domainNone, args: argTeam | argSkater},
 }
 
 // Team-bound roles are pinned to one side so two scorekeepers or trackers can never write each other's sheet.
@@ -520,10 +521,12 @@ func (s *Service) applyCommandTx(ctx context.Context, tx store.Tx, in commandTxI
 	createdAtMs := max(now.UnixMilli(), r.lastTs+1)
 	eventID := newUUIDv7(createdAtMs)
 	audit := s.scoreAuditBefore(r.game, applied, in, eventID)
+	activity := activityBefore(r.game, applied, in.claims)
 	ids, err := applyToGame(r.game, applied)
 	if err != nil {
 		return CommandResult{}, mapApplyError(err)
 	}
+	activity.complete(r.game.State(), applied, ids)
 	r.atMs = applied.AtMs
 	if audit != nil {
 		audit.AfterTotal = teamTotal(r.game, applied.Team)
@@ -533,7 +536,7 @@ func (s *Service) applyCommandTx(ctx context.Context, tx store.Tx, in commandTxI
 	}
 	if err := persistCommandOutcome(ctx, tx, bout, commandOutcome{
 		in: in, applied: applied, eventID: eventID, createdAtMs: createdAtMs,
-		beforePhase: beforePhase, live: r,
+		beforePhase: beforePhase, live: r, activity: activity,
 	}); err != nil {
 		return CommandResult{}, err
 	}
@@ -639,6 +642,7 @@ func mapApplyError(err error) error {
 }
 
 type commandOutcome struct {
+	activity    Activity
 	in          commandTxInput
 	applied     Command
 	eventID     string
@@ -648,7 +652,7 @@ type commandOutcome struct {
 }
 
 func persistCommandOutcome(ctx context.Context, tx store.Tx, bout store.Bout, out commandOutcome) error {
-	payload, err := json.Marshal(out.applied)
+	payload, err := json.Marshal(recordedCommand{Command: out.applied, Activity: out.activity})
 	if err != nil {
 		return err
 	}
@@ -850,6 +854,8 @@ func applyRosterPenaltyCommand(g *engine.Game, cmd Command, jam engine.JamID, te
 		err = g.RecordSkaterInjury(at, jam, team, cmd.SkaterID, boolArg(cmd.Value))
 	case "remove_skater_from_play":
 		err = g.RemoveSkaterFromPlay(at, team, cmd.SkaterID, cmd.Reason)
+	case "restore_skater_to_play":
+		err = g.RestoreSkaterToPlay(at, team, cmd.SkaterID)
 	default:
 		return ids, ErrUnknownCommand
 	}
