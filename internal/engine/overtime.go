@@ -30,6 +30,17 @@ func (g *Game) StartOvertime(serverNowMs int64) error {
 	return nil
 }
 
+func (g *Game) SetSuddenScoring(at int64, enabled bool) error {
+	if at < g.lastCommandMs {
+		return ErrStaleTransition
+	}
+	// Like CRG's period preparation, never rewrite an already started jam's scoring trips.
+	g.undo.push(g.captureUndo(TransitionSetSuddenScoring))
+	g.state.InSuddenScoring, g.state.SuddenScoringOverride = enabled, true
+	g.lastCommandMs = at
+	return nil
+}
+
 func (g *Game) suddenScoringApplies() bool {
 	if !g.rules.SuddenScoring {
 		return false

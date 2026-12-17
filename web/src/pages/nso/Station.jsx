@@ -31,7 +31,7 @@ const friendlyError = (cmd, err) => errorText[err.code] ?? `${cmd.type.replaceAl
 const clockCommands = new Set([
   'start_jam', 'end_jam', 'end_period', 'commit_clock_expiry', 'start_overtime', 'start_additional_jam', 'clock_undo',
   'start_official_timeout', 'start_team_timeout', 'start_official_review', 'use_official_review_as_timeout',
-  'set_official_review_retained', 'end_timeout', 'set_period_clock', 'set_next_jam_clock', 'set_injury_continuation_upcoming',
+  'set_official_review_retained', 'end_timeout', 'set_period_clock', 'set_next_jam_clock', 'set_injury_continuation_upcoming', 'set_sudden_scoring',
 ]);
 
 const scoreAuditCommands = new Set(['set_trip_score', 'correct_trip_score', 'remove_scoring_trip']);

@@ -202,7 +202,7 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
     await pt1.page.getByRole('button', { name: new RegExp(`^${label}$`) }).click();
   }
   await expect(pt1.page.getByText(/Rink Rockets #3 C/)).toBeVisible();
-  const warning = plt1.page.locator('.eligibility-warning');
+  const warning = plt1.page.locator('.eligibility-warning[role="alert"]');
   await expect(warning).toContainText('#3: Foul-out limit reached (7)');
   await wt.step(
     '7-penalty Foul-Out flags Home #3 on Lineup Tracker',
@@ -251,17 +251,22 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
   await expect(injDialog).toBeVisible();
   await injDialog.getByLabel('Injured skater').selectOption({ label: '#45 Rocket 45' });
   await injDialog.getByRole('button', { name: 'Record injury' }).click();
+  await expect(sbo.page.getByText(/Injury reported/)).toBeVisible();
+  await sbo.page.getByRole('button', { name: 'End jam' }).click();
   await expect(arena.locator('.phase-line')).toContainText('Lineup');
+  await expect(plt1.page.getByRole('heading', { name: 'Lineup · P1 J2' })).toBeVisible();
+  await plt1.page.getByRole('radio', { name: /Blocker/ }).click();
   await expect(plt1.page.getByRole('button', { name: /^45\b.*Flagged/ })).toBeEnabled();
   await tapSkater(plt1.page, '45');
+  await expect(plt1.page.getByText(/No jammer\./)).toBeVisible();
   await expect(warning).toContainText('#45: Marked ineligible');
   await plt1.page.getByRole('button', { name: 'Save lineup anyway (1/5)' }).click();
   await expect(plt1.page.getByRole('button', { name: 'Saved lineup (1/5)' })).toBeVisible();
   await wt.step(
-    'PLT Injury (Sit 3) stops the jam and flags #45 for 3 jams',
+    'PLT flags #45 for 3 jams; SBO ends the jam',
     { plt1: plt1.page, arena },
     {
-      summary: 'Review the injury sit-out flag for the next 3 jams. Save anyway only if officials confirm the lineup.',
+      summary: 'Report the injury without stopping play. End the jam from SBO/JT on the whistle. Check sit-out warnings and confirm missing jammers or extra skaters before saving anyway.',
       roles: ['lineup-tracker', 'sbo-jt'],
     },
   );
@@ -287,10 +292,12 @@ test('3-tab penalty tracker, quick undo, 7-penalty foul-out, lineup picker, inju
   await expect(plt1.page.getByRole('heading', { name: 'Lineup · P1 J1' })).toBeVisible();
   await expect(plt1.page.getByRole('button', { name: /Saved lineup \(4\/5\)/ })).toBeVisible();
   await expect(plt1.page.locator('.plt-skater-btn').filter({ hasText: /^7\b/ })).toHaveAttribute('aria-pressed', 'true');
-  // Add a 4th blocker (#33) to P1 J1, verify 5th blocker (#90) is capped/disabled, then save and reload to confirm hydration.
   await plt1.page.getByRole('radio', { name: /Blocker/ }).click();
   await tapSkater(plt1.page, '33');
-  await expect(plt1.page.locator('.plt-skater-btn').filter({ hasText: /^90\b/ })).toBeDisabled();
+  await tapSkater(plt1.page, '90');
+  await plt1.page.getByRole('button', { name: 'Save lineup anyway (6/5)' }).click();
+  await expect(plt1.page.getByRole('button', { name: 'Saved lineup (6/5)' })).toBeVisible();
+  await tapSkater(plt1.page, '90');
   await plt1.page.getByRole('button', { name: 'Save lineup anyway (5/5)' }).click();
   await expect(plt1.page.getByRole('button', { name: /Saved lineup \(5\/5\)/ })).toBeVisible();
 

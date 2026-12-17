@@ -19,6 +19,7 @@ const (
 	TransitionStartAdditionalJam    Transition = "start_additional_jam"
 	TransitionRetainOfficialReview  Transition = "retain_official_review"
 	TransitionSetPeriodClock        Transition = "set_period_clock"
+	TransitionSetSuddenScoring      Transition = "set_sudden_scoring"
 	TransitionSetNextJamClock       Transition = "set_next_jam_clock"
 	TransitionSetInjuryContinuation Transition = "set_injury_continuation"
 	TransitionRecordSkaterInjury    Transition = "record_skater_injury"
@@ -205,7 +206,7 @@ func (g *Game) restoreBoxServedAnchors(saved []BoxTrip, checkAtMs int64) {
 			// Mirrors CRG BoxTripImpl.restoreSnapshot resetting a trip seated during reverted time.
 			trip.Served = ClockAnchor{}
 		}
-		if trip.Standing && !trip.Ended && !trip.InQueue {
+		if trip.Standing && !trip.standingOverride && !trip.Ended && !trip.InQueue {
 			trip.standingViolation = trip.RemainingMs(checkAtMs) > g.rules.PenaltyStandingCueMs
 			trip.TimingStopped = trip.manualStop || trip.standingViolation
 		}
@@ -213,8 +214,17 @@ func (g *Game) restoreBoxServedAnchors(saved []BoxTrip, checkAtMs int64) {
 }
 
 func (g *Game) isOverflowBlockerSeat(trip *BoxTrip, checkAtMs int64) bool {
-	return !trip.Ended && !trip.InQueue && trip.Role != RoleJammer &&
-		g.occupiedBlockerSeatsExcluding(g.boxTrips, trip.Team, checkAtMs, trip.ID) >= 2
+	if trip.forcedSeat || trip.Ended || trip.InQueue || trip.Role == RoleJammer {
+		return false
+	}
+	seats := 0
+	for _, other := range g.boxTrips {
+		if !other.forcedSeat && other.ID != trip.ID && other.Team == trip.Team && other.Role != RoleJammer && !other.Ended && !other.InQueue &&
+			(!other.Standing || other.RemainingMs(checkAtMs) > g.rules.PenaltyStandingCueMs) {
+			seats++
+		}
+	}
+	return seats >= 2
 }
 
 func (g *Game) requeueOverflowBlockers(saved []BoxTrip, checkAtMs int64, jamActive bool) {

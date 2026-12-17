@@ -188,7 +188,7 @@ func verifyStandingPromotionSafetyAndSub(t *testing.T, game *engine.Game, b1, b3
 	}
 }
 
-// Story: WFTDA §4.4.2 Two-Jammer shortening/swap (mid-jam, stacked, between-jam deferral + ClockUndo) and solo-Jammer Jam end; §5.4 sole-Blocker deferral.
+// Story: WFTDA §4.4.2 Two-Jammer shortening/swap (mid-jam, stacked, between-jam deferral + ClockUndo); §5.4 sole-Blocker deferral.
 func TestTwoJammerSwapBetweenJamDeferralSoloJammerAndSoleBlocker(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())
 	jam1 := engine.JamID{Period: 1, Number: 1}
@@ -198,7 +198,6 @@ func TestTwoJammerSwapBetweenJamDeferralSoloJammerAndSoleBlocker(t *testing.T) {
 
 	verifyMidJamSwapAndSoleBlocker(t, game)
 	verifyBetweenJamSwapDeferralAndUndo(t, game)
-	verifySoloJammerAutoEnd(t)
 }
 
 func verifyMidJamSwapAndSoleBlocker(t *testing.T, game *engine.Game) {
@@ -266,22 +265,6 @@ func verifyBetweenJamSwapDeferralAndUndo(t *testing.T, game *engine.Game) {
 	}
 }
 
-func verifySoloJammerAutoEnd(t *testing.T) {
-	t.Helper()
-	solo := newGame(t, engine.StandardFlatTrackRules())
-	sJam := engine.JamID{Period: 1, Number: 1}
-	must(t, solo.SetJamLineup(sJam, engine.Home, "hJ", "", []string{"hB1"}))
-	must(t, solo.SetJamLineup(sJam, engine.Away, "aJ", "", []string{"aB1"}))
-	must(t, solo.StartJam(1_000))
-	must(t, solo.RemoveSkaterFromPlay(2_000, engine.Away, "aJ", "safety"))
-	if _, err := solo.StartBoxTrip(3_000, engine.Home, "hJ", 1); err != nil {
-		t.Fatalf("solo jammer box trip failed: %v", err)
-	}
-	if st := solo.State(); st.Phase != engine.PhaseLineup {
-		t.Fatalf("seating a Jammer with no opposing Jammer must end the Jam immediately, got %+v", st)
-	}
-}
-
 // Story: WFTDA §1.2 skater-level 3-Jam injury sit-out carries across halftime, 2nd-in-period removal resets at Period 2, and ClockUndo reverses RecordSkaterInjury.
 func TestSkaterInjuryThreeJamSitOutHalftimeCarryoverAndUndo(t *testing.T) {
 	rules := engine.StandardFlatTrackRules()
@@ -301,21 +284,21 @@ func TestSkaterInjuryThreeJamSitOutHalftimeCarryoverAndUndo(t *testing.T) {
 		t.Fatal("non-flow-altering injury must not trigger 3-jam sit-out")
 	}
 
-	// Flow-altering injury stops Jam 1 and sets 3-jam sit-out; ClockUndo reverses both.
 	must(t, game.RecordSkaterInjury(5_000, jam1, engine.Home, "h-3", true))
-	if st := game.State(); st.Phase != engine.PhaseLineup {
-		t.Fatalf("jam-stopping injury should end jam, got %+v", st)
+	if st := game.State(); st.Phase != engine.PhaseJam {
+		t.Fatalf("PLT must not end jam, got %+v", st)
 	}
 	if sk := game.TeamRoster(engine.Home)[2]; sk.InjurySitOut != 3 || sk.PeriodInjuries != 1 {
 		t.Fatalf("expected InjurySitOut=3 PeriodInjuries=1, got %+v", sk)
 	}
 	must(t, game.ClockUndo(6_000))
 	if st, sk := game.State(), game.TeamRoster(engine.Home)[2]; st.Phase != engine.PhaseJam || sk.InjurySitOut != 0 || sk.PeriodInjuries != 0 {
-		t.Fatalf("ClockUndo must resume jam and revert skater injury state, got state=%+v sk=%+v", st, sk)
+		t.Fatalf("ClockUndo must preserve the running jam and revert skater injury state, got state=%+v sk=%+v", st, sk)
 	}
 
 	// Re-record flow-altering injury in Jam 1, then play Jam 1.2 (last of Period 1) and Period 2 Jam 1..3.
 	must(t, game.RecordSkaterInjury(7_000, jam1, engine.Home, "h-3", true))
+	must(t, game.EndJam(7_000))
 	if game.TeamRoster(engine.Home)[2].Eligible(1) {
 		t.Fatal("injured skater must report Eligible(1)==false")
 	}
@@ -341,12 +324,14 @@ func TestSkaterInjuryThreeJamSitOutHalftimeCarryoverAndUndo(t *testing.T) {
 	must(t, game.SetJamLineup(jam22, engine.Home, "h-1", "h-2", []string{"h-3"}))
 	must(t, game.StartJam(275_000))
 	must(t, game.RecordSkaterInjury(277_000, jam22, engine.Home, "h-3", true))
+	must(t, game.EndJam(277_000))
 	// Play 3 short jams (Jam 2.3, 2.4, 2.5) -> InjurySitOut reaches 0, then 2nd injury in Period 2 bars rest of Period 2.
 	next := playJams(t, game, 3, 307_000)
 	jam26 := engine.JamID{Period: 2, Number: 6}
 	must(t, game.SetJamLineup(jam26, engine.Home, "h-1", "h-2", []string{"h-3"}))
 	must(t, game.StartJam(next))
 	must(t, game.RecordSkaterInjury(next+2_000, jam26, engine.Home, "h-3", true))
+	must(t, game.EndJam(next+2_000))
 	sk := game.TeamRoster(engine.Home)[2]
 	if sk.PeriodInjuries != 2 || sk.RemovedPeriod != 2 || sk.Eligible(2) {
 		t.Fatalf("2nd flow-altering injury in Period 2 must bar skater for rest of Period 2, got %+v", sk)
@@ -868,6 +853,7 @@ func TestWFTDAG06DuplicateInjuryGuardStaleJamAndOvertimeIneligibility(t *testing
 	must(t, game.RecordSkaterInjury(2_000, jam11, engine.Home, "h-3", true))
 	// Duplicate RecordSkaterInjury in same jam must not increment PeriodInjuries again.
 	must(t, game.RecordSkaterInjury(3_000, jam11, engine.Home, "h-3", true))
+	must(t, game.EndJam(3_000))
 	if sk := game.TeamRoster(engine.Home)[2]; sk.PeriodInjuries != 1 || sk.RemovedPeriod != 0 || sk.InjurySitOut != 3 {
 		t.Fatalf("duplicate jam injury must not double-count, got %+v", sk)
 	}
@@ -877,6 +863,7 @@ func TestWFTDAG06DuplicateInjuryGuardStaleJamAndOvertimeIneligibility(t *testing
 	must(t, game.SetJamLineup(jam15, engine.Home, "h-1", "h-2", []string{"h-3"}))
 	must(t, game.StartJam(next))
 	must(t, game.RecordSkaterInjury(next+2_000, jam15, engine.Home, "h-3", true))
+	must(t, game.EndJam(next+2_000))
 	next = playJams(t, game, 3, next+32_000)
 	if game.TeamRoster(engine.Home)[2].Eligible(1) {
 		t.Fatal("2nd-injury skater must report Eligible(1)==false for rest of Period 1 even after 3 jams")
@@ -895,11 +882,13 @@ func TestWFTDAG06DuplicateInjuryGuardStaleJamAndOvertimeIneligibility(t *testing
 	tP2 := next + 40_000
 	must(t, game.StartJam(tP2))
 	must(t, game.RecordSkaterInjury(tP2+2_000, jam21, engine.Home, "h-3", true))
+	must(t, game.EndJam(tP2+2_000))
 	tP2 = playJams(t, game, 3, tP2+32_000)
 	jam25 := engine.JamID{Period: 2, Number: 5}
 	must(t, game.SetJamLineup(jam25, engine.Home, "h-1", "h-2", []string{"h-3"}))
 	must(t, game.StartJam(tP2))
 	must(t, game.RecordSkaterInjury(tP2+2_000, jam25, engine.Home, "h-3", true))
+	must(t, game.EndJam(tP2+2_000))
 
 	must(t, game.StartOfficialTimeout(tP2+3_000))
 	must(t, game.SetPeriodClock(tP2+4_000, 1_000))

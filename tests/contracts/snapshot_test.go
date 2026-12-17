@@ -84,6 +84,7 @@ func TestCompactSnapshotPreservesBoxTripsRosterEligibilityAndConsecutiveUndos(t 
 	must(t, live.RemoveSkaterFromPlay(36_000, engine.Away, "8", "expulsion"))
 	must(t, live.RemoveSkaterFromPlay(37_000, engine.Away, "9", "safety"))
 	must(t, live.RecordSkaterInjury(38_000, j1, engine.Home, "UNROSTERED-99", true))
+	must(t, live.EndJam(38_000))
 
 	// Roster correction between jams: rename/renumber skater "6" and verify it survives save/reload and ClockUndo.
 	correctedHome := live.TeamRoster(engine.Home)
@@ -107,6 +108,7 @@ func TestCompactSnapshotPreservesBoxTripsRosterEligibilityAndConsecutiveUndos(t 
 	_, err = live.StartBoxTrip(78_000, engine.Away, "1", 1) // away jammer triggers shortening/swap
 	must(t, err)
 	must(t, live.RecordSkaterInjury(80_000, j2, engine.Home, "6", true))
+	must(t, live.EndJam(80_000))
 	must(t, live.StartOfficialTimeout(90_000))
 	must(t, live.EndTimeout(92_000))
 	must(t, live.StartJam(120_000))
@@ -314,6 +316,7 @@ func TestSnapshotMixedVersionCompatibility(t *testing.T) {
 	must(t, err)
 	must(t, live.EndBoxTrip(12_000, t1))
 	must(t, live.RecordSkaterInjury(18_000, j1, engine.Home, "1", true))
+	must(t, live.EndJam(18_000))
 	must(t, live.StartJam(50_000))
 	_, err = live.StartBoxTrip(55_000, engine.Home, "4", 1)
 	must(t, err)
@@ -353,8 +356,8 @@ func TestSnapshotMixedVersionCompatibility(t *testing.T) {
 		!preCompactionV1.BoxTrips[0].Ended || preCompactionV1.BoxTrips[1].Ended || preCompactionV1.BoxTrips[1].SkaterID != "4" {
 		t.Fatalf("compact snapshot top-level box trips did not decode into pre-compaction v1 schema: %+v", preCompactionV1.BoxTrips)
 	}
-	if preCompactionV1.Undo.Size != 4 {
-		t.Fatalf("expected 4 populated undo slots in compact snapshot, got %d", preCompactionV1.Undo.Size)
+	if preCompactionV1.Undo.Size != 5 {
+		t.Fatalf("expected separate injury and whistle slots, got %d", preCompactionV1.Undo.Size)
 	}
 	headEntry := preCompactionV1.Undo.Ring[preCompactionV1.Undo.Head]
 	if headEntry.Transition != string(engine.TransitionEndJam) || !headEntry.State.JamClock.Running ||

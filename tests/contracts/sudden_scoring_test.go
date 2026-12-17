@@ -23,6 +23,21 @@ func TestScoreboardOperatorStartsAShortenedSuddenScoringJam(t *testing.T) {
 	}
 }
 
+func TestManualSuddenScoringOverridesPeriodPreparation(t *testing.T) {
+	g := newGame(t, engine.StandardFlatTrackRules())
+	must(t, g.SetSuddenScoring(1, true))
+	must(t, g.StartJam(1000))
+	if g.State().JamClock.MaxMs != 60000 {
+		t.Fatal("expected shortened jam")
+	}
+	must(t, g.EndJam(2000))
+	must(t, g.SetSuddenScoring(3000, false))
+	must(t, g.StartJam(32000))
+	if g.State().InSuddenScoring || g.State().JamClock.MaxMs != 120000 {
+		t.Fatal("expected normal jam")
+	}
+}
+
 func suddenScoringHalftime(t *testing.T, homePoints, awayPoints int) *bout {
 	t.Helper()
 	rules := shortPeriodRules()

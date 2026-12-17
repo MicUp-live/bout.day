@@ -284,6 +284,7 @@ func TestUpcomingLineupSurvivesReloadAfterEligibilityWarning(t *testing.T) {
 	jammer := o.skater(o.home, "12")
 	b.command(t, c.sbo, bout.ID, service.Command{Type: "start_jam"})
 	b.command(t, c.plt1, bout.ID, service.Command{Type: "record_skater_injury", Period: 1, Jam: 1, SkaterID: jammer, Value: yes})
+	b.command(t, c.sbo, bout.ID, service.Command{Type: "end_jam"})
 	b.command(t, c.plt1, bout.ID, service.Command{Type: "set_jam_lineup", Period: 1, Jam: 2, Lineup: &service.Lineup{Jammer: jammer}})
 	snap, err := b.svc.NSOSnapshot(t.Context(), c.plt1, bout.ID)
 	must(t, err)
@@ -472,8 +473,8 @@ func TestNonClockJamEndingUpdatesBoutSummary(t *testing.T) {
 		t.Fatal("scorekeeper set_calloff must only record the flag and leave bouts.in_jam = true")
 	}
 	b.command(t, c.plt1, bout.ID, service.Command{Type: "record_skater_injury", Period: 1, Jam: 1, SkaterID: "h-1", Value: yes})
-	if b.count(t, `SELECT COUNT(*) FROM bouts WHERE bout_id = $1 AND NOT in_jam`, bout.ID) != 1 {
-		t.Fatal("non-clock command ending a jam must clear bouts.in_jam")
+	if b.count(t, `SELECT COUNT(*) FROM bouts WHERE bout_id = $1 AND in_jam`, bout.ID) != 1 {
+		t.Fatal("PLT must leave bouts.in_jam set")
 	}
 }
 

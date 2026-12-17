@@ -8,7 +8,7 @@ test('penalty box timing, +1 pen/stand/release, 3rd blocker queue, pause/resume,
     title: 'Penalty Box Operations',
     shortTitle: 'Penalty Box',
     phase: 'Live Bout',
-    summary: 'Seated 30-second timers with +1 pen and Stand/Release, 3rd-Blocker In Queue, Pause/Resume, WFTDA Jammer Swap immediate release, and between-jams Box Substitution.',
+    summary: 'Seat skaters independently of PT. Check the automatic queue, standing cues and jammer exchange against the officials’ decision.',
   });
 
   const { code, claim, device } = await setupBout(browser, {
@@ -65,11 +65,14 @@ test('penalty box timing, +1 pen/stand/release, 3rd blocker queue, pause/resume,
   await expect(awayBox.locator('.box-trip')).toHaveCount(1);
   await awayBox.getByRole('button', { name: '+1 pen' }).click();
   await awayBox.getByRole('button', { name: 'Stand', exact: true }).click();
+  await awayBox.getByRole('button', { name: 'Resume' }).click();
+  await awayBox.getByRole('button', { name: 'Switch to jammer' }).click();
+  await awayBox.getByRole('button', { name: 'Switch to blocker' }).click();
   await wt.step(
     'Seated skater with live 30s countdown, stacked PT cue (B + X), +1 pen, and Stand',
     { 'pbt-active': pbt.page },
     {
-      summary: 'PBT stays 100% standalone while displaying a read-only feed of PT’s called penalties and amber seat cues (e.g. B + X) so timers spot incoming skaters and stacked +1 penalties immediately.',
+      summary: 'Use +1 pen to extend service, including from Expired trips after Done. Resume an automatic standing pause or switch roles without resetting served time.',
       roles: ['penalty-box', 'penalty-tracker'],
     },
   );
@@ -87,6 +90,9 @@ test('penalty box timing, +1 pen/stand/release, 3rd blocker queue, pause/resume,
   await expect(homeBox.getByText('Queued', { exact: true })).toBeVisible();
 
   const trip7 = homeBox.locator('.box-trip').filter({ hasText: '#7' });
+  await trip7.getByRole('button', { name: 'Sub' }).click();
+  await expect(pbt.page.getByText(/Mid-jam substitution/)).toBeVisible();
+  await pbt.page.getByRole('dialog', { name: 'substitute box skater' }).getByRole('button', { name: 'Cancel' }).click();
   await trip7.getByRole('button', { name: 'Pause' }).click();
   await expect(trip7.getByRole('button', { name: 'Resume' })).toBeVisible();
   await trip7.getByRole('button', { name: 'Resume' }).click();
@@ -95,10 +101,13 @@ test('penalty box timing, +1 pen/stand/release, 3rd blocker queue, pause/resume,
     '3rd Blocker In Queue (WFTDA 4.4.1) and per-seat Pause/Resume',
     { pbt: pbt.page, arena },
     {
-      summary: 'When two Home blockers (#7, #12) occupy the blocker seats, seating a 3rd blocker (#21) automatically marks them Queued until a seat opens; individual timers can be paused/resumed anytime.',
+      summary: 'Check the queued third blocker. Use Force seat to start service despite the seat count or a sole-blocker warning. Pause or resume each timer separately.',
       roles: ['penalty-box'],
     },
   );
+
+  await homeBox.getByRole('button', { name: 'Force seat' }).click();
+  await expect(homeBox.getByText('Queued', { exact: true })).toHaveCount(0);
 
   // 3. WFTDA Jammer Swap (4.4.2): Home Jammer #3 sits, then Away Jammer #3 sits -> Home #3 released immediately
   await homeBox.locator('.nso-grid.skaters').getByRole('button', { name: /^3\b/ }).click();
@@ -139,7 +148,7 @@ test('penalty box timing, +1 pen/stand/release, 3rd blocker queue, pause/resume,
     'Check a flagged substitute before transferring box time',
     { 'pbt-substitution-warning': pbt.page },
     {
-      summary: 'Tap Sub between jams. Check the warning with officials. Choose another skater or tap Substitute anyway if officials confirm the substitution.',
+      summary: 'Tap Sub, including mid-jam if directed. Check warnings with officials. Choose another skater or tap Substitute anyway.',
       roles: ['penalty-box'],
     },
   );

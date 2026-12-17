@@ -1,3 +1,4 @@
+import { JamReports } from './JamReports.jsx';
 import { useEffect, useRef } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
 import { serverNow } from '../../state/clockSync.js';
@@ -92,6 +93,7 @@ export function Sbo({ ctx, readOnly = false, embedded = false }) {
 
   return (
     <section class="stack" aria-label="clock controls">
+      <JamReports state={s} />
       <button class="primary tap-xl" type="button" disabled={inTimeout || cooling.value} onClick={toggleJam}
         aria-keyshortcuts={ariaShortcuts('sbo.toggle_jam', inJam ? 'sbo.end_jam' : 'sbo.start_jam')}>
         {inJam ? 'End jam' : 'Start jam'}
@@ -113,15 +115,28 @@ export function Sbo({ ctx, readOnly = false, embedded = false }) {
         <button type="button" aria-label="Away review" aria-keyshortcuts={ariaShortcuts('sbo.away_review')} onClick={() => send('start_official_review', { team: 'away' })}>
           {away?.color_hex && <span class="swatch" style={{ background: away.color_hex }} />} {away?.name ?? 'Away'} review
         </button>
-        {s.phase === 'regulation_ended' && s.in_overtime === false && (s.score?.home ?? 0) === (s.score?.away ?? 0) && (
-          <button type="button" onClick={() => send('start_overtime')}>Overtime</button>
+        {s.phase === 'regulation_ended' && (
+          <button type="button" onClick={() => {
+            if (s.score.home === s.score.away || window.confirm('Scores are not tied. Start overtime on officials’ instruction?')) send('start_overtime');
+          }}>Overtime</button>
         )}
-        {s.phase === 'regulation_ended' && s.in_overtime === false && (
+        {['between_periods', 'lineup', 'official_timeout', 'after_timeout', 'regulation_ended'].includes(s.phase) && (
           <button type="button" onClick={() => send('start_additional_jam')}>Additional jam</button>
         )}
+        <button type="button" aria-pressed={s.in_sudden_scoring} onClick={() => send('set_sudden_scoring', { value: !s.in_sudden_scoring })}>
+          Sudden scoring {s.in_sudden_scoring ? 'on' : 'off'} (next jam)
+        </button>
+        {['home', 'away'].map((team) => {
+          const retained = s.teams[team].review_retained;
+          const reviewing = inTimeout && s.timeout_kind === 'official_review';
+          if (reviewing && team !== s.timeout_team) return null;
+          return <button key={team} type="button" aria-pressed={retained}
+            onClick={() => send('set_official_review_retained', { team, value: !retained })}>
+            {!reviewing && `${team} · `}Review retained
+          </button>;
+        })}
         {inTimeout && s.timeout_kind === 'official_review' && (
           <>
-            <button type="button" onClick={() => send('set_official_review_retained', { team: s.timeout_team, value: true })}>Review retained</button>
             <button type="button" onClick={() => send('use_official_review_as_timeout', { team: s.timeout_team })}>Use as timeout</button>
           </>
         )}
@@ -132,7 +147,7 @@ export function Sbo({ ctx, readOnly = false, embedded = false }) {
           <button type="button" onClick={() => nudgePeriod(1000)}>Period +1s</button>
         </fieldset>
       )}
-      {inTimeout && (
+      {!s.period_clock.running && (
         <form
           class="row"
           aria-label="set period clock"

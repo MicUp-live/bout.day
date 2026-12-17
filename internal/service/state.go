@@ -69,27 +69,34 @@ type Teams struct {
 }
 
 type Snapshot struct {
-	Phase             engine.GamePhase   `json:"phase"`
-	Period            int                `json:"period"`
-	Jam               int                `json:"jam"`
-	PeriodClock       engine.ClockAnchor `json:"period_clock"`
-	JamClock          engine.ClockAnchor `json:"jam_clock"`
-	LineupClock       engine.ClockAnchor `json:"lineup_clock"`
-	TimeoutClock      engine.ClockAnchor `json:"timeout_clock"`
-	IntermissionClock engine.ClockAnchor `json:"intermission_clock"`
-	TimeoutKind       engine.TimeoutKind `json:"timeout_kind"`
-	TimeoutTeam       string             `json:"timeout_team,omitempty"`
-	InOvertime        bool               `json:"in_overtime"`
-	InSuddenScoring   bool               `json:"in_sudden_scoring"`
-	Score             Score              `json:"score"`
-	Teams             Teams              `json:"teams"`
-	Ruleset           engine.Ruleset     `json:"ruleset"`
+	JamStartLate          bool               `json:"jam_start_late"`
+	NoOpposingJammer      bool               `json:"no_opposing_jammer,omitempty"`
+	InjuryReported        bool               `json:"injury_reported,omitempty"`
+	Phase                 engine.GamePhase   `json:"phase"`
+	Period                int                `json:"period"`
+	Jam                   int                `json:"jam"`
+	PeriodClock           engine.ClockAnchor `json:"period_clock"`
+	JamClock              engine.ClockAnchor `json:"jam_clock"`
+	LineupClock           engine.ClockAnchor `json:"lineup_clock"`
+	TimeoutClock          engine.ClockAnchor `json:"timeout_clock"`
+	IntermissionClock     engine.ClockAnchor `json:"intermission_clock"`
+	TimeoutKind           engine.TimeoutKind `json:"timeout_kind"`
+	TimeoutTeam           string             `json:"timeout_team,omitempty"`
+	InOvertime            bool               `json:"in_overtime"`
+	InSuddenScoring       bool               `json:"in_sudden_scoring"`
+	SuddenScoringOverride bool               `json:"sudden_scoring_override,omitempty"`
+	Score                 Score              `json:"score"`
+	Teams                 Teams              `json:"teams"`
+	Ruleset               engine.Ruleset     `json:"ruleset"`
 }
 
 func snapshot(game *engine.Game, atMs int64) Snapshot {
 	st := game.State()
 	score := game.Score()
 	snap := Snapshot{
+		JamStartLate:          st.JamStartLate,
+		SuddenScoringOverride: st.SuddenScoringOverride,
+		NoOpposingJammer:      st.NoOpposingJammer, InjuryReported: st.InjuryReported,
 		Phase: st.Phase, Period: st.Period, Jam: st.Jam,
 		PeriodClock: st.PeriodClock, JamClock: st.JamClock, LineupClock: st.LineupClock, TimeoutClock: st.TimeoutClock,
 		IntermissionClock: st.IntermissionClock, TimeoutKind: st.TimeoutKind, InOvertime: st.InOvertime, InSuddenScoring: st.InSuddenScoring,

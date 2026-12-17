@@ -10,6 +10,63 @@ import (
 	"jamline/internal/engine"
 )
 
+func TestBoxOverridesSurviveClockUndo(t *testing.T) {
+	g := newGame(t, engine.StandardFlatTrackRules())
+	must(t, g.StartJam(1000))
+	for _, sk := range []string{"a", "b", "c"} {
+		_, err := g.StartBoxTrip(1000, engine.Home, sk, 1)
+		must(t, err)
+	}
+	must(t, g.ForceSeatBoxTrip(2000, 3))
+	must(t, g.SetBoxTripStanding(3000, 1, true))
+	must(t, g.SetBoxTripTimingStopped(4000, 1, false))
+	must(t, g.SetBoxTripRole(5000, 2, engine.RoleJammer))
+	must(t, g.EndJam(6000))
+	data, err := g.MarshalSnapshot()
+	must(t, err)
+	g, err = engine.UnmarshalSnapshot(g.Rules(), data)
+	must(t, err)
+	must(t, g.ClockUndo(7000))
+	trips := g.BoxTrips(7000)
+	if trips[0].TimingStopped || trips[0].RemainingMs(7000) != 25000 || trips[1].Role != engine.RoleJammer || trips[1].RemainingMs(7000) != 24000 || trips[2].InQueue || trips[2].RemainingMs(7000) != 25000 {
+		t.Fatalf("lost box override: %+v", trips)
+	}
+	must(t, g.SetBoxTripRole(8000, 2, engine.RoleBlocker))
+	must(t, g.AddBoxTripPenalty(33000, 2))
+	must(t, g.EndJam(34000))
+	must(t, g.ClockUndo(35000))
+	if b, _ := g.BoxTrip(35000, 2); b.Ended || b.EndedAtExpiry || b.RemainingMs(35000) != 28000 || b.Role != engine.RoleBlocker {
+		t.Fatalf("extension must resume from Done: %+v", b)
+	}
+}
+
+func TestForceSeatSoleBlockerAndRejectDuplicateReopen(t *testing.T) {
+	g := newGame(t, engine.StandardFlatTrackRules())
+	must(t, g.SetJamLineup(g.NextJamID(), engine.Home, "j", "", []string{"b"}))
+	must(t, g.StartJam(0))
+	id, err := g.StartBoxTrip(0, engine.Home, "b", 1)
+	must(t, err)
+	must(t, g.ForceSeatBoxTrip(1000, id))
+	_, err = g.StartBoxTrip(32000, engine.Home, "b", 1)
+	must(t, err)
+	if err = g.AddBoxTripPenalty(33000, id); !errors.Is(err, engine.ErrSkaterAlreadyInBox) {
+		t.Fatalf("duplicate reopen: %v", err)
+	}
+}
+
+func TestSoloJammerIsACueNotAWhistle(t *testing.T) {
+	g := newGame(t, engine.StandardFlatTrackRules())
+	must(t, g.SetJamLineup(g.NextJamID(), engine.Away, "aJ", "", []string{"aB"}))
+	must(t, g.StartJam(1000))
+	must(t, g.RemoveSkaterFromPlay(2000, engine.Away, "aJ", "safety"))
+	_, err := g.StartBoxTripWithRole(3000, engine.Home, "hJ", 1, engine.RoleJammer)
+	must(t, err)
+	if s := g.State(); !s.NoOpposingJammer || !s.JamClock.Running || s.Phase != engine.PhaseJam {
+		t.Fatalf("PBT must only cue SBO: %+v", s)
+	}
+	must(t, g.EndJam(4000))
+}
+
 // Ported from CRG ScoreBoard BoxTripImplTests.testStartStopTimer.
 func TestPenaltyBoxTimerRunsOnlyDuringJams(t *testing.T) {
 	game := newGame(t, engine.StandardFlatTrackRules())

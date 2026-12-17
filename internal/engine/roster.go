@@ -256,17 +256,10 @@ func (g *Game) RecordSkaterInjury(serverNowMs int64, jam JamID, team TeamSide, s
 		return nil
 	}
 
-	stopCurrentJam := g.state.Phase == PhaseJam && jam == g.currentJamID()
-	transition := TransitionRecordSkaterInjury
-	if stopCurrentJam {
-		transition = TransitionEndJam
-	}
-	snapshot := g.captureUndo(transition)
+	snapshot := g.captureUndo(TransitionRecordSkaterInjury)
 	g.applySkaterInjury(team, skaterID, jam)
-	if stopCurrentJam {
-		g.setInjury(jam, true)
-		g.endJamWithSnapshot(serverNowMs, snapshot)
-		return nil
+	if g.state.Phase == PhaseJam && jam == g.currentJamID() {
+		g.state.InjuryReported = true
 	}
 	g.lastCommandMs = serverNowMs
 	g.undo.push(snapshot)
@@ -492,7 +485,7 @@ func (g *Game) boxRoleForSkater(team TeamSide, skaterID string) SkaterRole {
 func (g *Game) hasActiveOpposingJammer(jam JamID, team TeamSide) bool {
 	other := TeamSide(otherTeamIndex(team)) + Home
 	if g.lineups == nil {
-		// Without an explicit lineup, assume an opposing jammer exists so rosterless flows do not end jams early.
+		// Missing PLT data is not evidence of an absent jammer.
 		return true
 	}
 	pair, ok := g.lineups[jam]
@@ -501,14 +494,14 @@ func (g *Game) hasActiveOpposingJammer(jam JamID, team TeamSide) bool {
 	}
 	otherLineup := pair[other-Home]
 	if otherLineup.JammerID == "" {
-		return true
+		return otherLineup.PivotID == "" && len(otherLineup.BlockerIDs) == 0
 	}
 	activeJammer := otherLineup.JammerID
 	if js := g.jamScores[jam]; js != nil && js.teams[other-Home].StarPassTrip != 0 && otherLineup.PivotID != "" {
 		activeJammer = otherLineup.PivotID
 	}
 	if g.skaterHasOpenTrip(other, activeJammer, 0) {
-		return true
+		return false
 	}
 	return !g.isIneligibleInJam(other, activeJammer, jam.Period)
 }

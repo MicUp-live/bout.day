@@ -191,14 +191,20 @@ type JamScoreView struct {
 
 type NSOSnapshot struct {
 	PublicSnapshot
-	Role         string          `json:"role"`
-	DeviceID     string          `json:"device_id"`
-	OfficialName string          `json:"official_name"`
-	LeaseEpoch   int64           `json:"lease_epoch"`
-	Stations     []StationView   `json:"stations"`
-	Penalties    []PenaltyView   `json:"penalties"`
-	Lineups      []JamLineupView `json:"lineups"`
-	JamScores    []JamScoreView  `json:"jam_scores,omitempty"`
+	ExpiredBox   map[string][]ExpiredTrip `json:"expired_box,omitempty"`
+	Role         string                   `json:"role"`
+	DeviceID     string                   `json:"device_id"`
+	OfficialName string                   `json:"official_name"`
+	LeaseEpoch   int64                    `json:"lease_epoch"`
+	Stations     []StationView            `json:"stations"`
+	Penalties    []PenaltyView            `json:"penalties"`
+	Lineups      []JamLineupView          `json:"lineups"`
+	JamScores    []JamScoreView           `json:"jam_scores,omitempty"`
+}
+
+type ExpiredTrip struct {
+	BoxTripID string `json:"box_trip_id"`
+	SkaterID  string `json:"skater_id"`
 }
 
 // NSOSnapshot is the uncached authoritative hydrate on NSO reload or reconnect; it is ad-free, so sponsors are omitted.
@@ -239,6 +245,20 @@ func (s *Service) NSOSnapshot(ctx context.Context, token, boutID string) (NSOSna
 		switch claims.Role {
 		case RoleSK, RoleSK1, RoleSK2, RoleHNSO:
 			snap.JamScores = collectNSOJamScores(r.game)
+		}
+		// Keep unbounded history off the 5 KB live scoreboard channel.
+		if claims.Role == RolePBT || claims.Role == RoleHNSO {
+			snap.ExpiredBox = make(map[string][]ExpiredTrip)
+			for _, trip := range r.game.BoxTrips(max(nowMs, r.game.LastCommandMs())) {
+				if trip.EndedAtExpiry {
+					team := teamID(trip.Team)
+					id := trip.SkaterID
+					if trip.SubstitutedBy != "" {
+						id = trip.SubstitutedBy
+					}
+					snap.ExpiredBox[team] = append(snap.ExpiredBox[team], ExpiredTrip{BoxTripID: itoa(int(trip.ID)), SkaterID: id})
+				}
+			}
 		}
 		return nil
 	})

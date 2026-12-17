@@ -121,6 +121,7 @@ var permissions = map[string]permission{
 	"end_period":                       {domain: domainClock, clientTime: true},
 	"commit_clock_expiry":              {domain: domainClock, clientTime: true, args: argExpected},
 	"start_overtime":                   {domain: domainClock, clientTime: true},
+	"set_sudden_scoring":               {domain: domainClock, clientTime: true, args: argValue},
 	"start_additional_jam":             {domain: domainClock, clientTime: true},
 	"clock_undo":                       {domain: domainClock, clientTime: true},
 	"start_official_timeout":           {domain: domainClock, clientTime: true},
@@ -153,6 +154,8 @@ var permissions = map[string]permission{
 	"remove_penalty": {domain: domainPenalty, args: argPenalty},
 
 	"start_box_trip":              {domain: domainBox, args: argTeam},
+	"force_seat_box_trip":         {domain: domainBox, args: argBoxTrip},
+	"set_box_trip_role":           {domain: domainBox, args: argBoxTrip},
 	"add_box_trip_penalty":        {domain: domainBox, args: argBoxTrip},
 	"remove_box_trip_penalty":     {domain: domainBox, args: argBoxTrip},
 	"set_box_trip_timing_stopped": {domain: domainBox, args: argBoxTrip | argValue},
@@ -232,7 +235,15 @@ func validArgBounds(cmd *Command) bool {
 		len(cmd.Code) > 8 || len(cmd.Reason) > 32 || len(cmd.Roster) > 64 {
 		return false
 	}
-	return cmd.Lineup == nil || (len(cmd.Lineup.Blockers) <= 4 && len(cmd.Lineup.Jammer) <= maxIDLen && len(cmd.Lineup.Pivot) <= maxIDLen)
+	if cmd.Lineup == nil {
+		return true
+	}
+	for _, id := range cmd.Lineup.Blockers {
+		if len(id) > maxIDLen {
+			return false
+		}
+	}
+	return len(cmd.Lineup.Blockers) <= 15 && len(cmd.Lineup.Jammer) <= maxIDLen && len(cmd.Lineup.Pivot) <= maxIDLen
 }
 
 func validArgs(p permission, cmd *Command) bool {
@@ -741,6 +752,8 @@ func applyClockCommand(g *engine.Game, cmd Command, jam engine.JamID, team engin
 		return g.EndPeriod(at)
 	case "start_overtime":
 		return g.StartOvertime(at)
+	case "set_sudden_scoring":
+		return g.SetSuddenScoring(at, value)
 	case "start_additional_jam":
 		return g.StartAdditionalJam(at)
 	case "clock_undo":
@@ -858,6 +871,10 @@ func applyBoxCommand(g *engine.Game, cmd Command, team engine.TeamSide) (created
 		ids.boxTrip, err = g.StartBoxTripWithRole(at, team, cmd.SkaterID, cmd.Penalties, engine.SkaterRole(cmd.Role))
 	case "add_box_trip_penalty":
 		ids.boxTrip, err = bt, g.AddBoxTripPenalty(at, bt)
+	case "force_seat_box_trip":
+		ids.boxTrip, err = bt, g.ForceSeatBoxTrip(at, bt)
+	case "set_box_trip_role":
+		ids.boxTrip, err = bt, g.SetBoxTripRole(at, bt, engine.SkaterRole(cmd.Role))
 	case "remove_box_trip_penalty":
 		ids.boxTrip, err = bt, g.RemoveBoxTripPenalty(at, bt)
 	case "set_box_trip_timing_stopped":

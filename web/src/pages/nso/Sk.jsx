@@ -133,7 +133,7 @@ function teamKeyHandlers(ctx, team) {
     [`sk.${team}_lost`]: act(({ jam, send }) => send('set_lost', { value: !jam.lost })),
     [`sk.${team}_calloff`]: act(({ jam, send }) => send('set_calloff', { value: !jam.calloff })),
     [`sk.${team}_star_pass`]: act(({ jam, trip, send }) => (jam.star_pass_trip > 0 ? send('clear_star_pass') : send('record_star_pass', { trip }))),
-    [`sk.${team}_plus_1`]: act(({ segmentPts, setPoints, cap }) => setPoints(Math.min(cap, segmentPts + 1))),
+    [`sk.${team}_plus_1`]: act(({ segmentPts, setPoints }) => setPoints(segmentPts + 1)),
     [`sk.${team}_minus_1`]: act(({ segmentPts, setPoints }) => setPoints(Math.max(0, segmentPts - 1))),
     [`sk.${team}_trip_4`]: act(({ setPoints, cap }) => setPoints(cap)),
     [`sk.${team}_next_trip`]: act(({ trip, send }) => send('advance_trip', { trip })),
@@ -159,7 +159,7 @@ function TeamScorer({ ctx, s, team, info, compact, tabId, panelId }) {
       </div>
     );
   }
-  const { trip, afterStar, tripPts, send, setPoints } = tripControls(ctx, s, team);
+  const { trip, afterStar, tripPts, segmentPts, send, setPoints } = tripControls(ctx, s, team);
   const toggle = (type, value) => send(type, { value: !value });
   const cap = maxTripPoints(rulesOf(s));
 
@@ -192,6 +192,8 @@ function TeamScorer({ ctx, s, team, info, compact, tabId, panelId }) {
             onClick={() => setPoints(n)}>{n}</button>
         ))}
       </div>
+      <ExtraPoints points={segmentPts} onSelect={setPoints} />
+      <TripWarning total={tripPts} cap={rulesOf(s).max_points_per_trip} />
       <div class="nso-grid scorer-actions">
         <button class="primary" type="button" aria-keyshortcuts={ariaShortcuts(`sk.${team}_next_trip`)}
           onClick={() => send('advance_trip', { trip })}>Next trip</button>
@@ -236,10 +238,26 @@ function defaultCorrectionTarget(jams, team) {
   return { period: target.period, jam: target.jam, team, trip: target[team]?.trips?.length };
 }
 
+function ExtraPoints({ points, onSelect }) {
+  return <div class="row">
+    <label>Enter points <input type="number" min="0" inputMode="numeric" value={points} style={{ width: '6em' }}
+      onChange={({ currentTarget: input }) => {
+        if (input.checkValidity() && Number.isSafeInteger(input.valueAsNumber)) onSelect(input.valueAsNumber);
+        else input.value = String(points);
+      }} /></label>
+    <button type="button" class="btn-compact" onClick={() => onSelect(points + 1)}>+1 point</button>
+  </div>;
+}
+
+function TripWarning({ total, cap }) {
+  return cap > 0 && total > cap && <output class="eligibility-warning">{total} points exceeds the usual {cap}. Check with officials.</output>;
+}
+
 function CorrectionPoints({ label, points, cap, onSelect }) {
   return (
     <div class="stack" role="group" aria-label={label}>
       <span>{label}</span>
+      <ExtraPoints points={points} onSelect={onSelect} />
       <div class="nso-grid points" style={{ '--trip-cols': cap + 1 }}>
         {Array.from({ length: cap + 1 }, (_, n) => (
           <button key={n} type="button" aria-pressed={points === n} onClick={() => onSelect(n)}>{n}</button>
@@ -331,6 +349,7 @@ function TripCorrectionDialog({ id, dialogRef, ctx, s, jams, teams, pinnedSide, 
           <CorrectionPoints label="After star pass" points={points.after_star_pass} cap={cap}
             onSelect={(n) => updatePoints('after_star_pass', n)} />
         )}
+        {points && <TripWarning total={points.before_star_pass + points.after_star_pass} cap={rulesOf(s).max_points_per_trip} />}
         <div class="row sk-correct-actions">
           <button type="button" class="btn-compact" onClick={() => dialogRef.current?.close()}>Cancel</button>
           <button type="submit" class="primary btn-compact" disabled={!saved || !d?.points}>Save correction</button>

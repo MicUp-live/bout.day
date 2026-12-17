@@ -1,3 +1,4 @@
+import { JamReports } from './JamReports.jsx';
 import { useEffect } from 'preact/hooks';
 import { useComputed, useSignal } from '@preact/signals';
 import { playAudioCue, unlockAudioCue } from '../../state/audioCue.js';
@@ -76,6 +77,7 @@ export function Jt({ ctx }) {
 
   return (
     <section class="stack" aria-label="jam timer controls">
+      <JamReports state={s} />
       <JtCue state={ctx.store.state} />
       <button class="primary tap-xl" type="button" disabled={inTimeout} onClick={() => send(inJam ? 'end_jam' : 'start_jam')}>
         {inJam ? 'End jam' : 'Start jam'}

@@ -7,6 +7,16 @@ import (
 	"jamline/internal/engine"
 )
 
+func TestOfficialsConfirmAboveLimitTripAndCorrection(t *testing.T) {
+	b := newBout(t, engine.StandardFlatTrackRules())
+	b.StartJam(1000)
+	h := b.Jam(1, 1).Home()
+	h.CompletesInitialTripThenScores(6)
+	b.ExpectScore(6, 0, "record beyond quick buttons")
+	h.Trip(2).Scores(5)
+	b.ExpectScore(5, 0, "allow correction above limit")
+}
+
 func TestScorekeepersRecordBothTeamsAndCarryScoresIntoTheNextPeriod(t *testing.T) {
 	bout := newBout(t, shortPeriodRules())
 	first := bout.Jam(1, 1)
