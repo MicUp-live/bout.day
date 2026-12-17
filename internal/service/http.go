@@ -31,6 +31,7 @@ const (
 	originVerifyHeader = "X-Origin-Verify"
 	claimSecretHeader  = "X-Claim-Secret"
 	headerCacheControl = "Cache-Control"
+	headerContentType  = "Content-Type"
 	cacheNoStore       = "no-store"
 	csrfRejectedMsg    = "cookie mutations must be same-origin application/json"
 )
@@ -545,7 +546,36 @@ func bearerRoute(fn func(http.ResponseWriter, *http.Request, string)) http.Handl
 	}
 }
 
+func (a apiRouter) downloadAudit(w http.ResponseWriter, r *http.Request, token string) {
+	w.Header().Set(headerCacheControl, cacheNoStore)
+	format := r.URL.Query().Get("format")
+	if format != "csv" && format != "json" {
+		writeError(w, r, ErrInvalidInput)
+		return
+	}
+	trail, err := a.s.exportAudit(r.Context(), token, r.PathValue("id"))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Disposition", `attachment; filename="bout-audit.`+format+`"`)
+	if format == "json" {
+		writeJSON(w, r, http.StatusOK, trail)
+		return
+	}
+	data, err := trail.csvBytes()
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.Header().Set(headerContentType, "text/csv; charset=utf-8")
+	if _, err = w.Write(data); err != nil {
+		slog.Error("write audit download", "error", err)
+	}
+}
+
 func (a apiRouter) registerScoreAuditRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/bouts/{id}/audit/export", bearerRoute(a.downloadAudit))
 	mux.HandleFunc("GET /api/bouts/{id}/audit", bearerRoute(func(w http.ResponseWriter, r *http.Request, token string) {
 		w.Header().Set(headerCacheControl, cacheNoStore)
 		page, err := a.s.boutActivity(r.Context(), token, r.PathValue("id"), r.URL.Query())
@@ -723,7 +753,7 @@ func bearerTokenOrReject(w http.ResponseWriter, r *http.Request) (string, bool) 
 // least one of the two on every cross-site POST, and a cross-site form cannot set Content-Type: application/json.
 func sameOrigin(r *http.Request, siteOrigin string) bool {
 	if r.Method != http.MethodDelete || r.ContentLength > 0 {
-		mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		mt, _, err := mime.ParseMediaType(r.Header.Get(headerContentType))
 		if err != nil || mt != "application/json" {
 			return false
 		}
@@ -850,7 +880,7 @@ func writeJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
 		slog.ErrorContext(r.Context(), "encode response", "path", r.URL.Path, "error", err)
 		status, body = http.StatusInternalServerError, []byte(`{"error":"INTERNAL"}`)
 	}
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set(headerContentType, "application/json")
 	w.WriteHeader(status)
 	if _, err := w.Write(append(body, '\n')); err != nil {
 		slog.DebugContext(r.Context(), "write response", "path", r.URL.Path, "error", err)

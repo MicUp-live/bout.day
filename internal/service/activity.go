@@ -55,19 +55,14 @@ func activityBefore(g *engine.Game, c Command, claims Claims) Activity {
 	side, _ := parseTeam(c.Team)
 	switch permissions[c.Type].domain {
 	case domainClock:
-		a.clockFlags(st, c, side)
+		a.clockFlags(st, g.Score(), c, side)
 	case domainScore:
 		if cap := g.Rules().MaxPointsPerTrip; cap > 0 && (c.Type == "set_trip_score" || c.Type == "correct_trip_score") && c.Points.BeforeStarPass+c.Points.AfterStarPass > cap {
 			a.flag("above_trip_limit")
 		}
 	case domainLineup:
 		if c.Type == "set_jam_lineup" && c.Lineup != nil {
-			for _, id := range append([]string{c.Lineup.Jammer, c.Lineup.Pivot}, c.Lineup.Blockers...) {
-				if g.SkaterIneligible(side, id, c.Period) {
-					a.flag("ineligible_fielded")
-					break
-				}
-			}
+			a.lineupFlags(g, c, side)
 		}
 	case domainBox:
 		a.boxFlags(g, c)
@@ -83,8 +78,33 @@ func activityBefore(g *engine.Game, c Command, claims Claims) Activity {
 	return a
 }
 
-func (a *Activity) clockFlags(st engine.GameState, c Command, side engine.TeamSide) {
+func (a *Activity) lineupFlags(g *engine.Game, c Command, side engine.TeamSide) {
+	count := 0
+	ineligible := false
+	for _, id := range append([]string{c.Lineup.Jammer, c.Lineup.Pivot}, c.Lineup.Blockers...) {
+		if id != "" {
+			count++
+			ineligible = ineligible || g.SkaterIneligible(side, id, c.Period)
+		}
+	}
+	if count > 5 || (count > 0 && c.Lineup.Jammer == "") {
+		a.flag("unusual_lineup")
+	}
+	if ineligible {
+		a.flag("ineligible_fielded")
+	}
+}
+
+func (a *Activity) clockFlags(st engine.GameState, score engine.BoutScore, c Command, side engine.TeamSide) {
 	switch c.Type {
+	case "start_overtime":
+		if score.Home != score.Away {
+			a.flag("untied_overtime")
+		}
+	case "set_sudden_scoring":
+		a.flag("sudden_scoring_override")
+	case "set_period_clock":
+		a.flag("manual_clock_adjustment")
 	case "clock_undo":
 		a.flag(c.Type)
 	case "start_team_timeout":
@@ -92,7 +112,9 @@ func (a *Activity) clockFlags(st engine.GameState, c Command, side engine.TeamSi
 			a.flag("no_timeouts_left")
 		}
 	case "start_official_review", "use_official_review_as_timeout":
-		if st.Teams[side-engine.Home].ReviewsLeft == 0 {
+		converting := c.Type == "use_official_review_as_timeout" && st.Phase == engine.PhaseOfficialTimeout &&
+			st.TimeoutKind == engine.TimeoutOfficialReview && st.TimeoutTeam == side
+		if !converting && st.Teams[side-engine.Home].ReviewsLeft == 0 {
 			a.flag("no_reviews_left")
 		}
 	}
@@ -135,7 +157,11 @@ func (a *Activity) boxFlags(g *engine.Game, c Command) {
 		if b.RemainingMs(c.AtMs) > 0 {
 			a.flag("early_box_release")
 		}
-	case "force_seat_box_trip", "set_box_trip_role", "set_box_trip_timing_stopped", "remove_box_trip_penalty":
+	case "set_box_trip_timing_stopped":
+		if !boolArg(c.Value) && b.StandingViolation() {
+			a.flag("box_override")
+		}
+	case "force_seat_box_trip", "set_box_trip_role", "remove_box_trip_penalty":
 		a.flag("box_override")
 	case "add_box_trip_penalty":
 		if b.EndedAtExpiry {

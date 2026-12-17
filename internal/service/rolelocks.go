@@ -569,6 +569,14 @@ type TokenGrant struct {
 	ExpiresAt int64  `json:"expires_at"`
 }
 
+func auditHandle(user store.User) string {
+	// Keep legacy email logins out of permanent audit history and handles out of live events.
+	if _, domain, ok := strings.Cut(user.Email, "@"); ok && strings.Contains(domain, ".") {
+		return ""
+	}
+	return user.Email
+}
+
 // HNSOToken mints the logged-in owner's (or co-HNSO's) scoped hnso JWT for AllRoles mode, the /hnso channel,
 // and read-only post-bout stats review; commands still check bout.Status != final.
 func (s *Service) HNSOToken(ctx context.Context, sess Session, boutID string) (TokenGrant, error) {
@@ -586,14 +594,9 @@ func (s *Service) HNSOToken(ctx context.Context, sess Session, boutID string) (T
 	}
 	now := s.now()
 	g := TokenGrant{Role: RoleHNSO, ExpiresAt: now.Add(roleTokenTTL).Unix()}
-	// Keep legacy email logins out of permanent audit history and handles out of live events.
-	handle := user.Email
-	if _, domain, ok := strings.Cut(handle, "@"); ok && strings.Contains(domain, ".") {
-		handle = ""
-	}
 	g.Token, err = s.tokens.mint(Claims{
 		BoutID: boutID, Role: RoleHNSO, DeviceID: "hnso:" + sess.UserID, OfficialName: "Head NSO", LeaseEpoch: 1,
-		AuditHandle: handle,
+		AuditHandle: auditHandle(user),
 		IssuedAt:    now.Unix(), ExpiresAt: g.ExpiresAt,
 	})
 	return g, err
@@ -629,6 +632,44 @@ func (s *Service) FinalizeBout(ctx context.Context, sess Session, boutID string)
 	return s.finalizeBout(ctx, sess, boutID, false)
 }
 
+func (s *Service) finishAndAudit(ctx context.Context, tx store.Tx, sess Session, bout store.Bout, force bool) (*liveBout, error) {
+	if bout.Status == store.BoutFinal {
+		return nil, ErrBoutFinal
+	}
+	r, err := loadBout(ctx, tx, bout)
+	if err != nil {
+		return nil, err
+	}
+	early := r.game.State().Phase != engine.PhaseRegulationEnded
+	if early {
+		if !force {
+			return nil, ErrBoutNotOver
+		}
+		r.atMs = max(s.now().UnixMilli(), r.game.LastCommandMs())
+		if err := r.game.FinishEarly(r.atMs); err != nil {
+			return nil, err
+		}
+		if err := r.persist(ctx, tx, bout.ID); err != nil {
+			return nil, err
+		}
+	}
+	ms := max(s.now().UnixMilli(), r.lastTs+1)
+	user, err := tx.UserByID(ctx, sess.UserID)
+	if err != nil {
+		return nil, err
+	}
+	claims := Claims{BoutID: bout.ID, Role: RoleHNSO, OfficialName: "Head NSO", DeviceID: "hnso:" + sess.UserID, AuditHandle: auditHandle(user)}
+	cmd := Command{Type: "finalize_bout", AtMs: ms}
+	activity := activityBefore(r.game, cmd, claims)
+	if early {
+		activity.flag("early_finalization")
+	}
+	if err := insertAuditEvent(ctx, tx, cmd.Type, newUUIDv7(ms), ms, claims, recordedCommand{cmd, activity}); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
 func (s *Service) finalizeBout(ctx context.Context, sess Session, boutID string, force bool) (BoutFinalDelta, error) {
 	var delta BoutFinalDelta
 	job := StatsbookJob{BoutID: boutID, UserID: sess.UserID, RequestID: rand.Text()}
@@ -639,39 +680,12 @@ func (s *Service) finalizeBout(ctx context.Context, sess Session, boutID string,
 		if err != nil {
 			return err
 		}
-		if bout.Status == store.BoutFinal {
-			return ErrBoutFinal
-		}
-		r, err := loadBout(ctx, tx, bout)
+		r, err := s.finishAndAudit(ctx, tx, sess, bout, force)
 		if err != nil {
 			return err
 		}
 		st := r.game.State()
-		early := st.Phase != engine.PhaseRegulationEnded
-		if early {
-			if !force {
-				return ErrBoutNotOver
-			}
-			r.atMs = max(s.now().UnixMilli(), r.game.LastCommandMs())
-			if err := r.game.FinishEarly(r.atMs); err != nil {
-				return err
-			}
-			if err := r.persist(ctx, tx, boutID); err != nil {
-				return err
-			}
-			st = r.game.State()
-		}
 		score := r.game.Score()
-		ms := max(s.now().UnixMilli(), r.lastTs+1)
-		claims := Claims{BoutID: boutID, Role: RoleHNSO, OfficialName: "Head NSO", DeviceID: "hnso:" + sess.UserID}
-		cmd := Command{Type: "finalize_bout", AtMs: ms}
-		activity := activityBefore(r.game, cmd, claims)
-		if early {
-			activity.flag("early_finalization")
-		}
-		if err := insertAuditEvent(ctx, tx, cmd.Type, newUUIDv7(ms), ms, claims, recordedCommand{cmd, activity}); err != nil {
-			return err
-		}
 		delta = BoutFinalDelta{Type: "bout_final", BoutID: boutID, Score: Score{Home: score.Home, Away: score.Away}}
 		if err := tx.BumpAllRoleLeases(ctx, boutID); err != nil {
 			return err

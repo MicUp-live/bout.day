@@ -1,14 +1,87 @@
 package service
 
 import (
+	"bytes"
+	"cmp"
 	"context"
+	"encoding/csv"
 	"encoding/json"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"jamline/internal/engine"
 	"jamline/internal/store"
 )
+
+type AuditTrail struct {
+	BoutID string     `json:"bout_id"`
+	Events []TrailRow `json:"events"`
+}
+
+type TrailRow struct {
+	AuditActor
+	EventID     string          `json:"event_id"`
+	CreatedAtMs int64           `json:"created_at_ms"`
+	Type        string          `json:"type"`
+	Payload     json.RawMessage `json:"payload"`
+}
+
+func (s *Service) exportAudit(ctx context.Context, token, id string) (AuditTrail, error) {
+	var trail AuditTrail
+	err := s.repo.WithTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		_, private, err := s.auditEvents(ctx, tx, token, id)
+		if err != nil {
+			return err
+		}
+		trail = AuditTrail{BoutID: id, Events: []TrailRow{}}
+		for _, row := range private {
+			payload := json.RawMessage(row.PayloadJSON)
+			var actor AuditActor
+			if err := json.Unmarshal(payload, &actor); err != nil {
+				return err
+			}
+			trail.Events = append(trail.Events, TrailRow{AuditActor: actor, EventID: row.EventID, CreatedAtMs: row.CreatedAtMs, Type: row.EventType, Payload: payload})
+		}
+		return walkActivity(ctx, tx, id, 0, func(e ActivityEvent) bool {
+			trail.Events = append(trail.Events, TrailRow{AuditActor: e.AuditActor, EventID: e.EventID, CreatedAtMs: e.CreatedAtMs, Type: e.Type, Payload: e.raw})
+			return true
+		})
+	})
+	if err != nil {
+		return AuditTrail{}, err
+	}
+	slices.SortFunc(trail.Events, func(a, b TrailRow) int {
+		if n := cmp.Compare(a.CreatedAtMs, b.CreatedAtMs); n != 0 {
+			return n
+		}
+		return cmp.Compare(a.EventID, b.EventID)
+	})
+	return trail, nil
+}
+
+func csvText(s string) string {
+	if strings.IndexAny(strings.TrimSpace(s), "=+-@") == 0 {
+		return "'" + s
+	}
+	return s
+}
+
+func (t AuditTrail) csvBytes() ([]byte, error) {
+	var buf bytes.Buffer
+	w := csv.NewWriter(&buf)
+	if err := w.Write([]string{"bout_id", "event_id", "created_at_ms", "type", "actor_role", "actor_name", "actor_user_id", "payload_json"}); err != nil {
+		return nil, err
+	}
+	for _, e := range t.Events {
+		if err := w.Write([]string{t.BoutID, e.EventID, strconv.FormatInt(e.CreatedAtMs, 10), e.Type, e.ActorRole, csvText(e.ActorName), e.ActorUserID, string(e.Payload)}); err != nil {
+			return nil, err
+		}
+	}
+	w.Flush()
+	return buf.Bytes(), w.Error()
+}
 
 type ScoreAudit struct {
 	BoutID  string            `json:"bout_id"`

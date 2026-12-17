@@ -23,8 +23,8 @@ function ActivityRow({ entry, numberOf }) {
   </li>;
 }
 
-export function BoutActivity({ boutId, token, onBack, numberOf, penalties }) {
-  const filter = useSignal(penalties ? 'domain=penalty' : '');
+export function BoutActivity({ boutId, token, onBack, numberOf, penaltyHistory, penalties }) {
+  const filter = useSignal(penaltyHistory ? 'domain=penalty' : '');
   const cursors = useSignal([0]);
   const page = useSignal(null);
   const error = useSignal('');
@@ -40,12 +40,12 @@ export function BoutActivity({ boutId, token, onBack, numberOf, penalties }) {
     return () => controller.abort();
   }, [boutId, token, query, history, penalties]);
 
-  return <section class="stack card" aria-label={penalties ? 'Penalty history' : 'Activity / Audit Log'}>
+  return <section class="stack card" aria-label={penaltyHistory ? 'Penalty history' : 'Activity / Audit Log'}>
     <div class="row">
       {onBack && <button type="button" onClick={onBack}>← Crew</button>}
-      <h2>{penalties ? 'Penalty history' : 'Activity / Audit Log'}</h2>
+      <h2>{penaltyHistory ? 'Penalty history' : 'Activity / Audit Log'}</h2>
     </div>
-    {!penalties && <form class="row" onSubmit={(e) => {
+    {!penaltyHistory && <form class="row" onSubmit={(e) => {
       e.preventDefault();
       filter.value = new URLSearchParams(new FormData(e.currentTarget)).toString();
       cursors.value = [0];

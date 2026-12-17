@@ -18,7 +18,7 @@ test('tied Period 2 overtime tiebreaker, HNSO finalize lock, and StatsBook .xlsx
       title: 'Overtime, Final & StatsBook Export',
       shortTitle: 'Overtime & StatsBook',
       phase: 'Post-Bout',
-      summary: 'Tied Period 2 unlocking Overtime & Additional Jam, immediate Trip 1 Overtime scoring to Final, HNSO Finalize lock, and populated StatsBook .xlsx export.',
+      summary: 'Record overtime or an additional jam, confirm final scores, then export the StatsBook and private audit trail.',
     },
     {
       title: 'Overtime & StatsBook',
@@ -119,6 +119,16 @@ test('tied Period 2 overtime tiebreaker, HNSO finalize lock, and StatsBook .xlsx
   await hnso.getByRole('button', { name: 'Finalize bout' }).click();
   await hnso.getByRole('dialog').getByRole('button', { name: 'Finalize' }).click();
   await expect(hnso.getByRole('button', { name: 'Export StatsBook' })).toBeVisible();
+  for (const format of ['json', 'csv']) {
+    await hnso.getByLabel('Audit format').selectOption(format);
+    const download = hnso.waitForEvent('download');
+    await hnso.getByRole('button', { name: 'Export Audit Trail' }).click();
+    expect((await download).suggestedFilename()).toContain(`-audit.${format}`);
+  }
+  await wt.step('Export the private bout audit trail', { hnso }, {
+    summary: 'Select JSON or CSV and tap Export Audit Trail during play or after sign-off. Keep the file private: it includes crew identities, score corrections and review notes.',
+    roles: ['hnso'],
+  });
 
   await expect(sk.page.locator('output.standby')).toHaveText('This bout is final. Commands are closed.', { timeout: 25_000 });
   await expect(sk.page.getByRole('button', { name: 'Next trip' })).toHaveCount(0);
