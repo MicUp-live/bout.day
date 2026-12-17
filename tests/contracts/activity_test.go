@@ -73,7 +73,14 @@ func TestHNSOReviewsExceptionsAtDecisionTime(t *testing.T) {
 	if got := read("?actor=Bea&exceptions=true"); len(got.Events) != 1 || got.Events[0].Domain != "score" {
 		t.Fatalf("actor: %+v", got)
 	}
-	page := read("?exceptions=true")
+	assertFinalizedExceptions(t, read("?exceptions=true"), handle, clock.Now().UnixMilli())
+}
+
+func assertFinalizedExceptions(t *testing.T, page service.ActivityPage, handle string, finalizedAt int64) {
+	t.Helper()
+	if len(page.Events) == 0 {
+		t.Fatal("no audit exceptions after finalization")
+	}
 	var flags []string
 	for _, e := range page.Events {
 		flags = append(flags, e.Exceptions...)
@@ -83,7 +90,7 @@ func TestHNSOReviewsExceptionsAtDecisionTime(t *testing.T) {
 			t.Errorf("missing %s: %v", want, flags)
 		}
 	}
-	if final := page.Events[len(page.Events)-1]; final.Type != "finalize_bout" || final.ActorName != handle || final.ActorUserID == "" || final.ActorRole != "hnso" || final.CreatedAtMs < clock.Now().UnixMilli() {
+	if final := page.Events[len(page.Events)-1]; final.Type != "finalize_bout" || final.ActorName != handle || final.ActorUserID == "" || final.ActorRole != "hnso" || final.CreatedAtMs < finalizedAt {
 		t.Fatalf("final event: %+v", final)
 	}
 }
