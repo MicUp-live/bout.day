@@ -6,6 +6,7 @@ import { panels, StationFrame, useStation } from './nso/Station.jsx';
 import { penaltyCodes } from './nso/Pt.jsx';
 import { roleNames, stationGroups } from './nso/roles.js';
 import { ScoreAudit } from './ScoreAudit.jsx';
+import { BoutActivity } from './BoutActivity.jsx';
 import { QrCode } from '../components/QrCode.jsx';
 import { copyReversed } from '../state/compat.js';
 import { bindDialogLightDismiss } from '../components/dialogLightDismiss.js';
@@ -13,7 +14,7 @@ import { ShortcutsButton } from '../components/KeybindingsDialog.jsx';
 import { releaseAccountKeybindings, syncAccountKeybindings } from '../state/keybindings.js';
 import '../styles/layout.css';
 
-function PenaltyAudit({ ctx, onBack }) {
+function PenaltyAudit({ ctx, onBack, boutId, token }) {
   const filter = useSignal('all');
   useEffect(() => {
     ctx.refresh?.();
@@ -89,6 +90,7 @@ function PenaltyAudit({ ctx, onBack }) {
         </ul>
       )}
 
+      <BoutActivity boutId={boutId} token={token} numberOf={numberOf} penalties={nso.penalties ?? []} />
       <dialog ref={bindDialogLightDismiss(dialog)} aria-label="edit penalty" closedby="any">
         {editing.value && (
           <form class="stack" onSubmit={saveEdit}>
@@ -275,7 +277,7 @@ const validMasterIds = new Set(masterPanels.map((p) => p.id));
 
 function readInitialView(search = window.location.search) {
   const v = new URLSearchParams(search).get('view');
-  if (v === 'master' || v === 'penalties' || (v && panels[v])) return v;
+  if (v === 'master' || v === 'penalties' || v === 'audit' || (v && panels[v])) return v;
   return 'hub';
 }
 
@@ -660,10 +662,15 @@ function CrewHub({ ctx, boutId, code, token, search, onMasterChange }) {
   });
 
   const l = locks.value;
+  const early = ctx.store.state.value?.phase !== 'regulation_ended';
   if (!l) return null;
 
   if (view.value === 'penalties') {
-    return <PenaltyAudit ctx={ctx} onBack={() => setView('hub')} />;
+    return <PenaltyAudit ctx={ctx} boutId={boutId} token={token} onBack={() => setView('hub')} />;
+  }
+  if (view.value === 'audit') {
+    return <BoutActivity boutId={boutId} token={token} onBack={() => setView('hub')}
+      numberOf={(team, id) => ctx.nso.value?.teams[team]?.roster?.find((sk) => sk.id === id)?.number ?? id} />;
   }
 
   const byRole = new Map(l.stations.map((st) => [st.role, st]));
@@ -820,6 +827,7 @@ function CrewHub({ ctx, boutId, code, token, search, onMasterChange }) {
         <button class="btn-compact" type="button" onClick={() => setView('penalties')}>
           All Penalties ({penCount})
         </button>
+        <button class="btn-compact" type="button" onClick={() => setView('audit')}>Activity / Audit Log</button>
         <button class="btn-compact" type="button" onClick={() => {
           review.value = 'all';
           corrections.current.showModal();
@@ -847,7 +855,7 @@ function CrewHub({ ctx, boutId, code, token, search, onMasterChange }) {
             Edit rosters
           </button>
         )}
-        {l.status !== 'final' && ctx.store.state.value?.phase !== 'scheduled' && ctx.store.state.value?.phase !== 'regulation_ended' && (
+        {l.status !== 'final' && (
           <button class="btn-compact" type="button" onClick={() => removeDialog.current?.showModal()}>Remove skater</button>
         )}
         {l.status !== 'final' && (
@@ -949,10 +957,10 @@ function CrewHub({ ctx, boutId, code, token, search, onMasterChange }) {
               e.preventDefault();
               const f = new FormData(e.currentTarget);
               ctx.send({
-                type: 'remove_skater_from_play',
+                type: e.submitter.value === 'restore' ? 'restore_skater_to_play' : 'remove_skater_from_play',
                 team: f.get('team'),
                 skater_id: f.get('skater_id'),
-                reason: f.get('reason'),
+                reason: e.submitter.value === 'restore' ? undefined : f.get('reason'),
               });
               removeDialog.current?.close();
             }}
@@ -984,6 +992,7 @@ function CrewHub({ ctx, boutId, code, token, search, onMasterChange }) {
             <div class="row">
               <button type="button" onClick={() => removeDialog.current?.close()}>Cancel</button>
               <button class="danger" type="submit">Remove skater</button>
+              <button type="submit" value="restore">Restore to play (clear expulsion and safety removal)</button>
             </div>
           </form>
         )}
@@ -1011,6 +1020,7 @@ function CrewHub({ ctx, boutId, code, token, search, onMasterChange }) {
         <form method="dialog" class="stack">
           <h2>Finalize the bout?</h2>
           <p>Every station is closed and the score is locked. This cannot be undone.</p>
+          {early && <p class="error" role="alert">Regulation has not ended. Finalize early only for an official early end or forfeit.</p>}
           {review.value === 'flagged' && <ScoreAudit boutId={boutId} token={token} teams={{ home: homeName, away: awayName }} flaggedOnly />}
           {(() => {
             const unknownCount = (ctx.nso.value?.penalties ?? []).filter((p) => p.code === '?').length;
@@ -1022,7 +1032,7 @@ function CrewHub({ ctx, boutId, code, token, search, onMasterChange }) {
           })()}
           <div class="row">
             <button type="submit" value="cancel">Cancel</button>
-            <button class="danger" type="submit" value="final" onClick={act(() => post(`/api/bouts/${boutId}/finalize`))}>Finalize</button>
+            <button class="danger" type="submit" value="final" onClick={act(() => post(`/api/bouts/${boutId}/finalize`, { force: early }))}>{early ? 'Finalize early' : 'Finalize'}</button>
           </div>
         </form>
       </dialog>

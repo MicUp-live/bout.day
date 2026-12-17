@@ -410,6 +410,22 @@ func (g *Game) endJamWithSnapshot(serverNowMs int64, snapshot undoSnapshot) {
 	g.undo.push(snapshot)
 }
 
+func (g *Game) FinishEarly(at int64) error {
+	if at < g.lastCommandMs {
+		return ErrStaleTransition
+	}
+	if g.state.Phase == PhaseJam {
+		g.endJam(at)
+	}
+	g.stopPlayClocks(at)
+	g.state.TimeoutClock = g.state.TimeoutClock.StopAt(at)
+	g.state.IntermissionClock = g.state.IntermissionClock.StopAt(at)
+	g.state.TimeoutKind, g.state.TimeoutTeam = TimeoutNone, 0
+	g.state.Phase, g.state.InOvertime = PhaseRegulationEnded, false
+	g.lastCommandMs = at
+	return nil
+}
+
 func (g *Game) EndPeriod(serverNowMs int64) error {
 	if serverNowMs < g.lastCommandMs {
 		return ErrStaleTransition

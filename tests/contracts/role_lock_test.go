@@ -204,6 +204,26 @@ func TestJoinPINBruteForceIsRateLimited(t *testing.T) {
 	}
 }
 
+func TestHNSOConfirmsEarlyFinalization(t *testing.T) {
+	b := auditBackend(t, newTestClock())
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	token := o.hnsoToken(t, bout)
+	b.command(t, token, bout.ID, service.Command{Type: "start_jam"})
+	path := "/api/bouts/" + bout.ID + "/finalize"
+	if r := o.post(path, map[string]bool{"force": false}); r.status != http.StatusConflict {
+		t.Fatalf("unguarded final: %s", r.raw)
+	}
+	if r := o.post(path, map[string]bool{"force": true}); r.status != http.StatusOK {
+		t.Fatalf("early final: %s", r.raw)
+	}
+	s, err := b.svc.NSOSnapshot(t.Context(), token, bout.ID)
+	must(t, err)
+	if s.State.JamClock.Running || s.State.PeriodClock.Running {
+		t.Fatal("final clocks running")
+	}
+}
+
 // Story: the Head NSO signs the bout off. Finalize refuses while play is unfinished, then sets final and bumps every
 // station's lease_epoch, so NSO tokens stop committing, claim polls report 410, and new requests are closed.
 func TestFinalizeBumpsEveryLeaseAndClosesTheBout(t *testing.T) {

@@ -238,6 +238,34 @@ func (g *Game) RemoveSkaterFromPlay(serverNowMs int64, team TeamSide, skaterID, 
 	return nil
 }
 
+func (g *Game) RestoreSkaterToPlay(at int64, team TeamSide, id string) error {
+	if at < g.lastCommandMs {
+		return ErrStaleTransition
+	}
+	if team != Home && team != Away {
+		return ErrUnknownTeam
+	}
+	if sk, ok := g.findSkater(team, id); ok {
+		sk.Expelled, sk.ExpelledJam, sk.SafetyRemoved = false, JamID{}, false
+	} else if st, ok := g.unrostered[team-Home][id]; ok {
+		st.Expelled, st.ExpelledJam, st.SafetyRemoved = false, JamID{}, false
+		g.unrostered[team-Home][id] = st
+	} else {
+		return ErrUnknownSkater
+	}
+	g.settleBoxTrips(g.boxTimeLimitMs(at))
+	if !g.isRemovedFromPlay(team, id) {
+		for i := range g.boxTrips {
+			b := &g.boxTrips[i]
+			if !b.Ended && b.Team == team && activeBoxSkater(*b) == id {
+				b.RemovedFromPlay, b.StandingBesideBox = false, false
+			}
+		}
+	}
+	g.lastCommandMs = at
+	return nil
+}
+
 func (g *Game) RecordSkaterInjury(serverNowMs int64, jam JamID, team TeamSide, skaterID string, jamStopping bool) error {
 	if serverNowMs < g.lastCommandMs {
 		return ErrStaleTransition
@@ -360,6 +388,10 @@ func (g *Game) isRemovedFromPlay(team TeamSide, skaterID string) bool {
 	}
 	st := g.unrostered[team-Home][skaterID]
 	return st.FouledOut || st.Expelled || st.SafetyRemoved
+}
+
+func (g *Game) SkaterIneligible(team TeamSide, id string, period int) bool {
+	return (team == Home || team == Away) && g.isIneligibleInJam(team, id, period)
 }
 
 func (g *Game) isIneligibleInJam(team TeamSide, skaterID string, period int) bool {

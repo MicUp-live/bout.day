@@ -492,7 +492,13 @@ func (a apiRouter) registerBoutRoutes(mux *http.ServeMux) {
 		}
 	}))
 	mux.HandleFunc("POST /api/bouts/{id}/finalize", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
-		d, err := a.s.FinalizeBout(r.Context(), sess, r.PathValue("id"))
+		var in struct {
+			Force bool `json:"force"`
+		}
+		if r.ContentLength != 0 && !decode(w, r, &in) {
+			return
+		}
+		d, err := a.s.finalizeBout(r.Context(), sess, r.PathValue("id"), in.Force)
 		respond(w, r, http.StatusOK, d, err)
 	}))
 	mux.HandleFunc("POST /api/bouts/{id}/statsbook", a.hnso(func(w http.ResponseWriter, r *http.Request, sess Session) {
@@ -540,6 +546,11 @@ func bearerRoute(fn func(http.ResponseWriter, *http.Request, string)) http.Handl
 }
 
 func (a apiRouter) registerScoreAuditRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/bouts/{id}/audit", bearerRoute(func(w http.ResponseWriter, r *http.Request, token string) {
+		w.Header().Set(headerCacheControl, cacheNoStore)
+		page, err := a.s.boutActivity(r.Context(), token, r.PathValue("id"), r.URL.Query())
+		respond(w, r, http.StatusOK, page, err)
+	}))
 	mux.HandleFunc("GET /api/bouts/{id}/score-audit", bearerRoute(func(w http.ResponseWriter, r *http.Request, token string) {
 		w.Header().Set(headerCacheControl, cacheNoStore)
 		audit, err := a.s.ScoreAudit(r.Context(), token, r.PathValue("id"))

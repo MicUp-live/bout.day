@@ -367,9 +367,18 @@ func (s *Service) EventsAfter(ctx context.Context, token, boutID string, afterTs
 		}
 		page = EventPage{BoutID: boutID, Events: []EventView{}, Truncated: len(events) > catchUpLimit}
 		for _, e := range events[:min(len(events), catchUpLimit)] {
+			// Only the HNSO audit may expose account identifiers and decision context.
+			var cmd Command
+			if err := json.Unmarshal([]byte(e.PayloadJSON), &cmd); err != nil {
+				return err
+			}
+			payload, err := json.Marshal(cmd)
+			if err != nil {
+				return err
+			}
 			page.Events = append(page.Events, EventView{
 				EventID: e.EventID, CreatedAtMs: e.CreatedAtMs, Type: e.EventType, ActorRole: e.ActorRole, ActorName: e.ActorName,
-				Command: json.RawMessage(e.PayloadJSON),
+				Command: payload,
 			})
 		}
 		r, err := loadBout(ctx, tx, bout)
