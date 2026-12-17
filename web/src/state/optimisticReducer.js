@@ -69,12 +69,14 @@ function previewStart(s, at) {
     s.period++;
     if (rules.reset_jam_number_each_period) s.jam = 0;
     s.period_clock = run({ base_ms: rules.period_duration_ms, max_ms: rules.period_duration_ms, count_down: true }, at);
-    if (rules.sudden_scoring && Math.abs(s.score.home - s.score.away) >= rules.sudden_scoring_min_points_difference &&
+    if (!s.sudden_scoring_override && rules.sudden_scoring && Math.abs(s.score.home - s.score.away) >= rules.sudden_scoring_min_points_difference &&
         Math.min(s.score.home, s.score.away) <= rules.sudden_scoring_max_trailing_points) s.in_sudden_scoring = true;
   } else if (!s.in_overtime && !s.period_clock.running && s.period_clock.base_ms > 0) {
     s.period_clock = run(s.period_clock, at);
   }
-  const duration = s.in_sudden_scoring && !s.in_overtime ? rules.sudden_scoring_jam_duration_ms : rules.jam_duration_ms;
+  const duration = s.in_sudden_scoring && !s.in_overtime && rules.sudden_scoring_jam_duration_ms > 0 ? rules.sudden_scoring_jam_duration_ms : rules.jam_duration_ms;
+  s.injury_reported = false;
+  s.no_opposing_jammer = false;
   s.jam++;
   s.phase = 'jam';
   s.jam_clock = run({ base_ms: duration, max_ms: duration, count_down: true }, at);
@@ -88,6 +90,10 @@ export function applyOptimistic(state, cmd, at) {
   if (!state) return state;
   const s = structuredClone(state);
   switch (cmd.type) {
+    case 'set_sudden_scoring':
+      s.in_sudden_scoring = cmd.value;
+      s.sudden_scoring_override = true;
+      return s;
     case 'start_jam':
       if (!['lineup', 'scheduled', 'between_periods', 'after_timeout'].includes(s.phase)) return state;
       return previewStart(s, at);

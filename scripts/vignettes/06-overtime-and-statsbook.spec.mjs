@@ -35,6 +35,12 @@ test('tied Period 2 overtime tiebreaker, HNSO finalize lock, and StatsBook .xlsx
   const awayCard = sk.page.locator('.scorer-card.away');
   await homeCard.getByRole('button', { name: 'Lead' }).click();
   await homeCard.getByRole('button', { name: 'Next trip' }).click();
+  await expect(homeCard).toContainText('Trip 2:');
+  await homeCard.getByLabel('Enter points').fill('5');
+  await homeCard.getByLabel('Enter points').blur();
+  await expect(homeCard.getByText(/5 points exceeds/)).toBeVisible();
+  await homeCard.getByRole('button', { name: '+1 point', exact: true }).click();
+  await expect(homeCard.getByText(/6 points exceeds/)).toBeVisible();
   await homeCard.getByRole('button', { name: '4', exact: true }).click();
   await awayCard.getByRole('button', { name: 'Next trip' }).click();
   await awayCard.getByRole('button', { name: '4', exact: true }).click();
@@ -66,10 +72,10 @@ test('tied Period 2 overtime tiebreaker, HNSO finalize lock, and StatsBook .xlsx
   await expect(sbo.page.getByRole('button', { name: 'Overtime' })).toBeVisible();
   await expect(sbo.page.getByRole('button', { name: 'Additional jam' })).toBeVisible();
   await wt.step(
-    'Regulation ends tied 4–4: SBO unlocks Overtime and Additional Jam',
+    'Record the officials’ decision after regulation',
     { sbo: sbo.page, arena },
     {
-      summary: 'When Period 2 hits 0:00 with a tied score (or pending official review), SBO surfaces explicit Overtime and Additional Jam controls instead of forcing a premature Final.',
+      summary: 'Start Overtime after regulation. Confirm if scores differ. Use Additional jam during lineup, at a timeout, after a timeout or between periods to stay in the current period.',
       roles: ['sbo-jt'],
     },
   );
@@ -109,6 +115,7 @@ test('tied Period 2 overtime tiebreaker, HNSO finalize lock, and StatsBook .xlsx
   );
 
   // HNSO Finalize bout -> locks all stations -> Export StatsBook .xlsx
+  await expect(sbo.page.getByRole('button', { name: 'Overtime' })).toBeVisible();
   await hnso.getByRole('button', { name: 'Finalize bout' }).click();
   await hnso.getByRole('dialog').getByRole('button', { name: 'Finalize' }).click();
   await expect(hnso.getByRole('button', { name: 'Export StatsBook' })).toBeVisible();

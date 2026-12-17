@@ -102,6 +102,8 @@ type boxTripSnapshot struct {
 	EndedAtExpiry      bool                `json:"ended_at_expiry,omitempty"`
 	ManualStop         bool                `json:"manual_stop,omitempty"`
 	StandingViolation  bool                `json:"standing_violation,omitempty"`
+	StandingOverride   bool                `json:"standing_override,omitempty"`
+	ForcedSeat         bool                `json:"forced_seat,omitempty"`
 	Shortened          bool                `json:"shortened,omitempty"`
 	WaivedMs           int64               `json:"waived_ms,omitempty"`
 	ExtraWaivedMs      int64               `json:"extra_waived_ms,omitempty"`
@@ -426,10 +428,11 @@ func encodeBoxTrips(src []BoxTrip) []boxTripSnapshot {
 			EndedAtExpiry:      t.EndedAtExpiry,
 			ManualStop:         t.manualStop,
 			StandingViolation:  t.standingViolation,
-			Shortened:          t.shortened,
-			WaivedMs:           t.waivedMs,
-			ExtraWaivedMs:      t.extraWaivedMs,
-			EndedBySwap:        t.endedBySwap,
+			StandingOverride:   t.standingOverride, ForcedSeat: t.forcedSeat,
+			Shortened:     t.shortened,
+			WaivedMs:      t.waivedMs,
+			ExtraWaivedMs: t.extraWaivedMs,
+			EndedBySwap:   t.endedBySwap,
 		}
 	}
 	return out
@@ -465,10 +468,11 @@ func decodeBoxTrips(src []boxTripSnapshot) []BoxTrip {
 			EndedAtExpiry:      t.EndedAtExpiry,
 			manualStop:         t.ManualStop,
 			standingViolation:  t.StandingViolation,
-			shortened:          t.Shortened,
-			waivedMs:           t.WaivedMs,
-			extraWaivedMs:      t.ExtraWaivedMs,
-			endedBySwap:        t.EndedBySwap,
+			standingOverride:   t.StandingOverride, forcedSeat: t.ForcedSeat,
+			shortened:     t.Shortened,
+			waivedMs:      t.WaivedMs,
+			extraWaivedMs: t.ExtraWaivedMs,
+			endedBySwap:   t.EndedBySwap,
 		}
 	}
 	return out

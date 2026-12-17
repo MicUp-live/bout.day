@@ -45,8 +45,11 @@ type GameState struct {
 	IntermissionClock          ClockAnchor
 	NextJamTimeMs              int64
 	JamStartLate               bool
+	NoOpposingJammer           bool
+	InjuryReported             bool
 	InOvertime                 bool
 	InSuddenScoring            bool
+	SuddenScoringOverride      bool
 	InjuryContinuationUpcoming bool
 	// TimeoutKind and TimeoutTeam describe the timeout running in PhaseOfficialTimeout; TimeoutTeam is zero for an official timeout.
 	TimeoutKind TimeoutKind
@@ -262,7 +265,7 @@ func (g *Game) advancePhaseForJamStart(serverNowMs int64, state *GameState, cont
 			state.Jam = 0
 		}
 		state.PeriodClock = countdown(g.rules.PeriodDurationMs).StartAt(serverNowMs)
-		if g.suddenScoringApplies() {
+		if !state.SuddenScoringOverride && g.suddenScoringApplies() {
 			state.InSuddenScoring = true
 		}
 		return false, nil
@@ -325,7 +328,7 @@ func (g *Game) postTimeoutStartLate(serverNowMs int64) bool {
 
 func (g *Game) nextJamDurationMs(state *GameState) int64 {
 	jamDurationMs := g.rules.JamDurationMs
-	if state.InSuddenScoring && !state.InOvertime {
+	if state.InSuddenScoring && !state.InOvertime && g.rules.SuddenScoringJamDurationMs > 0 {
 		jamDurationMs = g.rules.SuddenScoringJamDurationMs
 	}
 	if state.NextJamTimeMs > 0 {
@@ -350,6 +353,7 @@ func (g *Game) commitJam(serverNowMs int64, state GameState, jamDurationMs int64
 	state.Jam++
 	state.JamClock = countdown(jamDurationMs).StartAt(serverNowMs)
 	state.JamStartLate = lateStart
+	state.NoOpposingJammer, state.InjuryReported = false, false
 	state.Phase = PhaseJam
 	g.previousJamID = g.currentJamID()
 	g.state = state

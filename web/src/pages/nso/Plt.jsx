@@ -6,8 +6,8 @@ import { useResponsiveTablist } from './useResponsiveTablist.js';
 import { rulesOf } from '../../state/rules.js';
 
 function injuryDescription(teamName, sitOut) {
-  if (sitOut <= 0) return `Records the ${teamName} skater's injury (and stops the jam if currently running).`;
-  return `Marks the ${teamName} skater ineligible for the next ${sitOut} ${sitOut === 1 ? 'jam' : 'jams'} (and stops the jam if currently running).`;
+  if (sitOut <= 0) return `Records the ${teamName} skater's injury without stopping the clock.`;
+  return `Marks the ${teamName} skater ineligible for the next ${sitOut} ${sitOut === 1 ? 'jam' : 'jams'}. SBO/JT controls the clock.`;
 }
 
 function injuryLabel(rules) {
@@ -74,16 +74,7 @@ function defaultModeForPick(pick) {
 }
 
 function canAssignSkater(cur, skaterId, pos) {
-  if (cur[skaterId] === pos) return true;
-  const next = { ...cur };
-  if (pos !== 'blocker') {
-    for (const k of Object.keys(next)) if (next[k] === pos) delete next[k];
-  }
-  next[skaterId] = pos;
-  const vals = Object.values(next);
-  const blockers = vals.filter((v) => v === 'blocker').length;
-  const hasPivot = vals.includes('pivot');
-  return vals.length <= 5 && blockers <= (hasPivot ? 3 : 4);
+  return pos !== 'blocker' || cur[skaterId] === pos || Object.values(cur).filter((v) => v === 'blocker').length < 15;
 }
 
 const modeChoices = [
@@ -125,6 +116,7 @@ function TeamLineupPanel({
   const hasSaved = Boolean(savedLineup);
   const isSaved = hasSaved && picksEqual(teamPick, savedPick);
   const flagged = Object.keys(teamPick).filter((id) => warnings.has(id));
+  const unusual = count > 0 && (!jammerId || count > 5 || blockerIds.length > maxBlockers);
 
   const modeMeta = (pos) => {
     if (pos === 'jammer') return jammerId ? `#${numOf(jammerId)}` : '—';
@@ -204,8 +196,9 @@ function TeamLineupPanel({
           {flagged.map((id) => `#${numOf(id)}: ${warnings.get(id)}`).join('; ')}. Follow the officials’ decision.
         </p>
       )}
-      <button class="primary tap-lg" type="button" disabled={!jammerId} onClick={() => onSubmit(jammerId, pivotId, blockerIds)}>
-        {isSaved ? 'Saved' : 'Save'} {dual ? `${teamInfo?.name ?? team} ` : ''}lineup{!isSaved && flagged.length > 0 && ' anyway'} ({count}/5)
+      {unusual && <p class="eligibility-warning">{!jammerId && 'No jammer. '}{count > 5 && 'More than five skaters. '}Check lineup with officials.</p>}
+      <button class="primary tap-lg" type="button" disabled={!count} onClick={() => onSubmit(jammerId, pivotId, blockerIds)}>
+        {isSaved ? 'Saved' : 'Save'} {dual ? `${teamInfo?.name ?? team} ` : ''}lineup{!isSaved && (unusual || flagged.length > 0) && ' anyway'} ({count}/5)
       </button>
     </div>
   );

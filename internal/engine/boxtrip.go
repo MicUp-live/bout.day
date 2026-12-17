@@ -42,6 +42,8 @@ type BoxTrip struct {
 
 	manualStop        bool
 	standingViolation bool
+	standingOverride  bool
+	forcedSeat        bool
 	shortened         bool
 	waivedMs          int64
 	extraWaivedMs     int64
@@ -107,13 +109,12 @@ func (g *Game) StartBoxTripWithRole(serverNowMs int64, team TeamSide, skaterID s
 		RemovedFromPlay:    g.isRemovedFromPlay(team, skaterID),
 	}
 
-	soloJammerEnd := g.placeNewBoxTrip(&trip, limitMs, jamActive)
+	if g.placeNewBoxTrip(&trip, limitMs, jamActive) {
+		g.state.NoOpposingJammer = true
+	}
 	g.boxTrips = append(g.boxTrips, trip)
 	for _, idx := range linkedIdx {
 		g.penalties[team-Home][idx].BoxTripID = trip.ID
-	}
-	if soloJammerEnd {
-		g.endJam(limitMs)
 	}
 	g.lastCommandMs = serverNowMs
 	return trip.ID, nil
@@ -203,7 +204,12 @@ func (g *Game) RemoveBoxTripPenalty(serverNowMs int64, id BoxTripID) error {
 func (g *Game) changeBoxTripPenalties(serverNowMs int64, id BoxTripID, delta int) error {
 	limitMs := g.boxTimeLimitMs(serverNowMs)
 	trip, err := g.openBoxTrip(serverNowMs, id)
-	if err != nil {
+	if err == ErrBoxTripEnded && delta > 0 && g.boxTrips[id-1].EndedAtExpiry {
+		trip = &g.boxTrips[id-1]
+		if g.skaterHasOpenTrip(trip.Team, activeBoxSkater(*trip), id) {
+			return ErrSkaterAlreadyInBox
+		}
+	} else if err != nil {
 		return err
 	}
 	if (delta > 0 && trip.Penalties > math.MaxInt-delta) || trip.Penalties+delta < 1 {
@@ -225,6 +231,17 @@ func (g *Game) changeBoxTripPenalties(serverNowMs int64, id BoxTripID, delta int
 		g.trimExcessBoxTripPenalties(trip, newPenalties)
 	}
 	jamActive := g.jamActiveAt(serverNowMs)
+	if trip.EndedAtExpiry {
+		// Unlike CRG unend, don't charge time after Done while the skater was released.
+		trip.Ended, trip.EndedAtExpiry, trip.EndedInJam = false, false, JamID{}
+		trip.Standing = false
+		if trip.Role != RoleJammer && !trip.forcedSeat && g.occupiedBlockerSeatsExcluding(g.boxTrips, trip.Team, limitMs, id) >= 2 {
+			trip.InQueue = true
+			trip.StandingBesideBox = trip.RemovedFromPlay && jamActive
+		} else if jamActive {
+			trip.Served = trip.Served.StartAt(limitMs)
+		}
+	}
 	if trip.Standing {
 		g.updateStandingAfterPenaltyChange(trip, limitMs, jamActive)
 	}
@@ -247,8 +264,9 @@ func (g *Game) trimExcessBoxTripPenalties(trip *BoxTrip, newPenalties int) {
 }
 
 func (g *Game) updateStandingAfterPenaltyChange(trip *BoxTrip, limitMs int64, jamActive bool) {
+	trip.standingOverride = false
 	rem := trip.RemainingMs(limitMs)
-	if rem > g.rules.PenaltyStandingCueMs && trip.Role != RoleJammer && g.occupiedBlockerSeatsExcluding(g.boxTrips, trip.Team, limitMs, trip.ID) >= 2 {
+	if !trip.forcedSeat && rem > g.rules.PenaltyStandingCueMs && trip.Role != RoleJammer && g.occupiedBlockerSeatsExcluding(g.boxTrips, trip.Team, limitMs, trip.ID) >= 2 {
 		// Seat was taken while standing in the standing cue window, so pushing remaining time past it queues the skater.
 		trip.Standing = false
 		trip.standingViolation = false
@@ -288,6 +306,10 @@ func (g *Game) SetBoxTripTimingStopped(serverNowMs int64, id BoxTripID, stopped 
 		return err
 	}
 	trip.manualStop = stopped
+	if !stopped {
+		trip.standingViolation = false
+		trip.standingOverride = true
+	}
 	trip.TimingStopped = trip.manualStop || trip.standingViolation
 	jamActive := g.jamActiveAt(serverNowMs)
 	if trip.TimingStopped {
@@ -297,6 +319,41 @@ func (g *Game) SetBoxTripTimingStopped(serverNowMs int64, id BoxTripID, stopped 
 	}
 	g.lastCommandMs = serverNowMs
 	return nil
+}
+
+func (g *Game) SetBoxTripRole(at int64, id BoxTripID, role SkaterRole) error {
+	if role != RoleJammer && role != RoleBlocker {
+		return ErrInvalidTransition
+	}
+	trip, err := g.openBoxTrip(at, id)
+	if err != nil {
+		return err
+	}
+	// C4.4.1.A is a correction, not a second arrival triggering another swap.
+	trip.Role = role
+	if role == RoleJammer {
+		trip.InQueue, trip.StandingBesideBox = false, false
+		if g.jamActiveAt(at) && !trip.TimingStopped {
+			trip.Served = trip.Served.StartAt(at)
+		}
+		g.promoteQueuedBlockers(trip.Team, g.boxTimeLimitMs(at), g.jamActiveAt(at))
+	} else if !trip.InQueue {
+		trip.forcedSeat = true
+	}
+	g.lastCommandMs = at
+	return nil
+}
+
+func (g *Game) ForceSeatBoxTrip(at int64, id BoxTripID) error {
+	trip, err := g.openBoxTrip(at, id)
+	if err != nil {
+		return err
+	}
+	if !trip.InQueue {
+		return ErrInvalidTransition
+	}
+	trip.InQueue, trip.StandingBesideBox, trip.forcedSeat = false, false, true
+	return g.SetBoxTripTimingStopped(at, id, false)
 }
 
 func (g *Game) SetBoxTripStanding(serverNowMs int64, id BoxTripID, standing bool) error {
@@ -311,6 +368,7 @@ func (g *Game) SetBoxTripStanding(serverNowMs int64, id BoxTripID, standing bool
 	}
 	rem := trip.RemainingMs(limitMs)
 	trip.Standing = standing
+	trip.standingOverride = false
 	trip.standingViolation = !trip.InQueue && ((standing && rem > g.rules.PenaltyStandingCueMs) || (!standing && rem <= g.rules.PenaltyStandingCueMs))
 	trip.TimingStopped = trip.manualStop || trip.standingViolation
 	jamActive := g.jamActiveAt(serverNowMs)
@@ -460,11 +518,17 @@ func (g *Game) settleBoxTripsOnSlice(trips []BoxTrip, limitMs int64) {
 		return
 	}
 	for {
-		earliestIdx, earliestMs := earliestExpiringTrip(trips, limitMs)
+		earliestIdx, earliestMs := g.nextBoxTransition(trips, limitMs)
 		if earliestIdx == -1 {
 			return
 		}
 		trip := &trips[earliestIdx]
+		if trip.RemainingMs(earliestMs) > 0 {
+			// A manually resumed standing blocker frees the seat at the cue, not at the next read.
+			trip.Served = trip.Served.StopAt(earliestMs).StartAt(earliestMs)
+			g.promoteQueuedBlockersOnSlice(trips, trip.Team, earliestMs, true)
+			continue
+		}
 		g.endBoxTrip(trip, earliestMs, g.currentJamID(), false)
 		trip.EndedAtExpiry = true
 		if trip.Role != RoleJammer {
@@ -473,11 +537,15 @@ func (g *Game) settleBoxTripsOnSlice(trips []BoxTrip, limitMs int64) {
 	}
 }
 
-func earliestExpiringTrip(trips []BoxTrip, limitMs int64) (int, int64) {
+func (g *Game) nextBoxTransition(trips []BoxTrip, limitMs int64) (int, int64) {
 	earliestIdx := -1
 	var earliestMs int64
 	for i := range trips {
-		exp, ok := trips[i].expiryMs()
+		b := trips[i]
+		exp, ok := b.expiryMs()
+		if ok && b.Standing && b.Role != RoleJammer && b.DurationMs-b.Served.BaseMs > g.rules.PenaltyStandingCueMs {
+			exp -= g.rules.PenaltyStandingCueMs
+		}
 		if !ok || exp > limitMs {
 			continue
 		}

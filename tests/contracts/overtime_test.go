@@ -6,6 +6,16 @@ import (
 	"jamline/internal/engine"
 )
 
+func TestOfficialsOrderUntiedOvertime(t *testing.T) {
+	b := newBout(t, shortPeriodRules())
+	ended := b.EndRegulation()
+	b.Jam(2, 1).Home().CompletesInitialTripThenScores(3)
+	b.StartOvertime(ended + 5000)
+	if !b.State().InOvertime || b.Score().Home != 3 {
+		t.Fatal("untied overtime lost score")
+	}
+}
+
 // Ported from CRG ScoreBoard GameImplTests.testStartOvertime_default.
 func TestScoreboardOperatorStartsOvertimeAfterRegulation(t *testing.T) {
 	bout := newBout(t, shortPeriodRules())

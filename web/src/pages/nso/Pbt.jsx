@@ -1,3 +1,4 @@
+import { JamReports } from './JamReports.jsx';
 import { useEffect, useMemo, useRef } from 'preact/hooks';
 import { computed, useSignal } from '@preact/signals';
 import { playAudioCue, unlockAudioCue } from '../../state/audioCue.js';
@@ -81,7 +82,7 @@ export function Pbt({ ctx }) {
   };
   const rules = rulesOf(s);
   const standCueSec = rules.penalty_standing_cue_ms / 1000;
-  const canSub = s.phase !== 'jam' && s.phase !== 'scheduled' && s.phase !== 'regulation_ended';
+  const canSub = s.phase !== 'scheduled' && s.phase !== 'regulation_ended';
 
   const allPenalties = nso.penalties ?? [];
   const recentPenalties = copyReversed(allPenalties).slice(0, 12);
@@ -119,6 +120,7 @@ export function Pbt({ ctx }) {
 
   return (
     <section class="stack" aria-label="penalty box">
+      <JamReports state={s} />
       <label class="row pbt-beep-toggle">
         <input
           type="checkbox"
@@ -152,6 +154,10 @@ export function Pbt({ ctx }) {
                       {b.in_queue ? <span class="badge">Queued</span> : <Remaining trip={b} sound={sound.value} standCueSec={standCueSec} />}
                     </div>
                     <div class="row box-trip-actions">
+                      {b.in_queue && <button type="button" class="btn-compact" onClick={() => send('force_seat_box_trip', { box_trip_id: b.box_trip_id })}>Force seat</button>}
+                      <button type="button" class="btn-compact" onClick={() => send('set_box_trip_role', { box_trip_id: b.box_trip_id, role: b.role === 'jammer' ? 'blocker' : 'jammer' })}>
+                        Switch to {b.role === 'jammer' ? 'blocker' : 'jammer'}
+                      </button>
                       <button class="btn-compact" type="button" onClick={() => send('add_box_trip_penalty', { box_trip_id: b.box_trip_id })}>+1 pen</button>
                       <button class="btn-compact" type="button" onClick={() => send('remove_box_trip_penalty', { box_trip_id: b.box_trip_id })}>−1 pen</button>
                       {!b.in_queue && (
@@ -167,6 +173,15 @@ export function Pbt({ ctx }) {
                   </div>
                 );
               })}
+              <details onToggle={(e) => { if (e.currentTarget.open) ctx.refresh(); }}>
+                <summary>Expired trips</summary>
+                {!nso.expired_box?.[t]?.length && <p>No expired trips.</p>}
+                {copyReversed(nso.expired_box?.[t] ?? []).map((b) => (
+                  <button key={b.box_trip_id} type="button" onClick={() => send('add_box_trip_penalty', { box_trip_id: b.box_trip_id })}>
+                    Reopen #{number(t, b.skater_id)} (trip {b.box_trip_id}) +1 pen
+                  </button>
+                ))}
+              </details>
               <div class="pbt-seat-inline stack">
                 <div class="row crew-head">
                   <span class="pbt-seat-label">Seat {nso.teams[t].name} skater</span>
@@ -230,6 +245,7 @@ export function Pbt({ ctx }) {
       <dialog ref={bindDialogLightDismiss(subDialog)} aria-label="substitute box skater" closedby="any">
         {subTrip.value && (
           <form class="stack" onSubmit={confirmSub}>
+            {s.phase === 'jam' && <p class="eligibility-warning">Mid-jam substitution — follow officials' decision</p>}
             <h2>Substitute #{number(subTrip.value.team, subTrip.value.trip.skater_id)}</h2>
             {subCandidates.length === 0 ? (
               <p class="muted">No unseated teammates available.</p>

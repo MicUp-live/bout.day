@@ -175,20 +175,27 @@ test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeou
   await sbo.page.getByRole('button', { name: 'End timeout' }).click();
   await expect(arena.locator('.phase-line')).toContainText('Lineup');
   await sbo.page.getByRole('button', { name: 'Away review' }).click();
-  await expect(sbo.page.getByRole('button', { name: 'Review retained' })).toBeVisible();
-  await sbo.page.getByRole('button', { name: 'Review retained' }).click();
+  await sbo.page.getByRole('button', { name: 'Review retained', exact: true }).click();
   await expect(arena.locator('.away')).toContainText('OR 1');
   await wt.step(
     'Away Official Review retained restores the OR pip to 1',
     { sbo: sbo.page, arena },
     {
-      summary: 'Marking an Official Review as retained restores the team’s OR indicator automatically for both the scoreboard and StatsBook.',
+      summary: 'Toggle Review retained during or after review. Verify the OR count. Set the period clock while stopped; toggle sudden scoring for the next jam if instructed.',
       roles: ['sbo-jt'],
     },
   );
 
   // 8. SBO remaps Start/End jam to F13 for a Stream Deck key, then the deck key starts Jam 2
   await sbo.page.getByRole('button', { name: 'End timeout' }).click();
+  const retained = sbo.page.getByRole('button', { name: /away · Review retained/i });
+  await retained.click();
+  await expect(retained).toHaveAttribute('aria-pressed', 'false');
+  await retained.click();
+  await expect(retained).toHaveAttribute('aria-pressed', 'true');
+  await expect(sbo.page.getByRole('button', { name: 'Additional jam' })).toBeVisible();
+  await sbo.page.getByRole('button', { name: /Sudden scoring off/ }).click();
+  await sbo.page.getByRole('button', { name: /Sudden scoring on/ }).click();
   await expect(arena.locator('.phase-line')).toContainText('Lineup');
   await sbo.page.getByRole('button', { name: 'Shortcuts' }).click();
   const shortcuts = sbo.page.getByRole('dialog', { name: 'Keyboard shortcuts' });
@@ -225,6 +232,9 @@ test('active eJT, SBO undo, solo/split scorekeepers, star pass, call-off, timeou
   await sk.page.getByRole('button', { name: /Correct .* T2/ }).click();
   const correctDialog = sk.page.getByRole('dialog', { name: 'Correct trip score' });
   await expect(correctDialog).toBeVisible();
+  await correctDialog.getByLabel('Enter points').fill('6');
+  await correctDialog.getByLabel('Enter points').blur();
+  await expect(correctDialog.getByText(/6 points exceeds/)).toBeVisible();
   await correctDialog.getByRole('group', { name: 'Trip points' }).getByRole('button', { name: '2', exact: true }).click();
   await correctDialog.getByRole('button', { name: 'Save correction' }).click();
   await expect(arena.getByTestId('score-home')).toHaveText('7');

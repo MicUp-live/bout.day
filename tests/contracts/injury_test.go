@@ -6,6 +6,21 @@ import (
 	"jamline/internal/engine"
 )
 
+func TestPLTReportsInjuryWithoutStoppingClock(t *testing.T) {
+	g := newGame(t, injuryRules())
+	j := g.NextJamID()
+	must(t, g.StartJam(1000))
+	must(t, g.RecordSkaterInjury(2000, j, engine.Home, "h", true))
+	if s := g.State(); !s.InjuryReported || !s.JamClock.Running || s.Phase != engine.PhaseJam {
+		t.Fatalf("PLT must only cue SBO: %+v", s)
+	}
+	must(t, g.EndJam(3000))
+	must(t, g.ClockUndo(4000))
+	if !g.State().InjuryReported {
+		t.Fatal("undoing whistle lost injury")
+	}
+}
+
 // Ported from CRG ScoreBoard GameImplTests.testStartJam_injuryContiunuation. CRG calls the timeout during the jam; WFTDA 1.3 allows timeouts only between jams, so officials end the jam first. CRG advances the trip when lead is set; JamLine scorekeepers advance trips explicitly.
 func TestScoreboardOperatorStartsAnInjuryContinuationJam(t *testing.T) {
 	bout := newBout(t, injuryRules())

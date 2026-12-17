@@ -174,6 +174,7 @@ func TestInjurySitOutAndRemovalFollowTheRuleset(t *testing.T) {
 			must(t, game.SetJamLineup(jam, engine.Home, "h-1", "h-2", []string{"h-3", "h-4"}))
 			must(t, game.StartJam(next))
 			must(t, game.RecordSkaterInjury(next+1_000, jam, engine.Home, "h-3", true))
+			must(t, game.EndJam(next+1_000))
 			next += 40_000
 		}
 		return game.TeamRoster(engine.Home)[2]

@@ -7,7 +7,7 @@ export function rulesOf(state) {
   return { ...STANDARD_RULES, ...state?.ruleset };
 }
 
-// maxTripPoints is the highest per-trip score a scorekeeper can enter; zero in the ruleset means uncapped, shown as 0..4.
+// An uncapped ruleset still needs a finite row of quick buttons.
 export function maxTripPoints(rules) {
   return rules.max_points_per_trip > 0 ? rules.max_points_per_trip : STANDARD_RULES.max_points_per_trip;
 }
