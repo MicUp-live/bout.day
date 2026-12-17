@@ -57,6 +57,10 @@ func activeBoxSkater(trip BoxTrip) string {
 	return trip.SkaterID
 }
 
+func (b BoxTrip) StandingViolation() bool {
+	return b.standingViolation
+}
+
 func (b BoxTrip) RemainingMs(serverNowMs int64) int64 {
 	return max(0, b.DurationMs-b.Served.ComputeDisplayMs(serverNowMs))
 }

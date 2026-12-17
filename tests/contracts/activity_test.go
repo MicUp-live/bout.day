@@ -14,6 +14,9 @@ func TestHNSOReviewsExceptionsAtDecisionTime(t *testing.T) {
 	clock := newTestClock()
 	b := auditBackend(t, clock)
 	o := b.newOwner(t)
+	handle := "reviewer-" + randomID() + "@league"
+	var renamed service.User
+	o.into(o.do(http.MethodPut, "/api/auth/username", nil, map[string]string{"username": handle}), &renamed)
 	bout := o.newBout(t)
 	h := o.hnsoToken(t, bout)
 	sk := o.claim(t, bout, "sk1", "pad", "Bea")
@@ -80,7 +83,62 @@ func TestHNSOReviewsExceptionsAtDecisionTime(t *testing.T) {
 			t.Errorf("missing %s: %v", want, flags)
 		}
 	}
-	if final := page.Events[len(page.Events)-1]; final.Type != "finalize_bout" || final.ActorUserID == "" || final.ActorRole != "hnso" || final.CreatedAtMs < clock.Now().UnixMilli() {
+	if final := page.Events[len(page.Events)-1]; final.Type != "finalize_bout" || final.ActorName != handle || final.ActorUserID == "" || final.ActorRole != "hnso" || final.CreatedAtMs < clock.Now().UnixMilli() {
 		t.Fatalf("final event: %+v", final)
+	}
+}
+
+func TestActivityDistinguishesRoutineCommandsFromOverrides(t *testing.T) {
+	b := auditBackend(t, newTestClock())
+	o := b.newOwner(t)
+	bout := o.newBout(t)
+	h := o.hnsoToken(t, bout)
+	want := make(map[string][]string)
+	send := func(c service.Command, flags ...string) service.CommandResult {
+		t.Helper()
+		result := b.command(t, h, bout.ID, c)
+		want[result.EventID] = flags
+		return result
+	}
+	send(service.Command{Type: "start_jam"})
+	lineup := func(l service.Lineup, flags ...string) {
+		t.Helper()
+		send(service.Command{Type: "set_jam_lineup", Team: "home", Period: 1, Jam: 1, Lineup: &l}, flags...)
+	}
+	lineup(service.Lineup{})
+	lineup(service.Lineup{Pivot: "p"}, "unusual_lineup")
+	lineup(service.Lineup{Jammer: "j", Pivot: "p", Blockers: []string{"a", "b", "c", "d"}}, "unusual_lineup")
+	lineup(service.Lineup{Jammer: "j", Pivot: "p", Blockers: []string{"a", "b", "c"}})
+	box := send(service.Command{Type: "start_box_trip", Team: "home", SkaterID: "a", Penalties: 1})
+	pause := service.Command{Type: "set_box_trip_timing_stopped", BoxTripID: box.BoxTripID, Value: new(true)}
+	resume := service.Command{Type: pause.Type, BoxTripID: box.BoxTripID, Value: new(false)}
+	send(pause)
+	send(resume)
+	send(service.Command{Type: "set_box_trip_standing", BoxTripID: box.BoxTripID, Value: new(true)})
+	send(resume, "box_override")
+	send(service.Command{Type: "advance_trip", Team: "home", Period: 1, Jam: 1, Trip: 1})
+	send(service.Command{Type: "set_trip_score", Team: "home", Period: 1, Jam: 1, Trip: 2, Points: service.TripPoints{BeforeStarPass: 1}})
+	send(service.Command{Type: "end_jam"})
+	send(service.Command{Type: "start_official_review", Team: "home"})
+	convert := service.Command{Type: "use_official_review_as_timeout", Team: "home"}
+	send(convert)
+	send(service.Command{Type: "end_timeout"})
+	send(convert, "no_reviews_left")
+	send(service.Command{Type: "set_period_clock", RemainingMs: new(int64(0))}, "manual_clock_adjustment")
+	send(service.Command{Type: "end_timeout"})
+	send(service.Command{Type: "set_sudden_scoring", Value: new(true)}, "sudden_scoring_override")
+	send(service.Command{Type: "start_overtime"}, "untied_overtime")
+
+	var page service.ActivityPage
+	o.into(o.do(http.MethodGet, "/api/bouts/"+bout.ID+"/audit", bearer(h), nil), &page)
+	for _, e := range page.Events {
+		flags, ok := want[e.EventID]
+		if ok && !slices.Equal(e.Exceptions, flags) {
+			t.Errorf("%s: got %v, want %v", e.Type, e.Exceptions, flags)
+		}
+		delete(want, e.EventID)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing audit events: %v", want)
 	}
 }

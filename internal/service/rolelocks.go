@@ -569,6 +569,14 @@ type TokenGrant struct {
 	ExpiresAt int64  `json:"expires_at"`
 }
 
+func auditHandle(user store.User) string {
+	// Keep legacy email logins out of permanent audit history and handles out of live events.
+	if _, domain, ok := strings.Cut(user.Email, "@"); ok && strings.Contains(domain, ".") {
+		return ""
+	}
+	return user.Email
+}
+
 // HNSOToken mints the logged-in owner's (or co-HNSO's) scoped hnso JWT for AllRoles mode, the /hnso channel,
 // and read-only post-bout stats review; commands still check bout.Status != final.
 func (s *Service) HNSOToken(ctx context.Context, sess Session, boutID string) (TokenGrant, error) {
@@ -586,14 +594,9 @@ func (s *Service) HNSOToken(ctx context.Context, sess Session, boutID string) (T
 	}
 	now := s.now()
 	g := TokenGrant{Role: RoleHNSO, ExpiresAt: now.Add(roleTokenTTL).Unix()}
-	// Keep legacy email logins out of permanent audit history and handles out of live events.
-	handle := user.Email
-	if _, domain, ok := strings.Cut(handle, "@"); ok && strings.Contains(domain, ".") {
-		handle = ""
-	}
 	g.Token, err = s.tokens.mint(Claims{
 		BoutID: boutID, Role: RoleHNSO, DeviceID: "hnso:" + sess.UserID, OfficialName: "Head NSO", LeaseEpoch: 1,
-		AuditHandle: handle,
+		AuditHandle: auditHandle(user),
 		IssuedAt:    now.Unix(), ExpiresAt: g.ExpiresAt,
 	})
 	return g, err
@@ -663,7 +666,11 @@ func (s *Service) finalizeBout(ctx context.Context, sess Session, boutID string,
 		}
 		score := r.game.Score()
 		ms := max(s.now().UnixMilli(), r.lastTs+1)
-		claims := Claims{BoutID: boutID, Role: RoleHNSO, OfficialName: "Head NSO", DeviceID: "hnso:" + sess.UserID}
+		user, err := tx.UserByID(ctx, sess.UserID)
+		if err != nil {
+			return err
+		}
+		claims := Claims{BoutID: boutID, Role: RoleHNSO, OfficialName: "Head NSO", DeviceID: "hnso:" + sess.UserID, AuditHandle: auditHandle(user)}
 		cmd := Command{Type: "finalize_bout", AtMs: ms}
 		activity := activityBefore(r.game, cmd, claims)
 		if early {

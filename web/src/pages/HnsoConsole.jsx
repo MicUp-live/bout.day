@@ -90,7 +90,7 @@ function PenaltyAudit({ ctx, onBack, boutId, token }) {
         </ul>
       )}
 
-      <BoutActivity boutId={boutId} token={token} numberOf={numberOf} penalties={nso.penalties ?? []} />
+      <BoutActivity boutId={boutId} token={token} numberOf={numberOf} penaltyHistory penalties={nso.penalties} />
       <dialog ref={bindDialogLightDismiss(dialog)} aria-label="edit penalty" closedby="any">
         {editing.value && (
           <form class="stack" onSubmit={saveEdit}>
@@ -983,11 +983,12 @@ function CrewHub({ ctx, boutId, code, token, search, onMasterChange }) {
             onSubmit={(e) => {
               e.preventDefault();
               const f = new FormData(e.currentTarget);
+              const restore = e.submitter?.value === 'restore';
               ctx.send({
-                type: e.submitter.value === 'restore' ? 'restore_skater_to_play' : 'remove_skater_from_play',
+                type: restore ? 'restore_skater_to_play' : 'remove_skater_from_play',
                 team: f.get('team'),
                 skater_id: f.get('skater_id'),
-                reason: e.submitter.value === 'restore' ? undefined : f.get('reason'),
+                reason: restore ? undefined : f.get('reason'),
               });
               removeDialog.current?.close();
             }}
